@@ -43,15 +43,20 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
-axon-f7a96-firebase-adminsdk-fbsvc-b9ed1e56ff.json 
+*firebase-adminsdk*.json
 firebase-service-account.json
 google-services.json
 db.sqlite3
 android/key.properties
 *.jks
 *.keystore
-android/key.properties
+*.p12
+*.pem
 .env
+.env.*
+!.env.example
+axon.env
+axon-backup.env
 *.sql.gz
 backups/
 media/
@@ -65,3 +70,9 @@ GoogleService-Info.plist
 
 # Firebase web app config (dart-define-from-file); template: web_firebase.example.json
 web_firebase.json
+
+# Python virtualenvs and caches
+venv/
+.venv/
+__pycache__/
+.vscode/

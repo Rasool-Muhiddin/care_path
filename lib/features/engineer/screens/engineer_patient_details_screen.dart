@@ -130,7 +130,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                             padding: EdgeInsets.all(14),
                             child: Text('No sessions logged yet for this case.', style: _Txt.sectionSubtitle),
                           )
-                        : SessionCalendar(sessions: sessions, strings: SessionCalendarStrings.en),
+                        : SessionCalendar(sessions: sessions, strings: SessionCalendarStrings.en, showCurrent: true),
                   ),
                   const SizedBox(height: 28),
                   const _SectionHeader(

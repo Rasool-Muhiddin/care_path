@@ -84,11 +84,17 @@ class SessionCalendar extends StatefulWidget {
     required this.sessions,
     required this.strings,
     this.accent = AppAccent.patient,
+    this.showCurrent = false,
   });
 
   final List<SessionModel> sessions;
   final SessionCalendarStrings strings;
   final Color accent;
+
+  /// Doctor and engineer: taller day cells with the day's stimulation current
+  /// under the day number ("—" for a session without one). The patient's
+  /// calendar keeps the compact cells.
+  final bool showCurrent;
 
   @override
   State<SessionCalendar> createState() => _SessionCalendarState();
@@ -306,9 +312,11 @@ class _SessionCalendarState extends State<SessionCalendar> {
   }
 
   Widget _cell(int day, int daysInMonth, int todayKey) {
-    if (day < 1 || day > daysInMonth) return const SizedBox(height: 40);
+    final cellHeight = widget.showCurrent ? 46.0 : 36.0;
+    if (day < 1 || day > daysInMonth) return SizedBox(height: cellHeight + 4);
     final key = _year * 10000 + _month * 100 + day;
-    final count = _byDay[key]?.length ?? 0;
+    final daySessions = _byDay[key];
+    final count = daySessions?.length ?? 0;
     final hasSession = count > 0;
     final isSelected = key == _selectedKey;
     final isToday = key == todayKey;
@@ -320,7 +328,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
         borderRadius: BorderRadius.circular(10),
         onTap: hasSession ? () => setState(() => _selectedKey = isSelected ? null : key) : null,
         child: Container(
-          height: 36,
+          height: cellHeight,
           decoration: BoxDecoration(
             color: hasSession ? accent.withValues(alpha: isSelected ? 0.85 : 0.45) : null,
             borderRadius: BorderRadius.circular(10),
@@ -333,13 +341,38 @@ class _SessionCalendarState extends State<SessionCalendar> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Text(
-                '$day',
-                style: TextStyle(
-                  color: hasSession ? Colors.white : Colors.white70,
-                  fontWeight: hasSession || isToday ? FontWeight.w700 : FontWeight.normal,
-                  fontSize: 13,
-                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$day',
+                    style: TextStyle(
+                      color: hasSession ? Colors.white : Colors.white70,
+                      fontWeight: hasSession || isToday ? FontWeight.w700 : FontWeight.normal,
+                      fontSize: 13,
+                    ),
+                  ),
+                  if (widget.showCurrent && hasSession)
+                    // Latest session of the day; scales down rather than
+                    // overflow on narrow phones ("12.25" in a ~40 px cell)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          daySessions!.last.stimulationCurrentLabel,
+                          maxLines: 1,
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               // Backend allows one session per day; if older data has more,
               // flag the count instead of hiding it.

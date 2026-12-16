@@ -4,13 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/attacks/attack_models.dart';
 import '../../core/attacks/attack_repository.dart';
 import '../../core/attacks/attack_stats.dart';
+import '../../core/attacks/current_stats.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
 import '../../core/widgets/sessions_vs_attacks_chart.dart';
+import '../../core/widgets/stimulation_current_chart.dart';
 import '../doctor/models/case_model.dart';
 import '../patient/models/session_model.dart';
+import '../patient/models/stimulation_current.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _date(DateTime d) => '${d.year}/${_two(d.month)}/${_two(d.day)}';
@@ -155,7 +158,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         onRefresh: _refresh,
         color: Colors.white,
         backgroundColor: AppGlassColors.baseDark,
-        child: _content(c, analysis),
+        child: _content(c, analysis, sessions.value!),
       );
     }
 
@@ -173,7 +176,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     );
   }
 
-  Widget _content(CaseModel c, AttackAnalysis analysis) {
+  Widget _content(CaseModel c, AttackAnalysis analysis, List<SessionModel> sessions) {
     final isMigraine = c.diagnosisType == DiagnosisType.migraine;
     final (start, end) = _rangeFor(analysis);
     final summary = analysis.summarize(start, end);
@@ -184,6 +187,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     final requested = _granularity ?? autoGranularity(start, end);
     final granularity = allowed(requested) ? requested : StatsGranularity.yearly;
     final periods = analysis.periods(start, end, granularity);
+    final current = CurrentSeries.of(sessions, start, end);
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -262,6 +266,49 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
             baselinePerMonth: c.monthlyEpisodeCount,
           ),
         ),
+        const SizedBox(height: 24),
+
+        // --- Stimulation current per session (same period and grouping) ---
+        const SectionHeader(
+          icon: Icons.electric_bolt_outlined,
+          color: AppAccent.doctor,
+          title: 'Stimulation Current',
+          subtitleText: 'One point per session; sessions without a recorded value are skipped.',
+        ),
+        const SizedBox(height: 10),
+        GlassContainer(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _CurrentSummary(series: current),
+              const SizedBox(height: 14),
+              StimulationCurrentChart(series: current, granularity: granularity),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Last / average / min / max stimulation current in the selected period.
+class _CurrentSummary extends StatelessWidget {
+  const _CurrentSummary({required this.series});
+  final CurrentSeries series;
+
+  @override
+  Widget build(BuildContext context) {
+    const color = StimulationCurrentChart.lineColor;
+    final figures = [
+      _Figure('Last', formatStimulationCurrent(series.last), color: color),
+      _Figure('Average', formatStimulationCurrent(series.average)),
+      _Figure('Min', formatStimulationCurrent(series.min)),
+      _Figure('Max', formatStimulationCurrent(series.max)),
+    ];
+    return Row(
+      children: [
+        for (final f in figures) Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: f)),
       ],
     );
   }

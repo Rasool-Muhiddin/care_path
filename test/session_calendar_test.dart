@@ -89,4 +89,63 @@ void main() {
     await tester.pump();
     expect(find.text('شباط ${today.year - 1}'), findsOneWidget);
   });
+
+  testWidgets('doctor/engineer cells show the current, fit 360 px, "—" for old sessions', (tester) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SessionModel withCurrent(int id, int day, double? current) => SessionModel(
+          id: id,
+          caseId: 1,
+          performedByName: '',
+          sessionDate: DateTime.utc(today.year, today.month, day, 9).toLocal(),
+          deviceParameters: const {},
+          doctorNotes: '',
+          stimulationCurrent: current,
+          createdAt: DateTime.utc(today.year, today.month, day, 9).toLocal(),
+        );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SessionCalendar(
+              sessions: [withCurrent(1, 3, 0.75), withCurrent(2, 4, 12.25), withCurrent(3, 5, null)],
+              strings: SessionCalendarStrings.en,
+              showCurrent: true,
+            ),
+          ),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    expect(find.text('0.75'), findsOneWidget);
+    expect(find.text('12.25'), findsOneWidget);
+    expect(find.text('—'), findsOneWidget);
+
+    await tester.tap(find.text('4'));
+    await tester.pump();
+    expect(find.text('Stimulation current: 12.25'), findsOneWidget);
+    await tester.tap(find.text('5'));
+    await tester.pump();
+    expect(find.text('Stimulation current: —'), findsOneWidget);
+  });
+
+  testWidgets('patient calendar keeps compact cells (no current under the day)', (tester) async {
+    final s = SessionModel(
+      id: 1,
+      caseId: 1,
+      performedByName: '',
+      sessionDate: DateTime.utc(today.year, today.month, 3, 9).toLocal(),
+      deviceParameters: const {},
+      doctorNotes: '',
+      stimulationCurrent: 1.5,
+      createdAt: DateTime.utc(today.year, today.month, 3, 9).toLocal(),
+    );
+    await tester.pumpWidget(_host([s], SessionCalendarStrings.ar, TextDirection.rtl));
+    expect(find.text('1.5'), findsNothing);
+    await tester.tap(find.text('3'));
+    await tester.pump();
+    expect(find.text('تيار التحفيز: 1.5'), findsOneWidget);
+  });
 }

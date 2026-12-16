@@ -239,6 +239,7 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                     return SessionCalendar(
                       sessions: sessions,
                       strings: SessionCalendarStrings.en,
+                      showCurrent: true,
                     );
                   },
                 ),

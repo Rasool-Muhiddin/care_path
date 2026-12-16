@@ -33,6 +33,8 @@ class WebRefreshCookieTests(APITestCase):
         self.assertEqual(cookie["samesite"], "Strict")
         self.assertEqual(cookie["path"], "/api/auth/")
         self.assertTrue(cookie["secure"])
+        # Same lifetime as the refresh token itself (30 days)
+        self.assertEqual(cookie["max-age"], 30 * 24 * 3600)
 
     def test_refresh_from_cookie_rotates_cookie(self):
         old = self.login().cookies[COOKIE].value
@@ -42,6 +44,8 @@ class WebRefreshCookieTests(APITestCase):
         self.assertNotIn("refresh", response.data)
         new = response.cookies[COOKIE].value
         self.assertNotEqual(new, old)
+        # Each rotation sets a fresh 30-day cookie
+        self.assertEqual(response.cookies[COOKIE]["max-age"], 30 * 24 * 3600)
 
         # الـ refresh القديم مُبطل بعد التدوير
         self.client.cookies[COOKIE] = old

@@ -154,7 +154,11 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    # 30 days: users who don't open the app for a week or two stay logged in.
+    # Each refresh (ROTATE) issues a new token with a fresh 30-day exp, so only
+    # 30 days without opening the app logs the user out. The web refresh cookie
+    # max_age follows this value (accounts/web_auth.set_refresh_cookie).
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
     # كل تجديد يعطي refresh جديداً ويُبطل القديم؛ وتسجيل الخروج يُبطل
     # الحالي (POST /api/auth/logout/) — refresh مسروق لا يعيش بعد ذلك.
     "ROTATE_REFRESH_TOKENS": True,

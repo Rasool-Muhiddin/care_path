@@ -32,6 +32,19 @@ class RefreshTokenRotationTests(APITestCase):
 
         self.assertEqual(self.refresh_with(first.data["refresh"]).status_code, status.HTTP_200_OK)
 
+    def test_refresh_token_lasts_30_days_and_rotation_restarts_the_window(self):
+        from datetime import UTC, datetime, timedelta
+
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        def days_left(token):
+            exp = datetime.fromtimestamp(RefreshToken(token)["exp"], tz=UTC)
+            return (exp - datetime.now(tz=UTC)) / timedelta(days=1)
+
+        self.assertAlmostEqual(days_left(self.refresh), 30, delta=0.01)
+        rotated = self.refresh_with(self.refresh).data["refresh"]
+        self.assertAlmostEqual(days_left(rotated), 30, delta=0.01)
+
     def test_logout_blacklists_refresh_token(self):
         response = self.client.post("/api/auth/logout/", {"refresh": self.refresh}, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)

@@ -139,3 +139,48 @@ class BaghdadDayTests(CareWorldMixin, APITestCase):
         self.assertEqual(timezone.localdate(session.session_date), date(2026, 10, 8))
         # الـ API يرسل الوقت مع إزاحة بغداد؛ Flutter يحوّله بـ toLocal()
         self.assertTrue(response.data["session_date"].endswith("+03:00"))
+
+
+class StimulationCurrentTests(CareWorldMixin, APITestCase):
+    """TreatmentSession.stimulation_current: optional in the API (older apps),
+    > 0, at most 2 decimals, at most 50.00; readable by doctor and engineer."""
+
+    def post(self, **extra):
+        return self.client_for(self.patient_1).post(SESSIONS, payload(self.case_1, **extra), format="json")
+
+    def test_stored_and_returned(self):
+        response = self.post(stimulation_current="1.5")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["stimulation_current"], "1.50")
+        session = TreatmentSession.objects.get(pk=response.data["id"])
+        self.assertEqual(str(session.stimulation_current), "1.50")
+
+    def test_decimals_and_upper_limit(self):
+        self.assertEqual(self.post(stimulation_current="50.00").status_code, status.HTTP_201_CREATED)
+        TreatmentSession.objects.filter(case=self.case_1).delete()
+        for bad in ("50.01", "150", "1.555", "0", "-1", "abc"):
+            response = self.post(stimulation_current=bad)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, bad)
+            self.assertIn("stimulation_current", response.data, bad)
+
+    def test_older_apps_without_the_field_still_end_sessions(self):
+        response = self.post()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIsNone(response.data["stimulation_current"])
+
+    def test_doctor_and_engineer_see_it(self):
+        TreatmentSession.objects.filter(pk=self.session_1.pk).update(stimulation_current="0.75")
+        for user in (self.doctor_a, self.engineer):
+            rows = {s["id"]: s for s in results(self.client_for(user).get(SESSIONS))}
+            self.assertEqual(rows[self.session_1.pk]["stimulation_current"], "0.75")
+
+    def test_admin_change_form_has_the_field(self):
+        from django.contrib.admin.sites import site
+        from django.test import RequestFactory
+
+        request = RequestFactory().get("/admin/")
+        request.user = self.no_role  # superuser
+        model_admin = site._registry[TreatmentSession]
+        form = model_admin.get_form(request, obj=self.session_1)
+        self.assertIn("stimulation_current", form.base_fields)
+        self.assertIn("stimulation_current", model_admin.list_display)

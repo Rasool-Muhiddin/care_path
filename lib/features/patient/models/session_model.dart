@@ -1,3 +1,5 @@
+import 'stimulation_current.dart';
+
 /// نموذج جلسة العلاج — يطابق TreatmentSessionSerializer في treatments/serializers.py
 ///
 /// ملاحظات مطابقة مؤكدة من الـ serializer الفعلي:
@@ -17,6 +19,9 @@ class SessionModel {
   final int? durationMinutes;
   final Map<String, dynamic> deviceParameters;
   final String doctorNotes;
+
+  /// null for sessions saved before the field existed (shown as "—")
+  final double? stimulationCurrent;
   final DateTime createdAt;
 
   const SessionModel({
@@ -29,8 +34,12 @@ class SessionModel {
     this.durationMinutes,
     required this.deviceParameters,
     required this.doctorNotes,
+    this.stimulationCurrent,
     required this.createdAt,
   });
+
+  /// "1.5" / "—"
+  String get stimulationCurrentLabel => formatStimulationCurrent(stimulationCurrent);
 
   factory SessionModel.fromJson(Map<String, dynamic> json) {
     return SessionModel(
@@ -44,6 +53,7 @@ class SessionModel {
       deviceParameters:
           (json['device_parameters'] as Map<String, dynamic>?) ?? const {},
       doctorNotes: json['doctor_notes'] as String? ?? '',
+      stimulationCurrent: parseApiDecimal(json['stimulation_current']),
       createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     );
   }
@@ -56,10 +66,14 @@ class SessionModel {
 class NewSessionPayload {
   final int caseId;
 
-  const NewSessionPayload({required this.caseId});
+  /// Validated in the End Session dialog (StimulationCurrentInput.apiValue)
+  final String stimulationCurrent;
+
+  const NewSessionPayload({required this.caseId, required this.stimulationCurrent});
 
   Map<String, dynamic> toJson() => {
         'case': caseId,
+        'stimulation_current': stimulationCurrent,
         // UTC صريحاً: بدون إزاحة كان الخادم يفسّر الوقت المحلي على أنه UTC.
         // (للمريض يستبدله الخادم بوقته هو على أي حال)
         'session_date': DateTime.now().toUtc().toIso8601String(),

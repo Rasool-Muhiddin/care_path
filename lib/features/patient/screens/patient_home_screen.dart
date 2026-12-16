@@ -17,6 +17,7 @@ import '../models/session_model.dart';
 import '../patient_providers.dart';
 import 'attack_confirmation_prompt.dart';
 import 'log_attack_dialog.dart';
+import 'stimulation_current_dialog.dart';
 import '../../settings/settings_screen.dart';
 
 /// الشاشة الرئيسية للمريض: ملخص حالته (خطة العلاج ونوع الجهاز)، زر إنهاء
@@ -32,41 +33,18 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
   bool _confirmationChecked = false;
   bool _isEndingSession = false;
 
-  /// "إنهاء الجلسة": تأكيد بسيط (نعم/لا) ثم حفظ الجلسة مباشرة — بدون
-  /// تقييم أو ملاحظة. التأكيد يمنع ضغطة بالخطأ لأن الجلسة مرة واحدة يومياً.
+  /// "إنهاء الجلسة": a mandatory dialog for the stimulation current used in
+  /// this session (it also confirms the tap, since there is one session per
+  /// day). The session is created only with a valid value.
   Future<void> _endSession(int caseId) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => GlassDialog(
-        title: 'إنهاء الجلسة',
-        content: const Text('هل تريد إنهاء الجلسة؟', style: TextStyle(color: Colors.white)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            style: TextButton.styleFrom(foregroundColor: Colors.white70),
-            child: const Text('لا'),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white.withValues(alpha: 0.18),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-              ),
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('نعم'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    final current = await showStimulationCurrentDialog(context);
+    if (current == null || !mounted) return;
 
     setState(() => _isEndingSession = true);
     try {
-      await ref.read(patientRepositoryProvider).createSession(NewSessionPayload(caseId: caseId));
+      await ref.read(patientRepositoryProvider).createSession(
+            NewSessionPayload(caseId: caseId, stimulationCurrent: current),
+          );
       ref.invalidate(mySessionsProvider);
       ref.invalidate(myCaseProvider);
       if (mounted) {

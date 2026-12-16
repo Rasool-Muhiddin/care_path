@@ -5,7 +5,7 @@ from rest_framework import serializers
 from cases.models import Case, CaseStatus
 from cases.scoping import scoped_cases
 
-from .models import TreatmentSession
+from .models import STIMULATION_CURRENT_MAX, STIMULATION_CURRENT_MIN, TreatmentSession
 
 DAILY_LIMIT_MESSAGE = "تم تسجيل الجلسة اليومية بالفعل اليوم. حاول مرة أخرى غداً."
 
@@ -19,6 +19,20 @@ def patient_logged_today(case) -> bool:
 
 class TreatmentSessionSerializer(serializers.ModelSerializer):
     performed_by_name = serializers.SerializerMethodField()
+    # Optional for older apps; the current app always sends it. Returned as a
+    # string ("1.50", DRF default), null for sessions without a value.
+    stimulation_current = serializers.DecimalField(
+        max_digits=4, decimal_places=2, required=False, allow_null=True,
+        min_value=STIMULATION_CURRENT_MIN, max_value=STIMULATION_CURRENT_MAX,
+        error_messages={
+            "min_value": "يجب أن يكون تيار التحفيز أكبر من صفر.",
+            "max_value": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
+            "max_whole_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
+            "max_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
+            "max_decimal_places": "تيار التحفيز يقبل رقمين عشريين على الأكثر.",
+            "invalid": "أدخل رقماً صحيحاً لتيار التحفيز.",
+        },
+    )
 
     class Meta:
         model = TreatmentSession
@@ -32,6 +46,7 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
             "duration_minutes",
             "device_parameters",
             "doctor_notes",
+            "stimulation_current",
             "created_at",
         ]
         # device يُؤخذ دائماً من جهاز الحالة نفسها (case.device)، وليس من الطلب

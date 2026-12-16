@@ -17,6 +17,15 @@ final myCasesProvider = FutureProvider.autoDispose<List<CaseModel>>((ref) async 
   return ref.read(doctorRepositoryProvider).fetchMyCases();
 });
 
+/// Doctor home search: cases whose patient name / username matches [query]
+/// (server-side, ?search=). The empty query is never requested here: the
+/// screen shows [myCasesProvider] instead.
+final doctorCaseSearchProvider =
+    FutureProvider.autoDispose.family<List<CaseModel>, String>((ref, query) async {
+  ref.watch(authStateProvider);
+  return ref.read(doctorRepositoryProvider).fetchMyCases(search: query);
+});
+
 /// قائمة المرضى — تُستخدم بشاشة إنشاء حالة جديدة
 final patientsListProvider = FutureProvider.autoDispose<List<PatientModel>>((ref) async {
   return ref.read(doctorRepositoryProvider).fetchPatients();

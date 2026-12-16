@@ -14,9 +14,16 @@ class DoctorRepository {
   final ApiClient _client;
 
   /// حالات الطبيب الحالي فقط (الفلترة تلقائية من الـ backend عبر get_queryset)
-  Future<List<CaseModel>> fetchMyCases() async {
+  /// [search]: بحث في الخادم باسم المريض أو اسم المستخدم (?search=)، داخل
+  /// نطاق الطبيب نفسه دائماً.
+  Future<List<CaseModel>> fetchMyCases({String? search}) async {
     try {
-      final items = await _client.getAllPages(ApiEndpoints.cases);
+      final items = await _client.getAllPages(
+        ApiEndpoints.cases,
+        queryParameters: {
+          if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        },
+      );
       return items.map(CaseModel.fromJson).toList();
     } on DioException catch (e) {
       throw _client.mapError(e);

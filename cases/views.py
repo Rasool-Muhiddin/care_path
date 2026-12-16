@@ -1,4 +1,4 @@
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import viewsets, permissions
 from rest_framework.exceptions import PermissionDenied
@@ -37,7 +37,16 @@ class CaseViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
 
     فلترة اختيارية: ?device=<uuid> — تُستخدم من شاشة تفاصيل الجهاز عند
     المهندس لعرض الحالات المرتبطة بجهاز معيّن فقط.
+
+    بحث اختياري: ?search=<text> — باسم المريض (الاسم الأول/الأخير/اسم
+    المستخدم)، جزئي وبلا حساسية لحالة الأحرف. كل كلمة يجب أن تطابق أحد
+    الحقول، فـ "ali hassan" يجد first_name=Ali و last_name=Hassan. يُطبَّق
+    بعد scoped_cases، فالطبيب لا يجد إلا مرضاه.
     """
+
+    # حد لطول نص البحث وعدد كلماته (طلب طويل جداً = استعلام بعشرات الشروط)
+    SEARCH_MAX_LENGTH = 100
+    SEARCH_MAX_TERMS = 5
 
     serializer_class = CaseSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -66,6 +75,14 @@ class CaseViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
         device_id = uuid_query_param(self.request, "device")
         if device_id:
             queryset = queryset.filter(device_id=device_id)
+
+        search = (self.request.query_params.get("search") or "").strip()[: self.SEARCH_MAX_LENGTH]
+        for term in search.split()[: self.SEARCH_MAX_TERMS]:
+            queryset = queryset.filter(
+                Q(patient__first_name__icontains=term)
+                | Q(patient__last_name__icontains=term)
+                | Q(patient__username__icontains=term)
+            )
 
         return queryset
 

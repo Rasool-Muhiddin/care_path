@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -23,15 +24,63 @@ import '../../settings/settings_screen.dart';
 /// who haven't logged a session today", we'd need to fetch each case's
 /// latest TreatmentSession (either a new aggregate endpoint, or a field
 /// added to CaseSerializer).
-class DoctorHomeScreen extends ConsumerWidget {
+class DoctorHomeScreen extends ConsumerStatefulWidget {
   const DoctorHomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DoctorHomeScreen> createState() => _DoctorHomeScreenState();
+}
+
+class _DoctorHomeScreenState extends ConsumerState<DoctorHomeScreen> {
+  /// Wait this long after the last keystroke before asking the server.
+  static const _searchDebounce = Duration(milliseconds: 400);
+
+  final _searchController = TextEditingController();
+  Timer? _debounce;
+
+  /// The query actually sent to the server (trimmed, after the debounce).
+  /// Empty = the normal "My Cases" list.
+  String _query = '';
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String text) {
+    _debounce?.cancel();
+    // Rebuild now so the clear (X) button and the pending spinner follow the text
+    setState(() {});
+    _debounce = Timer(_searchDebounce, () {
+      if (!mounted) return;
+      final query = text.trim();
+      if (query != _query) setState(() => _query = query);
+    });
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _searchController.clear();
+    setState(() => _query = '');
+  }
+
+  /// True while typed text hasn't been sent yet (inside the debounce window).
+  bool get _searchPending => _searchController.text.trim() != _query;
+
+  @override
+  Widget build(BuildContext context) {
     final authState = ref.watch(authStateProvider);
     final username = authState is AuthAuthenticated ? authState.user.username : '';
-    final casesAsync = ref.watch(myCasesProvider);
+    final searching = _query.isNotEmpty;
+    final casesAsync =
+        searching ? ref.watch(doctorCaseSearchProvider(_query)) : ref.watch(myCasesProvider);
     final topPadding = kToolbarHeight + MediaQuery.of(context).padding.top;
+
+    void reload() => searching
+        ? ref.invalidate(doctorCaseSearchProvider(_query))
+        : ref.invalidate(myCasesProvider);
 
     return LtrScope(
       child: Scaffold(
@@ -59,48 +108,75 @@ class DoctorHomeScreen extends ConsumerWidget {
         body: AppGradientBackground(
           child: Padding(
             padding: EdgeInsets.only(top: topPadding),
-            child: RefreshIndicator(
-              onRefresh: () async => ref.invalidate(myCasesProvider),
-              child: casesAsync.when(
-                loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
-                error: (error, _) => ErrorView(
-                  message: error.toString(),
-                  onRetry: () => ref.invalidate(myCasesProvider),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                  child: _PatientSearchBar(
+                    controller: _searchController,
+                    loading: _searchPending || (searching && casesAsync.isLoading),
+                    onChanged: _onSearchChanged,
+                    onClear: _clearSearch,
+                  ),
                 ),
-                data: (cases) {
-                  if (cases.isEmpty) {
-                    return const EmptyView(icon: Icons.folder_off_outlined, color: AppAccent.caseC, message: 'No cases yet — tap "New Case" to get started');
-                  }
-                  final sorted = _sortByPriority(cases);
-                  return ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 88),
-                    children: [
-                      SectionHeader(
-                        icon: Icons.folder_shared_outlined,
-                        color: AppAccent.caseC,
-                        title: 'My Cases',
-                        subtitleSpans: [
-                          TextSpan(
-                            text: '${sorted.length}',
-                            style: TextStyle(
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () async => reload(),
+                    child: casesAsync.when(
+                      loading: () =>
+                          const Center(child: CircularProgressIndicator(color: Colors.white)),
+                      error: (error, _) => ErrorView(
+                        message: error.toString(),
+                        onRetry: reload,
+                      ),
+                      data: (cases) {
+                        if (cases.isEmpty) {
+                          return searching
+                              ? const EmptyView(
+                                  icon: Icons.person_search_outlined,
+                                  color: AppAccent.caseC,
+                                  message: 'No patients found',
+                                )
+                              : const EmptyView(
+                                  icon: Icons.folder_off_outlined,
+                                  color: AppAccent.caseC,
+                                  message: 'No cases yet — tap "New Case" to get started',
+                                );
+                        }
+                        final sorted = _sortByPriority(cases);
+                        return ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 88),
+                          children: [
+                            SectionHeader(
+                              icon: searching ? Icons.person_search_outlined : Icons.folder_shared_outlined,
                               color: AppAccent.caseC,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                              shadows: [
-                                Shadow(color: AppAccent.caseC.withValues(alpha: 0.55), blurRadius: 14),
+                              title: searching ? 'Search Results' : 'My Cases',
+                              subtitleSpans: [
+                                TextSpan(
+                                  text: '${sorted.length}',
+                                  style: TextStyle(
+                                    color: AppAccent.caseC,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    shadows: [
+                                      Shadow(color: AppAccent.caseC.withValues(alpha: 0.55), blurRadius: 14),
+                                    ],
+                                  ),
+                                ),
+                                TextSpan(text: searching ? ' matching cases' : ' active cases'),
                               ],
                             ),
-                          ),
-                          const TextSpan(text: ' active cases'),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _CasesGroup(cases: sorted),
-                    ],
-                  );
-                },
-              ),
+                            const SizedBox(height: 12),
+                            _CasesGroup(cases: sorted),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -127,6 +203,64 @@ class DoctorHomeScreen extends ConsumerWidget {
         return b.updatedAt.compareTo(a.updatedAt);
       });
     return sorted;
+  }
+}
+
+/// Glass search field for the doctor's patients: clear (X) button while
+/// there is text, a small spinner while a search is pending or loading.
+class _PatientSearchBar extends StatelessWidget {
+  const _PatientSearchBar({
+    required this.controller,
+    required this.loading,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final bool loading;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassContainer(
+      borderRadius: 16,
+      padding: EdgeInsets.zero,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textInputAction: TextInputAction.search,
+        style: const TextStyle(color: Colors.white),
+        cursorColor: Colors.white,
+        decoration: InputDecoration(
+          hintText: 'Search patients',
+          hintStyle: const TextStyle(color: Colors.white54),
+          prefixIcon: const Icon(Icons.search, color: Colors.white70),
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 14),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+                  ),
+                ),
+              if (controller.text.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear search',
+                  icon: const Icon(Icons.close, color: Colors.white70),
+                  onPressed: onClear,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -514,3 +514,43 @@ class ManagerOnlyCaseWriteTests(CareWorldMixin, APITestCase):
         response = client.patch(case_url(self.case_1), {"treatment_plan": "x"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(client.delete(case_url(self.orphan_case)).status_code, status.HTTP_204_NO_CONTENT)
+
+
+class CaseSearchTests(CareWorldMixin, APITestCase):
+    """?search= on /api/cases/: patient name/username, partial, case-insensitive,
+    and always inside the caller's scope (a doctor only finds their own patients)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.patient_1.first_name, cls.patient_1.last_name = "Ali", "Hassan"
+        cls.patient_1.save()
+        cls.patient_2.first_name, cls.patient_2.last_name = "Ali", "Kareem"
+        cls.patient_2.save()
+
+    def search(self, user, text):
+        response = self.client_for(user).get(CASES, {"search": text})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [c["id"] for c in results(response)]
+
+    def test_partial_case_insensitive_first_or_last_name(self):
+        self.assertEqual(self.search(self.doctor_a, "has"), [self.case_1.pk])
+        self.assertEqual(self.search(self.doctor_a, "ALI"), [self.case_1.pk])
+
+    def test_full_name_matches_across_fields(self):
+        self.assertEqual(self.search(self.doctor_a, "ali hassan"), [self.case_1.pk])
+        self.assertEqual(self.search(self.doctor_a, "ali kareem"), [])
+
+    def test_matches_username(self):
+        self.assertEqual(self.search(self.doctor_a, "patient_1"), [self.case_1.pk])
+
+    def test_doctor_never_finds_other_doctors_patients(self):
+        # patient_2 (doctor_b) is also called Ali
+        self.assertEqual(self.search(self.doctor_a, "kareem"), [])
+        self.assertEqual(self.search(self.doctor_b, "ali"), [self.case_2.pk])
+
+    def test_patient_search_stays_in_own_scope(self):
+        self.assertEqual(self.search(self.patient_1, "patient"), [self.case_1.pk])
+
+    def test_blank_search_returns_normal_list(self):
+        self.assertEqual(self.search(self.doctor_a, "   "), [self.case_1.pk])

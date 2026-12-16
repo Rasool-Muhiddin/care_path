@@ -38,8 +38,11 @@ class SessionModel {
     required this.createdAt,
   });
 
-  /// "1.5" / "—"
+  /// "1.5" / "—" (calendar cells: no room for the unit)
   String get stimulationCurrentLabel => formatStimulationCurrent(stimulationCurrent);
+
+  /// "1.5 mA" / "—"
+  String get stimulationCurrentWithUnit => formatStimulationCurrentWithUnit(stimulationCurrent);
 
   factory SessionModel.fromJson(Map<String, dynamic> json) {
     return SessionModel(

@@ -272,7 +272,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         const SectionHeader(
           icon: Icons.electric_bolt_outlined,
           color: AppAccent.doctor,
-          title: 'Stimulation Current',
+          title: 'Stimulation Current (mA)',
           subtitleText: 'One point per session; sessions without a recorded value are skipped.',
         ),
         const SizedBox(height: 10),
@@ -301,10 +301,10 @@ class _CurrentSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     const color = StimulationCurrentChart.lineColor;
     final figures = [
-      _Figure('Last', formatStimulationCurrent(series.last), color: color),
-      _Figure('Average', formatStimulationCurrent(series.average)),
-      _Figure('Min', formatStimulationCurrent(series.min)),
-      _Figure('Max', formatStimulationCurrent(series.max)),
+      _Figure('Last', formatStimulationCurrentWithUnit(series.last), color: color),
+      _Figure('Average', formatStimulationCurrentWithUnit(series.average)),
+      _Figure('Min', formatStimulationCurrentWithUnit(series.min)),
+      _Figure('Max', formatStimulationCurrentWithUnit(series.max)),
     ];
     return Row(
       children: [

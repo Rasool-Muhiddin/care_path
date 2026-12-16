@@ -47,14 +47,14 @@ class _StimulationCurrentDialogState extends State<_StimulationCurrentDialog> {
     return PopScope(
       canPop: false,
       child: GlassDialog(
-        title: 'تيار التحفيز المستخدم في هذه الجلسة',
+        title: 'تيار التحفيز المستخدم في هذه الجلسة (mA)',
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'أدخل قيمة التيار التي استخدمتها في جلسة اليوم لإنهاء الجلسة.',
+                'أدخل قيمة التيار بالملي أمبير (mA) التي استخدمتها في جلسة اليوم لإنهاء الجلسة.',
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
               const SizedBox(height: 14),
@@ -71,6 +71,8 @@ class _StimulationCurrentDialogState extends State<_StimulationCurrentDialog> {
                 onSubmitted: (_) => _confirm(),
                 decoration: InputDecoration(
                   hintText: 'مثال: 1.5',
+                  suffixText: stimulationCurrentUnit,
+                  suffixStyle: const TextStyle(color: Colors.white70, fontSize: 16),
                   hintStyle: const TextStyle(color: Colors.white38, fontSize: 16),
                   errorText: _input.error,
                   errorMaxLines: 2,

@@ -26,9 +26,9 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
         min_value=STIMULATION_CURRENT_MIN, max_value=STIMULATION_CURRENT_MAX,
         error_messages={
             "min_value": "يجب أن يكون تيار التحفيز أكبر من صفر.",
-            "max_value": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
-            "max_whole_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
-            "max_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX}.",
+            "max_value": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
+            "max_whole_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
+            "max_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
             "max_decimal_places": "تيار التحفيز يقبل رقمين عشريين على الأكثر.",
             "invalid": "أدخل رقماً صحيحاً لتيار التحفيز.",
         },

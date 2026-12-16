@@ -65,6 +65,8 @@ void main() {
     expect(formatStimulationCurrent(0.75), '0.75');
     expect(formatStimulationCurrent(1.5), '1.5');
     expect(formatStimulationCurrent(2), '2');
+    expect(formatStimulationCurrentWithUnit(1.5), '1.5 mA');
+    expect(formatStimulationCurrentWithUnit(null), '—');
     expect(parseApiDecimal('1.50'), 1.5);
     expect(parseApiDecimal(null), isNull);
   });

@@ -26,6 +26,7 @@ class SessionCalendarStrings {
     required this.durationLabel,
     required this.timeLabel,
     required this.currentLabel,
+    required this.legendCurrent,
     required this.today,
   });
 
@@ -39,6 +40,9 @@ class SessionCalendarStrings {
 
   /// Stimulation current of the session ("—" when not recorded)
   final String currentLabel;
+
+  /// Legend line explaining the number under the day (cells have no room for "mA")
+  final String legendCurrent;
   final String today;
 
   static final en = SessionCalendarStrings(
@@ -53,6 +57,7 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'Duration: $m min',
     timeLabel: 'Time',
     currentLabel: 'Stimulation current',
+    legendCurrent: 'Under the day: current (mA)',
     today: 'Today',
   );
 
@@ -68,6 +73,7 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'المدة: $m دقيقة',
     timeLabel: 'الوقت',
     currentLabel: 'تيار التحفيز',
+    legendCurrent: 'تحت اليوم: التيار (mA)',
     today: 'اليوم',
   );
 }
@@ -417,6 +423,13 @@ class _SessionCalendarState extends State<SessionCalendar> {
           const SizedBox(width: 6),
           Text(s.legendNoSession, style: legendText),
         ]),
+        if (widget.showCurrent)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.electric_bolt_outlined, size: 14, color: Colors.white70),
+            const SizedBox(width: 6),
+            // Flexible: wraps on narrow phones / large fonts instead of overflowing
+            Flexible(child: Text(s.legendCurrent, style: legendText)),
+          ]),
         if (!_picking)
           Text(
             s.sessionsInMonth(_sessionsInVisibleMonth),
@@ -510,7 +523,7 @@ class _DayDetails extends StatelessWidget {
                 children: [
                   Text('${strings.timeLabel}: ${_two(t.hour)}:${_two(t.minute)}', style: hint),
                   Text(
-                    '${strings.currentLabel}: ${session.stimulationCurrentLabel}',
+                    '${strings.currentLabel}: ${session.stimulationCurrentWithUnit}',
                     style: hint,
                   ),
                   if (session.durationMinutes != null)

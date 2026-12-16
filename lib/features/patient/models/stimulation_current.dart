@@ -1,6 +1,9 @@
 import 'package:flutter/services.dart';
 
-/// Stimulation current per session — same bounds as the backend
+/// Unit of the stimulation current (milliamps), shown with every value.
+const String stimulationCurrentUnit = 'mA';
+
+/// Stimulation current per session, in mA — same bounds as the backend
 /// (treatments.models.STIMULATION_CURRENT_MIN / _MAX): > 0, at most 2
 /// decimals, at most 50.
 const double stimulationCurrentMax = 50;
@@ -66,7 +69,7 @@ class StimulationCurrentInput {
       return const StimulationCurrentInput._(null, 'يجب أن تكون القيمة أكبر من صفر');
     }
     if (value > stimulationCurrentMax) {
-      return const StimulationCurrentInput._(null, 'القيمة يجب ألا تتجاوز 50');
+      return const StimulationCurrentInput._(null, 'القيمة يجب ألا تتجاوز 50 mA');
     }
     return StimulationCurrentInput._(value, null);
   }
@@ -79,6 +82,10 @@ String formatStimulationCurrent(double? value) {
   if (s.contains('.')) s = s.replaceFirst(RegExp(r'\.?0+$'), '');
   return s;
 }
+
+/// "1.5 mA"; "—" for null (no unit on a missing value).
+String formatStimulationCurrentWithUnit(double? value) =>
+    value == null ? '—' : '${formatStimulationCurrent(value)} $stimulationCurrentUnit';
 
 /// The API returns a decimal string ("1.50"); accept numbers too.
 double? parseApiDecimal(Object? json) {

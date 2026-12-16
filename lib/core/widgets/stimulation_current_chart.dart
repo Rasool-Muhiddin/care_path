@@ -87,7 +87,7 @@ class StimulationCurrentChart extends StatelessWidget {
               getTooltipItems: (touched) => [
                 for (final t in touched)
                   LineTooltipItem(
-                    '${_tooltipDate(series.points[t.spotIndex].time)}\n${formatStimulationCurrent(t.y)}',
+                    '${_tooltipDate(series.points[t.spotIndex].time)}\n${formatStimulationCurrentWithUnit(t.y)}',
                     const TextStyle(color: Colors.white, fontSize: 12),
                   ),
               ],
@@ -97,6 +97,8 @@ class StimulationCurrentChart extends StatelessWidget {
             rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
             topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
             leftTitles: AxisTitles(
+              axisNameWidget: const Text(stimulationCurrentUnit, style: TextStyle(color: Colors.white70, fontSize: 11)),
+              axisNameSize: 16,
               sideTitles: SideTitles(
                 showTitles: true,
                 reservedSize: 36,

@@ -15,6 +15,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='treatmentsession',
             name='stimulation_current',
-            field=models.DecimalField(blank=True, decimal_places=2, help_text='Stimulation current used in this session (0.01 – 50.00)', max_digits=4, null=True, validators=[django.core.validators.MinValueValidator(Decimal('0.01')), django.core.validators.MaxValueValidator(Decimal('50.00'))]),
+            field=models.DecimalField(blank=True, decimal_places=2, help_text='Stimulation current used in this session, in milliamps (0.01 – 50.00 mA)', max_digits=4, null=True, validators=[django.core.validators.MinValueValidator(Decimal('0.01')), django.core.validators.MaxValueValidator(Decimal('50.00'))], verbose_name='Stimulation current (mA)'),
         ),
     ]

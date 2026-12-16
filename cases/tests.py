@@ -554,3 +554,97 @@ class CaseSearchTests(CareWorldMixin, APITestCase):
 
     def test_blank_search_returns_normal_list(self):
         self.assertEqual(self.search(self.doctor_a, "   "), [self.case_1.pk])
+
+
+class SeizureTypeTests(CareWorldMixin, APITestCase):
+    """Case.seizure_types: epilepsy only, allowed codes, no duplicates, optional."""
+
+    def create(self, **fields):
+        payload = {"patient": self.patient_4.pk, "diagnosis_type": "epilepsy", **fields}
+        return self.client_for(self.doctor_a).post(CASES, payload, format="json")
+
+    def test_create_epilepsy_case_with_several_types(self):
+        response = self.create(seizure_types=["typical_absence", "focal_preserved", "unclassified"])
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        # Stored in SeizureType order, labels from the same place
+        self.assertEqual(response.data["seizure_types"], ["focal_preserved", "typical_absence", "unclassified"])
+        self.assertEqual(
+            response.data["seizure_type_labels"],
+            ["Focal with preserved consciousness", "Typical absence seizure", "Unclassified"],
+        )
+
+    def test_optional(self):
+        response = self.create()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["seizure_types"], [])
+
+    def test_unknown_code_rejected(self):
+        response = self.create(seizure_types=["focal_preserved", "made_up"])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("seizure_types", response.data)
+
+    def test_duplicates_rejected(self):
+        response = self.create(seizure_types=["generalized_tc", "generalized_tc"])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("seizure_types", response.data)
+
+    def test_rejected_for_migraine(self):
+        response = self.create(diagnosis_type="migraine", seizure_types=["generalized_tc"])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("seizure_types", response.data)
+        self.assertEqual(self.create(diagnosis_type="migraine", seizure_types=[]).status_code, 201)
+
+    def test_edit_on_epilepsy_case(self):
+        case = Case.objects.get(pk=self.create().data["id"])
+        response = self.client_for(self.doctor_a).patch(
+            case_url(case), {"seizure_types": ["generalized_tonic"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        case.refresh_from_db()
+        self.assertEqual(case.seizure_types, ["generalized_tonic"])
+
+    def test_patch_on_migraine_case_rejected(self):
+        response = self.client_for(self.doctor_a).patch(
+            case_url(self.case_1), {"seizure_types": ["generalized_tonic"]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_switching_to_migraine_clears_types(self):
+        case = Case.objects.get(pk=self.create(seizure_types=["generalized_tc"]).data["id"])
+        response = self.client_for(self.doctor_a).patch(
+            case_url(case), {"diagnosis_type": "migraine"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        case.refresh_from_db()
+        self.assertEqual(case.seizure_types, [])
+
+    def test_engineer_reads_them(self):
+        case = Case.objects.get(pk=self.create(seizure_types=["generalized_atonic"]).data["id"])
+        response = self.client_for(self.engineer).get(case_url(case))
+        self.assertEqual(response.data["seizure_types"], ["generalized_atonic"])
+
+    def test_model_clean_for_admin(self):
+        from django.core.exceptions import ValidationError
+
+        self.case_1.seizure_types = ["generalized_tc"]  # case_1 is migraine
+        with self.assertRaises(ValidationError):
+            self.case_1.clean()
+        self.case_1.diagnosis_type = "epilepsy"
+        self.case_1.clean()
+        self.case_1.seizure_types = ["nope"]
+        with self.assertRaises(ValidationError):
+            self.case_1.clean()
+
+    def test_flutter_list_matches_backend(self):
+        """lib/features/doctor/models/seizure_type.dart mirrors SeizureType:
+        same codes, labels and order."""
+        import re
+        from pathlib import Path
+
+        from django.conf import settings
+
+        from .models import SeizureType
+
+        dart = (Path(settings.BASE_DIR) / "lib/features/doctor/models/seizure_type.dart").read_text("utf-8")
+        pairs = re.findall(r"^\s+\w+\('([a-z_]+)', '([^']+)'\)[,;]$", dart, re.M)
+        self.assertEqual(pairs, list(SeizureType.choices))

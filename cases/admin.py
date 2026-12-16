@@ -8,6 +8,7 @@ class CaseAdmin(admin.ModelAdmin):
     list_display = ("id", "patient", "doctor", "diagnosis_type", "status", "created_at")
     list_filter = ("status", "diagnosis_type")
     search_fields = ("patient__username", "doctor__username")
+    # seizure_types: JSON list of cases.models.SeizureType codes (epilepsy only)
 
 
 @admin.register(AttackEvent)

@@ -1,3 +1,5 @@
+import 'seizure_type.dart';
+
 /// Diagnosis types — matches DiagnosisType in cases/models.py
 enum DiagnosisType {
   migraine('migraine', 'Migraine'),
@@ -92,6 +94,9 @@ class CaseModel {
   final Map<String, dynamic> deviceSetupParameters;
   final DiagnosisType diagnosisType;
   final String? diseaseType;
+
+  /// Epilepsy only (empty for migraine and when not known yet)
+  final List<SeizureType> seizureTypes;
   final CaseStatus status;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
@@ -119,6 +124,7 @@ class CaseModel {
     required this.deviceSetupParameters,
     required this.diagnosisType,
     this.diseaseType,
+    this.seizureTypes = const [],
     required this.status,
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
@@ -151,6 +157,7 @@ class CaseModel {
       diseaseType: (json['disease_type'] as String?)?.isNotEmpty == true
           ? json['disease_type'] as String?
           : null,
+      seizureTypes: SeizureType.listFromJson(json['seizure_types']),
       status: CaseStatus.fromApiValue(json['status'] as String),
       monthlyEpisodeCount: json['monthly_episode_count'] as int?,
       episodeDurationMinutes: json['episode_duration_minutes'] as int?,
@@ -176,6 +183,7 @@ class NewCasePayload {
   final Map<String, dynamic> deviceSetupParameters;
   final DiagnosisType diagnosisType;
   final String? diseaseType;
+  final List<SeizureType> seizureTypes;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
   final String symptoms;
@@ -191,6 +199,7 @@ class NewCasePayload {
     this.deviceSetupParameters = const {},
     required this.diagnosisType,
     this.diseaseType,
+    this.seizureTypes = const [],
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
     this.symptoms = '',
@@ -207,6 +216,9 @@ class NewCasePayload {
         'device_setup_parameters': deviceSetupParameters,
         'diagnosis_type': diagnosisType.apiValue,
         if (diseaseType != null) 'disease_type': diseaseType,
+        // Epilepsy only (the server rejects seizure types for migraine)
+        if (diagnosisType == DiagnosisType.epilepsy)
+          'seizure_types': seizureTypes.map((t) => t.apiValue).toList(),
         if (monthlyEpisodeCount != null) 'monthly_episode_count': monthlyEpisodeCount,
         if (episodeDurationMinutes != null) 'episode_duration_minutes': episodeDurationMinutes,
         'symptoms': symptoms,
@@ -225,11 +237,15 @@ class CaseUpdatePayload {
   final String initialEvaluation;
   final int? totalSessionsPlanned;
 
+  /// null = not sent (the case isn't epilepsy)
+  final List<SeizureType>? seizureTypes;
+
   const CaseUpdatePayload({
     required this.status,
     required this.treatmentPlan,
     required this.initialEvaluation,
     this.totalSessionsPlanned,
+    this.seizureTypes,
   });
 
   Map<String, dynamic> toJson() => {
@@ -237,5 +253,6 @@ class CaseUpdatePayload {
         'treatment_plan': treatmentPlan,
         'initial_evaluation': initialEvaluation,
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
+        if (seizureTypes != null) 'seizure_types': seizureTypes!.map((t) => t.apiValue).toList(),
       };
 }

@@ -68,6 +68,11 @@ class CaseSummarySection extends ConsumerWidget {
           children: [
             _Row('Diagnosis', c.diagnosisType.label),
             _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
+            if (c.diagnosisType == DiagnosisType.epilepsy)
+              _Row(
+                'Seizure types',
+                c.seizureTypes.isEmpty ? '—' : c.seizureTypes.map((t) => '• ${t.label}').join('\n'),
+              ),
             _Row('Average attacks / month', c.monthlyEpisodeCount?.toString() ?? '—'),
             _Row(
               'Average attack duration',

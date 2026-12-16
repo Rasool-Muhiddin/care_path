@@ -6,6 +6,8 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
+import '../models/seizure_type.dart';
+import '../widgets/seizure_type_field.dart';
 
 /// Opens the "Edit Case" form (status, total sessions planned, initial
 /// evaluation, treatment plan) in a modal bottom sheet. Resolves to the
@@ -89,6 +91,7 @@ class _EditCaseForm extends ConsumerStatefulWidget {
 
 class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   late CaseStatus _status;
+  late List<SeizureType> _seizureTypes;
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
   late final TextEditingController _totalSessionsController;
@@ -100,6 +103,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   void initState() {
     super.initState();
     _status = widget.caseModel.status;
+    _seizureTypes = widget.caseModel.seizureTypes;
     _treatmentPlanController = TextEditingController(text: widget.caseModel.treatmentPlan);
     _initialEvaluationController = TextEditingController(text: widget.caseModel.initialEvaluation);
     _totalSessionsController =
@@ -121,6 +125,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     super.dispose();
   }
 
+  bool get _isEpilepsy => widget.caseModel.diagnosisType == DiagnosisType.epilepsy;
+
   Future<void> _save() async {
     setState(() {
       _isSaving = true;
@@ -134,6 +140,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               treatmentPlan: _treatmentPlanController.text.trim(),
               initialEvaluation: _initialEvaluationController.text.trim(),
               totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
+              // Epilepsy only; not sent for migraine
+              seizureTypes: _isEpilepsy ? _seizureTypes : null,
             ),
           );
       if (mounted) Navigator.of(context).pop(updated);
@@ -187,6 +195,20 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               },
             ),
             const SizedBox(height: 20),
+
+            if (_isEpilepsy) ...[
+              const _FieldLabel('Seizure Type', icon: Icons.bolt_outlined),
+              const SizedBox(height: 8),
+              SeizureTypeField(
+                selected: _seizureTypes,
+                enabled: !_isSaving,
+                onChanged: (value) => setState(() {
+                  _seizureTypes = value;
+                  _hasUnsavedChanges = true;
+                }),
+              ),
+              const SizedBox(height: 20),
+            ],
 
             const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
             const SizedBox(height: 8),

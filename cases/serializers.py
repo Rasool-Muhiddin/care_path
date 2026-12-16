@@ -17,6 +17,7 @@ from .models import (
     CaseStatus,
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
+    SeizureType,
 )
 
 
@@ -38,6 +39,15 @@ class CaseSerializer(serializers.ModelSerializer):
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
     completed_sessions_count = serializers.SerializerMethodField()
     remaining_sessions_count = serializers.SerializerMethodField()
+    # Epilepsy only, optional. Unknown codes are rejected by ChoiceField;
+    # duplicates and the diagnosis rule in validate_seizure_types / validate.
+    seizure_types = serializers.ListField(
+        child=serializers.ChoiceField(choices=SeizureType.choices),
+        allow_empty=True, required=False,
+    )
+    # Display labels, same order (labels live only in SeizureType)
+    seizure_type_labels = serializers.SerializerMethodField()
+
     class Meta:
         model = Case
         fields = [
@@ -54,6 +64,8 @@ class CaseSerializer(serializers.ModelSerializer):
             "device_setup_parameters",
             "diagnosis_type",
             "disease_type",
+            "seizure_types",
+            "seizure_type_labels",
             "status",
             "monthly_episode_count",
             "episode_duration_minutes",
@@ -77,6 +89,17 @@ class CaseSerializer(serializers.ModelSerializer):
         if not obj.doctor:
             return None
         return obj.doctor.get_full_name() or obj.doctor.username
+
+    def get_seizure_type_labels(self, obj):
+        labels = dict(SeizureType.choices)
+        return [labels.get(code, code) for code in obj.seizure_types or []]
+
+    def validate_seizure_types(self, value):
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError("Each seizure type can be selected only once.")
+        # Stored in the fixed SeizureType order, whatever order was sent
+        order = {code: i for i, code in enumerate(SeizureType.values)}
+        return sorted(value, key=order.__getitem__)
 
     def get_responsible_engineer_name(self, obj):
         clinic = obj.device.clinic if obj.device else None
@@ -172,6 +195,18 @@ class CaseSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"device": "هذا الجهاز مرتبط بحالة نشطة أخرى (جهاز واحد لكل مريض)."}
                 )
+
+        # 6. seizure_types: epilepsy only. Sent non-empty for another diagnosis
+        #    = error. Changing the diagnosis away from epilepsy without sending
+        #    the field (e.g. an older app) clears the stored list.
+        diagnosis = attrs.get("diagnosis_type", getattr(self.instance, "diagnosis_type", None))
+        if diagnosis != DiagnosisType.EPILEPSY:
+            if attrs.get("seizure_types"):
+                raise serializers.ValidationError(
+                    {"seizure_types": "Seizure types can only be set for epilepsy cases."}
+                )
+            if self.instance is not None and self.instance.seizure_types:
+                attrs["seizure_types"] = []
 
         disease_type = attrs.get("disease_type")
         if disease_type:

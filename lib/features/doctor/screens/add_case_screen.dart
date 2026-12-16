@@ -11,6 +11,8 @@ import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import '../models/device_model.dart';
 import '../models/patient_model.dart';
+import '../models/seizure_type.dart';
+import '../widgets/seizure_type_field.dart';
 import 'add_patient_dialog.dart';
 
 /// Duration unit for the "attack duration" field — UI-only; the value is
@@ -124,6 +126,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   DeviceModel? _selectedDevice;
   DiagnosisType _selectedDiagnosis = DiagnosisType.migraine;
   String _selectedDiseaseType = diseaseTypeChoicesFor(DiagnosisType.migraine).first.$1;
+  List<SeizureType> _seizureTypes = const [];
   _DurationUnit _durationUnit = _DurationUnit.minutes;
   bool _isSubmitting = false;
 
@@ -167,6 +170,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               deviceId: _selectedDevice?.id,
               diagnosisType: _selectedDiagnosis,
               diseaseType: _selectedDiseaseType,
+              seizureTypes: _selectedDiagnosis == DiagnosisType.epilepsy ? _seizureTypes : const [],
               monthlyEpisodeCount: int.tryParse(_monthlyEpisodeCountController.text.trim()),
               episodeDurationMinutes: episodeDurationMinutes,
               symptoms: _symptomsController.text.trim(),
@@ -357,6 +361,8 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                         // migraine types) — reset to the new diagnosis's first
                         // option whenever the diagnosis changes.
                         _selectedDiseaseType = diseaseTypeChoicesFor(value).first.$1;
+                        // Seizure types are epilepsy-only: drop them on migraine
+                        if (value != DiagnosisType.epilepsy) _seizureTypes = const [];
                       });
                     },
                   ),
@@ -381,6 +387,18 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                     onChanged: (value) => setState(() => _selectedDiseaseType = value!),
                   ),
                   const SizedBox(height: 20),
+
+                  // --- Seizure types: epilepsy only, several allowed, optional ---
+                  if (_selectedDiagnosis == DiagnosisType.epilepsy) ...[
+                    _sectionTitle('Seizure Type', icon: Icons.bolt_outlined, color: AppAccent.caseC),
+                    const SizedBox(height: 8),
+                    SeizureTypeField(
+                      selected: _seizureTypes,
+                      enabled: !_isSubmitting,
+                      onChanged: (value) => setState(() => _seizureTypes = value),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
 
                   // --- Symptoms ---
                   _sectionTitle('Symptoms', icon: Icons.sick_outlined, color: AppAccent.caseC),

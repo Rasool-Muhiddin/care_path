@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
@@ -29,6 +30,41 @@ class MigraineType(models.TextChoices):
     CHRONIC = "chronic", "Chronic Migraine"
     MENSTRUAL = "menstrual", "Menstrual Migraine"
     VESTIBULAR = "vestibular", "Vestibular Migraine"
+
+
+class SeizureType(models.TextChoices):
+    """Seizure types of an epilepsy case (Case.seizure_types, several allowed).
+
+    The single place where codes and display labels are defined. Codes are
+    stored, so never rename one; add new ones at the end of their group. The
+    Flutter app mirrors this list in lib/features/doctor/models/seizure_type.dart
+    (same order and wording; cases.tests.SeizureTypeTests checks it).
+
+    Different level from disease_type (EpilepsyType: the epilepsy *type*,
+    one value): this is the list of seizure types the patient has.
+    """
+
+    FOCAL_PRESERVED = "focal_preserved", "Focal with preserved consciousness"
+    FOCAL_IMPAIRED = "focal_impaired", "Focal with impaired consciousness"
+    FOCAL_TO_BILATERAL_TC = "focal_to_bilateral_tc", "Focal with bilateral tonic clonic seizure"
+    GENERALIZED_TC = "generalized_tc", "Generalized tonic clonic seizure"
+    MYOCLONIC_TC = "myoclonic_tc", "Myoclonic tonic-clonic seizure"
+    ABSENCE_TO_TC = "absence_to_tc", "Absence to tonic-clonic seizure"
+    TYPICAL_ABSENCE = "typical_absence", "Typical absence seizure"
+    ATYPICAL_ABSENCE = "atypical_absence", "Atypical absence seizure"
+    MYOCLONIC_ABSENCE = "myoclonic_absence", "Myoclonic absence seizure"
+    EYELID_MYOCLONIA = "eyelid_myoclonia", "Eyelid myoclonia with/without absence seizure"
+    GENERALIZED_MYOCLONIC = "generalized_myoclonic", "Generalized myoclonic seizure"
+    GENERALIZED_CLONIC = "generalized_clonic", "Generalized clonic seizure"
+    GENERALIZED_NEGATIVE_MYOCLONIC = "generalized_negative_myoclonic", "Generalized negative myoclonic seizure"
+    GENERALIZED_EPILEPTIC_SPASM = "generalized_epileptic_spasm", "Generalized epileptic spasm"
+    GENERALIZED_TONIC = "generalized_tonic", "Generalized tonic seizure"
+    GENERALIZED_ATONIC = "generalized_atonic", "Generalized atonic seizure"
+    GENERALIZED_MYOCLONIC_ATONIC = "generalized_myoclonic_atonic", "Generalized myoclonic atonic seizure"
+    UNKNOWN_PRESERVED = "unknown_preserved", "Unknown whether focal or generalized-preserved consciousness"
+    UNKNOWN_IMPAIRED = "unknown_impaired", "Unknown whether focal or generalized-impaired consciousness"
+    UNKNOWN_BILATERAL_TC = "unknown_bilateral_tc", "Unknown whether focal or generalized-bilateral tonic clonic seizure"
+    UNCLASSIFIED = "unclassified", "Unclassified"
 
 
 # خريطة: كل تشخيص رئيسي له مجموعة "أنواعه الفرعية" الخاصة به فقط —
@@ -102,6 +138,12 @@ class Case(models.Model):
         max_length=20, choices=_all_disease_type_choices(), blank=True,
         help_text="نوع/تصنيف فرعي للمرض — يعتمد على diagnosis_type (انظر DISEASE_TYPE_CHOICES_BY_DIAGNOSIS)",
     )
+    # Epilepsy only: list of SeizureType codes, in the order of SeizureType.
+    # Optional (the doctor may not know yet); always [] for migraine.
+    seizure_types = models.JSONField(
+        default=list, blank=True,
+        help_text="Epilepsy only: list of SeizureType codes (cases.models.SeizureType)",
+    )
     status = models.CharField(
         max_length=25, choices=CaseStatus.choices, default=CaseStatus.IN_TREATMENT
     )
@@ -160,6 +202,19 @@ class Case(models.Model):
             # فحص "حالة نشطة واحدة" وقائمة حالات المريض
             models.Index(fields=["patient", "status"], name="case_patient_status_idx"),
         ]
+
+    def clean(self):
+        """Same seizure_types rules as CaseSerializer, for the Django admin."""
+        super().clean()
+        types = self.seizure_types
+        if types in (None, ""):
+            self.seizure_types = types = []
+        if not isinstance(types, list) or any(t not in SeizureType.values for t in types):
+            raise ValidationError({"seizure_types": "Use a list of SeizureType codes."})
+        if len(set(types)) != len(types):
+            raise ValidationError({"seizure_types": "Each seizure type can be selected only once."})
+        if types and self.diagnosis_type != DiagnosisType.EPILEPSY:
+            raise ValidationError({"seizure_types": "Seizure types can only be set for epilepsy cases."})
 
     def __str__(self) -> str:
         return f"Case #{self.pk} - {self.patient} ({self.get_diagnosis_type_display()})"

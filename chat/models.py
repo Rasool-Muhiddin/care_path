@@ -56,3 +56,68 @@ class ChatMessage(models.Model):
     def __str__(self):
         body = f"[voice {self.duration_seconds}s]" if self.is_voice else self.text[:30]
         return f"{self.sender} -> case #{self.case_id}: {body}"
+
+
+class DiscussionMessage(models.Model):
+    """Shared discussion room for all doctors and all engineers (patients have
+    no access; chat.permissions.IsRoomMember). Scientific discussion, Q&A.
+
+    Text xor voice like ChatMessage (same private voice storage). Deleting is a
+    soft delete (deleted_at set, text and audio cleared, file removed) so that
+    clients polling with ?after_id also learn which loaded messages to drop
+    (?deleted_since in RoomMessagesView).
+    """
+
+    # SET_NULL: messages stay after the sender's account is deleted ("Deleted user")
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='room_messages'
+    )
+    text = models.TextField(blank=True, default='')
+    audio = models.FileField(upload_to=voice_upload_to, storage=voice_storage, blank=True, max_length=100)
+    duration_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(deleted_at__isnull=False, text='', audio='', duration_seconds__isnull=True)
+                    | Q(deleted_at__isnull=True)
+                    & (
+                        (~Q(text='') & Q(audio='') & Q(duration_seconds__isnull=True))
+                        | (Q(text='') & ~Q(audio='') & Q(duration_seconds__isnull=False))
+                    )
+                ),
+                name='discussion_message_text_xor_voice',
+            ),
+        ]
+
+    @property
+    def is_voice(self):
+        return bool(self.audio)
+
+    @property
+    def is_deleted(self):
+        return self.deleted_at is not None
+
+    def __str__(self):
+        if self.is_deleted:
+            body = '[deleted]'
+        else:
+            body = f"[voice {self.duration_seconds}s]" if self.is_voice else self.text[:30]
+        return f"{self.sender} -> room: {body}"
+
+
+class DiscussionReadState(models.Model):
+    """How far each user has read the discussion room: unread = messages with a
+    higher id, not sent by the user and not deleted."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='room_read_state'
+    )
+    last_read_id = models.PositiveBigIntegerField(default=0)
+
+    def __str__(self):
+        return f"{self.user} read room up to #{self.last_read_id}"

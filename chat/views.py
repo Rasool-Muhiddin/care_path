@@ -244,17 +244,24 @@ class VoiceNoteView(APIView):
         message = get_object_or_404(
             messages_visible_to(request.user, self.get_case()).exclude(audio=''), pk=message_id
         )
-        prefix = settings.VOICE_NOTES_X_ACCEL_PREFIX
-        if prefix:
-            response = HttpResponse(content_type=VOICE_CONTENT_TYPE)
-            response['X-Accel-Redirect'] = prefix.rstrip('/') + '/' + message.audio.name
-        else:
-            try:
-                response = FileResponse(message.audio.open('rb'), content_type=VOICE_CONTENT_TYPE)
-            except FileNotFoundError:
-                raise Http404
-        response['Content-Disposition'] = f'inline; filename="voice-{message.pk}.m4a"'
-        # مراسلات طبية: لا تُخزَّن في أي cache وسيط
-        response['Cache-Control'] = 'private, no-store'
-        response['X-Content-Type-Options'] = 'nosniff'
-        return response
+        return voice_file_response(message)
+
+
+def voice_file_response(message):
+    """The voice file of a ChatMessage or DiscussionMessage, after the caller
+    checked read access. On the server nginx sends the file (X-Accel-Redirect,
+    VOICE_NOTES_X_ACCEL_PREFIX); locally Django reads it."""
+    prefix = settings.VOICE_NOTES_X_ACCEL_PREFIX
+    if prefix:
+        response = HttpResponse(content_type=VOICE_CONTENT_TYPE)
+        response['X-Accel-Redirect'] = prefix.rstrip('/') + '/' + message.audio.name
+    else:
+        try:
+            response = FileResponse(message.audio.open('rb'), content_type=VOICE_CONTENT_TYPE)
+        except FileNotFoundError:
+            raise Http404
+    response['Content-Disposition'] = f'inline; filename="voice-{message.pk}.m4a"'
+    # مراسلات طبية: لا تُخزَّن في أي cache وسيط
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response

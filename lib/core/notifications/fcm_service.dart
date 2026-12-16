@@ -32,6 +32,9 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// تسجيل الخروج.
 class FcmService {
   FcmService._();
+
+  /// data.type of a discussion room push (chat/notifications.py)
+  static const roomMessageType = 'room_message';
   static final FcmService instance = FcmService._();
 
   WidgetRef? _ref;
@@ -48,6 +51,12 @@ class FcmService {
   /// رقم الحالة (case_id) لكل رسالة محادثة تصل والتطبيق مفتوح — تستمع لها
   /// شاشة المحادثة وعدّاد غير المقروء ليتحدّثا فوراً بدل انتظار الـ polling.
   Stream<int> get chatMessages => _chatMessages.stream;
+
+  final _roomMessages = StreamController<void>.broadcast();
+
+  /// A discussion room push arrived while the app is open: the room screen and
+  /// its unread badge refresh at once.
+  Stream<void> get roomMessages => _roomMessages.stream;
 
   FcmRepository get _repository => FcmRepository(_ref!.read(apiClientProvider));
 
@@ -128,6 +137,8 @@ class FcmService {
         _openChat(event.type, event.caseId);
       } else if (event.type == 'chat_message' && event.caseId != null) {
         _chatMessages.add(event.caseId!);
+      } else if (event.type == roomMessageType) {
+        _roomMessages.add(null);
       }
     }));
     if (!_initialMessageHandled) {
@@ -214,6 +225,8 @@ class FcmService {
     if (message.data['type'] == 'chat_message') {
       final caseId = int.tryParse('${message.data['case_id']}');
       if (caseId != null) _chatMessages.add(caseId);
+    } else if (message.data['type'] == roomMessageType) {
+      _roomMessages.add(null);
     }
     final notification = message.notification;
     if (notification == null) return;
@@ -239,10 +252,15 @@ class FcmService {
   void _openChat(String type, int? caseId) {
     final ref = _ref;
     if (ref == null) return;
-    if (type != 'chat_message' || caseId == null) return;
-
     final authState = ref.read(authStateProvider);
     if (authState is! AuthAuthenticated) return;
+
+    if (type == roomMessageType) {
+      final room = authState.user.role.discussionRoute;
+      if (room != null) ref.read(appRouterProvider).push(room);
+      return;
+    }
+    if (type != 'chat_message' || caseId == null) return;
 
     // بعض الأدوار ليس لها مسار محادثة في الراوتر (UserRole.chatRoute)
     final route = authState.user.role.chatRoute(caseId);

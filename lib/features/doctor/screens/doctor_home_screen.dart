@@ -14,6 +14,7 @@ import '../../../core/widgets/ltr_scope.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import 'case_details_screen.dart';
+import '../../discussion/presentation/discussion_room_button.dart';
 import '../../settings/settings_screen.dart';
 
 /// Doctor's home screen: list of their cases, prioritized (active cases
@@ -98,6 +99,8 @@ class _DoctorHomeScreenState extends ConsumerState<DoctorHomeScreen> {
             ),
           ),
           actions: [
+            // Discussion room for doctors and engineers (unread badge)
+            const DiscussionRoomButton(),
             // Settings (account info, log out, delete account, ...)
             SettingsButton(strings: SettingsStrings.en),
           ],

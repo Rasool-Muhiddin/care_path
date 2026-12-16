@@ -1,7 +1,7 @@
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from accounts.models import UserRole
+from accounts.models import STAFF_ROLES, UserRole
 from accounts.permissions import is_engineer_manager
 from cases.models import CaseStatus
 
@@ -96,3 +96,36 @@ class IsCaseParticipant(BasePermission):
         if case.patient_id == user.id or case.doctor_id == user.id:
             return True
         return getattr(user, 'role', None) == UserRole.ENGINEER
+
+
+# ---------------------------------------------------------------------------
+# Discussion room (doctors + engineers)
+# ---------------------------------------------------------------------------
+def is_room_member(user) -> bool:
+    """All doctors and all engineers; also a superuser (role usually empty),
+    who moderates. Patients never, whatever other flag they carry."""
+    if not (user and user.is_authenticated):
+        return False
+    role = getattr(user, 'role', None)
+    if role == UserRole.PATIENT:
+        return False
+    return role in STAFF_ROLES or bool(getattr(user, 'is_superuser', False))
+
+
+def can_delete_room_message(user, message) -> bool:
+    """The sender deletes their own message; the engineers' manager
+    (is_manager) and a superuser delete any message."""
+    if not is_room_member(user):
+        return False
+    return (
+        (message.sender_id is not None and message.sender_id == user.id)
+        or is_engineer_manager(user)
+        or bool(getattr(user, 'is_superuser', False))
+    )
+
+
+class IsRoomMember(BasePermission):
+    message = 'The discussion room is for doctors and engineers only.'
+
+    def has_permission(self, request, view):
+        return is_room_member(request.user)

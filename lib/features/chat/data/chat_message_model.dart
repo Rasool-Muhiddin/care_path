@@ -15,7 +15,23 @@ enum InquiryType {
           : InquiryType.medical;
 }
 
-class ChatMessageModel {
+/// A message that may carry a voice note: what the voice widgets
+/// (VoicePlaybackController, VoiceMessageContent) and VoiceCache need.
+/// Implemented by case chat messages and discussion room messages.
+abstract interface class VoiceNote {
+  int get id;
+
+  /// Server path of the audio file (relative, needs the login token); null for text
+  String? get audioUrl;
+  int? get durationSeconds;
+
+  /// VoiceCache key: unique across case chat and the discussion room, whose
+  /// message ids overlap.
+  String get voiceCacheKey;
+}
+
+class ChatMessageModel implements VoiceNote {
+  @override
   final int id;
   final int caseId;
   /// null = the sender's account was deleted (shown as "Deleted user").
@@ -27,7 +43,9 @@ class ChatMessageModel {
   final String text;
 
   /// مسار ملف الرسالة الصوتية في الخادم (نسبي، يتطلب توكن الدخول)؛ null للنص
+  @override
   final String? audioUrl;
+  @override
   final int? durationSeconds;
   final DateTime createdAt;
   final bool isRead;
@@ -49,6 +67,10 @@ class ChatMessageModel {
   });
 
   bool get isVoice => audioUrl != null;
+
+  // Same file name as before the discussion room, so cached files stay valid
+  @override
+  String get voiceCacheKey => '$id';
 
   factory ChatMessageModel.fromJson(Map<String, dynamic> json) => ChatMessageModel(
         id: json['id'],

@@ -42,10 +42,10 @@ class VoiceCache {
       Directory('${(await getTemporaryDirectory()).path}/voice_cache');
 
   /// مسار ملف الرسالة محلياً، يُحمَّل أولاً إن لم يكن موجوداً
-  static Future<String> sourceFor(int messageId, String audioUrl, ChatRepository repo) async {
+  static Future<String> sourceFor(String cacheKey, String audioUrl, ChatRepository repo) async {
     final dir = await _dir();
     if (!await dir.exists()) await dir.create(recursive: true);
-    final file = File('${dir.path}/$messageId.m4a');
+    final file = File('${dir.path}/$cacheKey.m4a');
     if (!await file.exists()) {
       final bytes = await repo.downloadVoice(audioUrl);
       // ملف مؤقت ثم إعادة تسمية: لا يبقى ملف ناقص في الـ cache إن انقطع التحميل

@@ -46,14 +46,14 @@ void deleteVoiceRecording(String recording) {
 class VoiceCache {
   VoiceCache._();
 
-  static final _urls = <int, String>{};
+  static final _urls = <String, String>{};
 
-  static Future<String> sourceFor(int messageId, String audioUrl, ChatRepository repo) async {
-    final cached = _urls[messageId];
+  static Future<String> sourceFor(String cacheKey, String audioUrl, ChatRepository repo) async {
+    final cached = _urls[cacheKey];
     if (cached != null) return cached;
     final bytes = Uint8List.fromList(await repo.downloadVoice(audioUrl));
     final blob = web.Blob(<JSAny>[bytes.toJS].toJS, web.BlobPropertyBag(type: 'audio/mp4'));
-    return _urls[messageId] = web.URL.createObjectURL(blob);
+    return _urls[cacheKey] = web.URL.createObjectURL(blob);
   }
 
   static Future<void> clear() async {

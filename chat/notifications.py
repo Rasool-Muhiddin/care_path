@@ -5,7 +5,7 @@ from django.db import connection
 
 from accounts.models import User, UserRole
 
-from .models import ChatMessage, InquiryType
+from .models import ChatMessage, DiscussionMessage, InquiryType
 from .permissions import responsible_engineer_of
 
 logger = logging.getLogger(__name__)
@@ -69,3 +69,41 @@ def notify_in_background(message_id: int) -> None:
     يُقطع إذا أُعيد تشغيل العامل في نفس اللحظة — الإشعار تحسين تجربة فقط.
     """
     threading.Thread(target=notify_message_by_id, args=(message_id,), daemon=True).start()
+
+
+# ---------------------------------------------------------------------------
+# Discussion room
+# ---------------------------------------------------------------------------
+def notify_room_message(message: DiscussionMessage) -> None:
+    """Generic push to every active doctor and engineer except the sender. No
+    content and no sender name (lock screen, Google's servers)."""
+    from notifications.services import send_push_to_users
+
+    recipients = list(
+        User.objects.filter(role__in=[UserRole.DOCTOR, UserRole.ENGINEER], is_active=True)
+        .exclude(pk=message.sender_id)
+    )
+    if not recipients:
+        return
+    send_push_to_users(
+        recipients,
+        title="Discussion room",
+        body="New voice message" if message.is_voice else "New message",
+        data={"type": "room_message"},
+    )
+
+
+def notify_room_message_by_id(message_id: int) -> None:
+    try:
+        message = DiscussionMessage.objects.get(pk=message_id, deleted_at__isnull=True)
+        notify_room_message(message)
+    except DiscussionMessage.DoesNotExist:
+        pass
+    except Exception:
+        logger.exception("Room message #%s: push failed", message_id)
+    finally:
+        connection.close()
+
+
+def notify_room_in_background(message_id: int) -> None:
+    threading.Thread(target=notify_room_message_by_id, args=(message_id,), daemon=True).start()

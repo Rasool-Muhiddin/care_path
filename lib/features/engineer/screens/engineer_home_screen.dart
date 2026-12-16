@@ -11,6 +11,7 @@ import 'device_types_tab.dart';
 import 'devices_tab.dart';
 import 'messages_tab.dart';
 import 'overview_tab.dart';
+import '../../discussion/presentation/discussion_room_button.dart';
 import '../../settings/settings_screen.dart';
 
 /// AppBar title: a small glass-style "BME" badge (Biomedical Engineer)
@@ -156,6 +157,8 @@ class _EngineerHomeScreenState extends ConsumerState<EngineerHomeScreen>
       foregroundColor: Colors.white,
       title: _BmeTitle(username: username),
       actions: [
+        // Discussion room for doctors and engineers (unread badge)
+        const DiscussionRoomButton(),
         // Settings (account info, log out, delete account, ...)
         SettingsButton(strings: SettingsStrings.en),
       ],

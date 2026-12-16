@@ -4,8 +4,8 @@ from rest_framework.exceptions import PermissionDenied
 from accounts.models import UserRole
 from cases.models import Case
 
-from .models import ChatMessage, InquiryType
-from .permissions import engineer_can_reply, responsible_engineer_of
+from .models import ChatMessage, DiscussionMessage, InquiryType
+from .permissions import can_delete_room_message, engineer_can_reply, responsible_engineer_of
 from .voice import prepare_voice_note
 
 # معاينة الرسالة الصوتية في صندوق الوارد (لا نص لها)
@@ -137,3 +137,65 @@ class EngineerInboxRowSerializer(serializers.ModelSerializer):
 
     def get_can_reply(self, obj):
         return engineer_can_reply(self.context['request'].user, obj)
+
+
+class DiscussionMessageSerializer(serializers.ModelSerializer):
+    """A message in the doctors & engineers discussion room. Same text/voice
+    rules and voice pipeline (prepare_voice_note) as ChatMessageSerializer."""
+
+    sender_name = serializers.SerializerMethodField()
+    # "doctor" / "engineer"; null for a deleted account (or a role-less superuser)
+    sender_role = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    kind = serializers.SerializerMethodField()
+    audio = serializers.FileField(write_only=True, required=False)
+    audio_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DiscussionMessage
+        fields = [
+            'id', 'sender', 'sender_name', 'sender_role', 'kind', 'text', 'audio', 'audio_url',
+            'duration_seconds', 'created_at', 'is_mine', 'can_delete',
+        ]
+        read_only_fields = [
+            'id', 'sender', 'sender_name', 'sender_role', 'duration_seconds', 'created_at',
+            'is_mine', 'can_delete',
+        ]
+
+    def _user(self):
+        request = self.context.get('request')
+        return getattr(request, 'user', None)
+
+    def get_sender_name(self, obj):
+        if obj.sender is None:
+            return ChatMessageSerializer.DELETED_USER
+        return obj.sender.get_full_name() or obj.sender.username
+
+    def get_sender_role(self, obj):
+        return getattr(obj.sender, 'role', None) or None
+
+    def get_is_mine(self, obj):
+        user = self._user()
+        return bool(user and obj.sender_id is not None and obj.sender_id == user.id)
+
+    def get_can_delete(self, obj):
+        return can_delete_room_message(self._user(), obj)
+
+    def get_kind(self, obj):
+        return 'voice' if obj.is_voice else 'text'
+
+    def get_audio_url(self, obj):
+        return reverse('room-voice-note', args=[obj.pk]) if obj.is_voice else None
+
+    def validate_text(self, value):
+        return value.strip()
+
+    def validate(self, attrs):
+        text = attrs.get('text', '')
+        audio = attrs.get('audio')
+        if bool(text) == bool(audio):
+            raise serializers.ValidationError('A message is either text or a voice message (exactly one).')
+        if audio:
+            attrs['audio'], attrs['duration_seconds'] = prepare_voice_note(audio)
+        return attrs

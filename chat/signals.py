@@ -2,10 +2,11 @@ from django.db import transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
-from .models import ChatMessage
+from .models import ChatMessage, DiscussionMessage
 
 
 @receiver(post_delete, sender=ChatMessage)
+@receiver(post_delete, sender=DiscussionMessage)
 def delete_voice_file(sender, instance, **kwargs):
     """حذف الرسالة (حذف حساب المريض، حذف حالة، الأدمن) يحذف ملفها الصوتي من
     القرص. يعمل مع الحذف المتسلسل (CASCADE) أيضاً. رسالة تبقى بمرسل NULL

@@ -1,4 +1,5 @@
 from django.urls import path
+from .room_views import RoomMessageDetailView, RoomMessagesView, RoomUnreadCountView, RoomVoiceNoteView
 from .views import CaseMessagesView, CaseReplyRightsView, EngineerInboxView, UnreadCountView, VoiceNoteView
 
 urlpatterns = [
@@ -7,4 +8,9 @@ urlpatterns = [
     path('messages/<int:message_id>/audio/', VoiceNoteView.as_view(), name='chat-voice-note'),
     path('unread-count/', UnreadCountView.as_view(), name='chat-unread-count'),
     path('engineer/inbox/', EngineerInboxView.as_view(), name='engineer-inbox'),
+    # Doctors & engineers discussion room
+    path('room/messages/', RoomMessagesView.as_view(), name='room-messages'),
+    path('room/messages/<int:message_id>/', RoomMessageDetailView.as_view(), name='room-message'),
+    path('room/messages/<int:message_id>/audio/', RoomVoiceNoteView.as_view(), name='room-voice-note'),
+    path('room/unread-count/', RoomUnreadCountView.as_view(), name='room-unread-count'),
 ]

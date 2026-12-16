@@ -143,14 +143,14 @@ class VoicePlaybackController extends ChangeNotifier {
   VoicePlaybackController(
     ChatRepository repo, {
     @visibleForTesting VoicePlayer? player,
-    @visibleForTesting Future<String> Function(ChatMessageModel message)? sourceFor,
+    @visibleForTesting Future<String> Function(VoiceNote message)? sourceFor,
   })  : _player = player ?? createVoicePlayer(),
-        _sourceFor = sourceFor ?? ((m) => VoiceCache.sourceFor(m.id, m.audioUrl!, repo)) {
+        _sourceFor = sourceFor ?? ((m) => VoiceCache.sourceFor(m.voiceCacheKey, m.audioUrl!, repo)) {
     _subscription = _player.changes.listen((_) => _notify());
   }
 
   final VoicePlayer _player;
-  final Future<String> Function(ChatMessageModel message) _sourceFor;
+  final Future<String> Function(VoiceNote message) _sourceFor;
   late final StreamSubscription<void> _subscription;
   int? _currentId;
   int? _loadingId;
@@ -166,7 +166,7 @@ class VoicePlaybackController extends ChangeNotifier {
   ///
   /// يُستدعى من لمسة المستخدم: ما قبل أول await يجري داخل اللمسة نفسها، وهذا
   /// ما يحتاجه Safari على iPhone ليسمح بالتشغيل (unlock و play المتزامنان).
-  Future<void> toggle(ChatMessageModel message) async {
+  Future<void> toggle(VoiceNote message) async {
     _player.unlock();
     if (_currentId == message.id) {
       _player.playing ? await _player.pause() : _player.play();
@@ -222,7 +222,7 @@ class VoiceMessageContent extends StatelessWidget {
     required this.onError,
   });
 
-  final ChatMessageModel message;
+  final VoiceNote message;
   final VoicePlaybackController playback;
   final ValueChanged<Object> onError;
 

@@ -9,6 +9,7 @@ import '../../features/chat/presentation/chat_screen.dart';
 import '../../features/doctor/models/case_model.dart';
 import '../../features/doctor/screens/add_case_screen.dart';
 import '../../features/doctor/screens/doctor_home_screen.dart';
+import '../../features/discussion/presentation/discussion_room_screen.dart';
 import '../../features/engineer/screens/add_device_screen.dart';
 import '../../features/engineer/screens/engineer_home_screen.dart';
 import '../../features/patient/screens/patient_home_screen.dart';
@@ -59,6 +60,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const AddCaseScreen(),
           ),
           GoRoute(
+            path: 'discussions',
+            builder: (context, state) => const DiscussionRoomScreen(),
+          ),
+          GoRoute(
             path: 'chat/:caseId',
             builder: (context, state) => ChatScreen(
               caseId: int.parse(state.pathParameters['caseId']!),
@@ -74,6 +79,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'new-device',
             builder: (context, state) => const AddDeviceScreen(),
+          ),
+          GoRoute(
+            path: 'discussions',
+            builder: (context, state) => const DiscussionRoomScreen(),
           ),
           // من صندوق الرسائل (extra = صف المحادثة: حق الرد وحالة الحالة
           // المعروفان مسبقاً لتفادي وميض حقل الكتابة) أو من الضغط على إشعار

@@ -46,8 +46,9 @@ self.addEventListener('push', (event) => {
       body: notification.body || '',
       icon: notification.icon || DEFAULT_ICON,
       badge: DEFAULT_ICON,
-      lang: 'ar',
-      dir: 'rtl',
+      // Discussion room pushes are English (staff UI); the rest are Arabic.
+      lang: data.type === 'room_message' ? 'en' : 'ar',
+      dir: data.type === 'room_message' ? 'ltr' : 'rtl',
       // One notification per conversation instead of a stack.
       tag: caseId ? `case-${caseId}` : (data.type || 'axon'),
       data: { type: data.type || '', case_id: caseId },

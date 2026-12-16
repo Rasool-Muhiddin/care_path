@@ -49,6 +49,18 @@ enum UserRole {
     }
   }
 
+  /// The doctors & engineers discussion room for this role, or null (patients
+  /// have no access; the server enforces it too).
+  String? get discussionRoute {
+    switch (this) {
+      case UserRole.patient:
+        return null;
+      case UserRole.doctor:
+      case UserRole.engineer:
+        return '$homeRoute/discussions';
+    }
+  }
+
   /// اسم معروض بالعربية (للاستخدام في الواجهة لاحقاً)
   String get displayNameAr {
     switch (this) {

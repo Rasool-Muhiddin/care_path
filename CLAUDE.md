@@ -29,6 +29,7 @@ Never push, deploy, or run commands against the production server or database un
 |---|---|
 | `web_firebase.json` (Firebase web config for `build_web.sh`) | PC, project root (git-ignored); keep a backup |
 | `/etc/axon/axon.env` (SECRET_KEY, DB password, settings) | server, `root:axon 640` |
+| `/etc/axon/axon-backup.env` (R2 token for the off-site backup, bucket `axon-backups`) | server, `root:axon 640`; template: `deploy/axon-backup.env.example` |
 | `/etc/axon/firebase-service-account.json` (FCM admin key) | server, `root:axon 640` (the PC copy `axon-f7a96-firebase-adminsdk-*.json` is git-ignored) |
 | `android/key.properties` | PC (git-ignored); template: `android/key.properties.example` |
 | Release keystore `care_path-upload.jks` | PC, **outside the project** (path in `key.properties`, e.g. `C:/keys/`); losing it means future APKs can't update installed ones |

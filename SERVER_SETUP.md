@@ -124,10 +124,17 @@ certbot يعدّل كتلة هذا الدومين فقط. التجديد الت�
     sudo chmod 755 /usr/local/bin/axon-backup.sh /usr/local/bin/axon-restore.sh
     sudo cp /var/www/axon/app/deploy/axon-backup.service /var/www/axon/app/deploy/axon-backup.timer /etc/systemd/system/
     sudo systemctl daemon-reload && sudo systemctl enable --now axon-backup.timer
+النسخة الخارجية (Cloudflare R2): bucket باسم axon-backups، و API token بصلاحية Object Read & Write على هذا الـ bucket فقط،
+و lifecycle rule يحذف البادئة axon/ بعد 30 يوماً. ثم ملف المفاتيح (خارج Git):
+    sudo install -o root -g axon -m 640 /var/www/axon/app/deploy/axon-backup.env.example /etc/axon/axon-backup.env
+    sudo nano /etc/axon/axon-backup.env     # R2_ACCOUNT_ID و AWS_ACCESS_KEY_ID و AWS_SECRET_ACCESS_KEY
     sudo systemctl start axon-backup.service && ls -lh /var/backups/axon
+    journalctl -u axon-backup -n 10 --no-pager   # يجب أن يظهر "r2 upload ok" للقاعدة وللرسائل الصوتية
+بدون /etc/axon/axon-backup.env تبقى النسخة محلية فقط (تحذير في السجل). فشل الرفع يجعل الخدمة failed.
 الاسترجاع (يستبدل axon_db كلها ولا يمس غيرها):
     sudo /usr/local/bin/axon-restore.sh /var/backups/axon/axon-YYYYMMDD-HHMMSS.sql.gz
-انسخ /var/backups/axon دورياً إلى مكان خارج السيرفر، وجرّب الاسترجاع مرة على قاعدة تجريبية قبل الاعتماد عليه.
+نسخة من R2 (إن ضاعت النسخ المحلية): نزّلها إلى /var/backups/axon بـ aws s3 cp (نفس المفاتيح و endpoint
+https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com) ثم استعمل axon-restore.sh. جرّب الاسترجاع مرة على قاعدة تجريبية قبل الاعتماد عليه.
 
 ### تنظيف التوكنات المنتهية يومياً
 كل تجديد للجلسة وكل تسجيل خروج يضيف سطراً إلى جداول token_blacklist. هذا المؤقّت يحذف المنتهي منها يومياً (03:30):

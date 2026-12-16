@@ -1,6 +1,9 @@
 # /etc/systemd/system/axon-backup.service
 [Unit]
-Description=Axon daily PostgreSQL backup
+Description=Axon daily PostgreSQL backup (local + Cloudflare R2)
+# Network for the R2 upload (also for a catch-up run right after boot, Persistent=true).
+After=network-online.target postgresql.service
+Wants=network-online.target
 
 [Service]
 Type=oneshot

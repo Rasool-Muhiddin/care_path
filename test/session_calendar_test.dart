@@ -110,7 +110,13 @@ void main() {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: SessionCalendar(
-              sessions: [withCurrent(1, 3, 0.75), withCurrent(2, 4, 12.25), withCurrent(3, 5, null)],
+              sessions: [
+                withCurrent(1, 3, 0.75),
+                withCurrent(2, 4, 12.25),
+                withCurrent(3, 5, null),
+                withCurrent(4, 6, 1000),
+                withCurrent(5, 7, 12345.67),
+              ],
               strings: SessionCalendarStrings.en,
               showCurrent: true,
             ),
@@ -122,6 +128,18 @@ void main() {
     expect(find.text('0.75'), findsOneWidget);
     expect(find.text('12.25'), findsOneWidget);
     expect(find.text('—'), findsOneWidget);
+    // Large currents shrink to fit their ~45 px cell instead of overflowing
+    for (final label in ['1000', '12345.67']) {
+      final text = find.text(label);
+      expect(text, findsOneWidget);
+      final fitted = tester.getRect(find.ancestor(of: text, matching: find.byType(FittedBox)).first);
+      final cell = tester.getRect(find.ancestor(of: text, matching: find.byType(Container)).first);
+      expect(fitted.left >= cell.left - 0.5 && fitted.right <= cell.right + 0.5, isTrue, reason: label);
+    }
+
+    await tester.tap(find.text('7'));
+    await tester.pump();
+    expect(find.text('Stimulation current: 12345.67 mA'), findsOneWidget);
 
     await tester.tap(find.text('4'));
     await tester.pump();

@@ -3,11 +3,12 @@ import 'package:flutter/services.dart';
 /// Unit of the stimulation current (milliamps), shown with every value.
 const String stimulationCurrentUnit = 'mA';
 
-/// Stimulation current per session, in mA — same bounds as the backend
-/// (treatments.models.STIMULATION_CURRENT_MIN / _MAX): > 0, at most 2
-/// decimals, at most 50.
-const double stimulationCurrentMax = 50;
+/// Stimulation current per session, in mA — same rules as the backend
+/// (treatments.models.STIMULATION_CURRENT_*): > 0, at most 2 decimals, no
+/// upper limit. The server column holds at most 8 whole digits, so the field
+/// stops there.
 const int stimulationCurrentDecimals = 2;
+const int stimulationCurrentMaxWholeDigits = 8;
 
 /// Arabic-Indic (٠-٩) and Extended/Persian (۰-۹) digits to ASCII, and the
 /// Arabic decimal separator (٫), comma and Arabic comma (،) to ".".
@@ -27,11 +28,11 @@ String normalizeDecimalInput(String input) {
   return out.toString();
 }
 
-final _partial = RegExp(r'^\d{0,2}(\.\d{0,2})?$');
-final _complete = RegExp(r'^\d{1,2}(\.\d{1,2})?$|^\.\d{1,2}$');
+final _partial = RegExp(r'^\d{0,8}(\.\d{0,2})?$');
+final _complete = RegExp(r'^\d{1,8}(\.\d{1,2})?$|^\.\d{1,2}$');
 
 /// Keeps the field to digits and one decimal point, at most 2 decimals and
-/// 2 whole digits; converts Arabic digits and separators as they are typed.
+/// 8 whole digits; converts Arabic digits and separators as they are typed.
 class StimulationCurrentInputFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
@@ -67,9 +68,6 @@ class StimulationCurrentInput {
     final value = double.parse(text.startsWith('.') ? '0$text' : text);
     if (value <= 0) {
       return const StimulationCurrentInput._(null, 'يجب أن تكون القيمة أكبر من صفر');
-    }
-    if (value > stimulationCurrentMax) {
-      return const StimulationCurrentInput._(null, 'القيمة يجب ألا تتجاوز 50 mA');
     }
     return StimulationCurrentInput._(value, null);
   }

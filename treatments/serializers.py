@@ -1,3 +1,5 @@
+import re
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
@@ -5,7 +7,12 @@ from rest_framework import serializers
 from cases.models import Case, CaseStatus
 from cases.scoping import scoped_cases
 
-from .models import STIMULATION_CURRENT_MAX, STIMULATION_CURRENT_MIN, TreatmentSession
+from .models import (
+    STIMULATION_CURRENT_DECIMALS,
+    STIMULATION_CURRENT_MAX_DIGITS,
+    STIMULATION_CURRENT_MIN,
+    TreatmentSession,
+)
 
 DAILY_LIMIT_MESSAGE = "تم تسجيل الجلسة اليومية بالفعل اليوم. حاول مرة أخرى غداً."
 
@@ -17,18 +24,31 @@ def patient_logged_today(case) -> bool:
     ).exists()
 
 
+class PlainDecimalField(serializers.DecimalField):
+    """DecimalField that takes plain numbers only: "12.5", ".5", 12.5 —
+    not "1e3", "NaN" or "Infinity" (DRF's DecimalField accepts exponents)."""
+
+    _PLAIN = re.compile(r"^\d+(\.\d*)?$|^\.\d+$")
+
+    def to_internal_value(self, data):
+        text = str(data).strip() if isinstance(data, (str, int, float)) and not isinstance(data, bool) else None
+        if text is None or not self._PLAIN.match(text.lstrip("-")):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
 class TreatmentSessionSerializer(serializers.ModelSerializer):
     performed_by_name = serializers.SerializerMethodField()
     # Optional for older apps; the current app always sends it. Returned as a
     # string ("1.50", DRF default), null for sessions without a value.
-    stimulation_current = serializers.DecimalField(
-        max_digits=4, decimal_places=2, required=False, allow_null=True,
-        min_value=STIMULATION_CURRENT_MIN, max_value=STIMULATION_CURRENT_MAX,
+    stimulation_current = PlainDecimalField(
+        # No upper limit; only the column size (8 whole digits) bounds it
+        max_digits=STIMULATION_CURRENT_MAX_DIGITS, decimal_places=STIMULATION_CURRENT_DECIMALS,
+        required=False, allow_null=True, min_value=STIMULATION_CURRENT_MIN,
         error_messages={
             "min_value": "يجب أن يكون تيار التحفيز أكبر من صفر.",
-            "max_value": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
-            "max_whole_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
-            "max_digits": f"تيار التحفيز يجب ألا يتجاوز {STIMULATION_CURRENT_MAX} mA.",
+            "max_whole_digits": "قيمة تيار التحفيز كبيرة جداً.",
+            "max_digits": "قيمة تيار التحفيز كبيرة جداً.",
             "max_decimal_places": "تيار التحفيز يقبل رقمين عشريين على الأكثر.",
             "invalid": "أدخل رقماً صحيحاً لتيار التحفيز.",
         },

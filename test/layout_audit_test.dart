@@ -77,10 +77,11 @@ CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreat
       updatedAt: _now,
     );
 
-// Widest current values (12.25) and an old session without one (null),
-// so the calendar cells and the current chart are audited at 360 px.
+// Large current values (1000, 12345.67: no upper limit) and an old session
+// without one (null), so the calendar cells, the current chart and its
+// summary figures are audited at 360 px.
 final _sessions = [
-  for (final (d, current) in [(40, 1.5), (30, 3.0), (20, null), (10, 0.75), (3, 12.25), (2, null), (1, 12.25)])
+  for (final (d, current) in [(40, 1.5), (30, 3.0), (20, null), (10, 0.75), (3, 1000.0), (2, null), (1, 12345.67)])
     SessionModel(
       id: d,
       caseId: 7,

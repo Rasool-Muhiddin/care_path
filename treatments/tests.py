@@ -143,7 +143,7 @@ class BaghdadDayTests(CareWorldMixin, APITestCase):
 
 class StimulationCurrentTests(CareWorldMixin, APITestCase):
     """TreatmentSession.stimulation_current: optional in the API (older apps),
-    > 0, at most 2 decimals, at most 50.00; readable by doctor and engineer."""
+    > 0, at most 2 decimals, no upper limit; readable by doctor and engineer."""
 
     def post(self, **extra):
         return self.client_for(self.patient_1).post(SESSIONS, payload(self.case_1, **extra), format="json")
@@ -155,10 +155,25 @@ class StimulationCurrentTests(CareWorldMixin, APITestCase):
         session = TreatmentSession.objects.get(pk=response.data["id"])
         self.assertEqual(str(session.stimulation_current), "1.50")
 
-    def test_decimals_and_upper_limit(self):
-        self.assertEqual(self.post(stimulation_current="50.00").status_code, status.HTTP_201_CREATED)
+    def test_no_upper_limit(self):
+        for value, stored in (("50.01", "50.01"), ("1000", "1000.00"), ("12345.67", "12345.67"),
+                              ("99999999.99", "99999999.99")):
+            TreatmentSession.objects.filter(case=self.case_1).delete()
+            response = self.post(stimulation_current=value)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, (value, response.data))
+            self.assertEqual(response.data["stimulation_current"], stored)
+            session = TreatmentSession.objects.get(pk=response.data["id"])
+            self.assertEqual(str(session.stimulation_current), stored)
+
+    def test_json_number_accepted(self):
         TreatmentSession.objects.filter(case=self.case_1).delete()
-        for bad in ("50.01", "150", "1.555", "0", "-1", "abc"):
+        response = self.post(stimulation_current=1234.5)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["stimulation_current"], "1234.50")
+
+    def test_rejected_values(self):
+        TreatmentSession.objects.filter(case=self.case_1).delete()
+        for bad in ("1.555", "0", "0.00", "-1", "abc", "1e3", "100000000"):
             response = self.post(stimulation_current=bad)
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, bad)
             self.assertIn("stimulation_current", response.data, bad)

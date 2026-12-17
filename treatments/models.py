@@ -1,17 +1,19 @@
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from cases.models import Case
 from devices.models import Device
 
 # Stimulation current per session, in milliamps (mA): > 0, at most 2
-# decimals, upper bound 50 mA.
-# The Flutter dialog uses the same bounds (patient_home_screen.dart).
+# decimals, no upper limit (the column holds up to 8 whole digits,
+# 99999999.99). The Flutter dialog uses the same rules
+# (lib/features/patient/models/stimulation_current.dart).
 STIMULATION_CURRENT_MIN = Decimal("0.01")
-STIMULATION_CURRENT_MAX = Decimal("50.00")
+STIMULATION_CURRENT_MAX_DIGITS = 10
+STIMULATION_CURRENT_DECIMALS = 2
 
 
 class TreatmentSession(models.Model):
@@ -51,12 +53,10 @@ class TreatmentSession(models.Model):
     # sessions stay null (shown as "—").
     stimulation_current = models.DecimalField(
         "Stimulation current (mA)",
-        max_digits=4, decimal_places=2, null=True, blank=True,
-        validators=[
-            MinValueValidator(STIMULATION_CURRENT_MIN),
-            MaxValueValidator(STIMULATION_CURRENT_MAX),
-        ],
-        help_text="Stimulation current used in this session, in milliamps (0.01 – 50.00 mA)",
+        max_digits=STIMULATION_CURRENT_MAX_DIGITS, decimal_places=STIMULATION_CURRENT_DECIMALS,
+        null=True, blank=True,
+        validators=[MinValueValidator(STIMULATION_CURRENT_MIN)],
+        help_text="Stimulation current used in this session, in milliamps (> 0, at most 2 decimals)",
     )
 
     created_at = models.DateTimeField(auto_now_add=True)

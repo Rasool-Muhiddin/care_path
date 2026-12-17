@@ -70,6 +70,9 @@ class StimulationCurrentChart extends StatelessWidget {
     final minY = (bottom - pad) < 0 ? 0.0 : bottom - pad;
     final maxY = top + pad;
     final labels = axisLabels(series.start, series.end, granularity);
+    // Left axis wide enough for the longest tick label ("12346" for large
+    // currents, "1.25" for small ones)
+    final leftReserved = (axisValueLabel(maxY).length * 7.0 + 10).clamp(36.0, 64.0);
 
     return SizedBox(
       height: 220,
@@ -101,14 +104,16 @@ class StimulationCurrentChart extends StatelessWidget {
               axisNameSize: 16,
               sideTitles: SideTitles(
                 showTitles: true,
-                reservedSize: 36,
+                reservedSize: leftReserved,
                 getTitlesWidget: (value, meta) {
                   // fl_chart adds the axis ends too; skip them when they crowd a tick
                   if ((value == meta.min || value == meta.max) && value != value.roundToDouble()) {
                     return const SizedBox.shrink();
                   }
                   return Text(
-                    formatStimulationCurrent(value),
+                    axisValueLabel(value),
+                    maxLines: 1,
+                    softWrap: false,
                     style: const TextStyle(color: Colors.white, fontSize: 11),
                   );
                 },
@@ -150,6 +155,11 @@ class StimulationCurrentChart extends StatelessWidget {
       ),
     );
   }
+
+  /// Y-axis tick: no decimals from 100 mA up (ticks there are whole-ish
+  /// steps and the label must stay short); the tooltip keeps full precision.
+  static String axisValueLabel(double value) =>
+      value.abs() >= 100 ? value.toStringAsFixed(0) : formatStimulationCurrent(value);
 
   static String _tooltipDate(DateTime t) {
     final b = toBaghdad(t);

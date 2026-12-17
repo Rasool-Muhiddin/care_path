@@ -45,7 +45,7 @@ class ExportFixtureMixin(CareWorldMixin):
         )
         cls.case_1.refresh_from_db()
         TreatmentSession.objects.filter(case=cls.case_1).delete()
-        for day, current in ((5, "1.50"), (12, "40.00"), (20, "12.25"), (3, None)):
+        for day, current in ((5, "1.50"), (12, "1000.00"), (20, "12345.67"), (3, None)):
             month = 10 if day != 3 else 11
             TreatmentSession.objects.create(
                 case=cls.case_1, device=cls.device_1, performed_by=cls.patient_1,
@@ -167,9 +167,9 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         # No severity column for epilepsy
         self.assertNotIn("Severity (1–10)", [c.value for c in build_case_workbook(self.orphan_case)["Attacks"][1]])
 
-    def test_sessions_rows(self):
+    def test_sessions_rows_with_large_currents(self):
         ws = self.workbook()["Sessions"]
-        self.assertEqual(self.column(ws, "Stimulation current (mA)"), [1.5, 40.0, 12.25, None])
+        self.assertEqual(self.column(ws, "Stimulation current (mA)"), [1.5, 1000.0, 12345.67, None])
         self.assertEqual(ws["D2"].number_format, "0.00")
         self.assertEqual(ws["A2"].number_format, "yyyy-mm-dd")
         self.assertEqual(self.column(ws, "Duration (min)"), [20, 20, 20, 20])
@@ -193,8 +193,8 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         october = rows[monthly_title + 2]
         self.assertEqual(october[0].date().isoformat(), "2026-10-01")
         self.assertEqual(october[2:4], (3, 1))  # sessions, attacks
-        self.assertAlmostEqual(october[4], (1.5 + 40 + 12.25) / 3, places=2)
-        self.assertEqual(october[5:7], (1.5, 40.0))
+        self.assertAlmostEqual(october[4], (1.5 + 1000 + 12345.67) / 3, places=2)
+        self.assertEqual(october[5:7], (1.5, 12345.67))
         self.assertEqual(october[7], 180)  # average attack duration (min)
         self.assertEqual(october[8], 7)
         november = rows[monthly_title + 3]

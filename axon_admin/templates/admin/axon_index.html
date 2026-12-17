@@ -1,0 +1,61 @@
+{% extends "admin/index.html" %}
+{% load axon_admin %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .axon-dash { margin: 0 0 24px; }
+  .axon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .axon-card { border: 1px solid var(--hairline-color); border-radius: 6px; padding: 10px 12px; background: var(--darkened-bg); }
+  .axon-card .num { font-size: 22px; font-weight: 700; color: var(--body-quiet-color); }
+  .axon-card .num a { color: inherit; }
+  .axon-card .lbl { font-size: 12px; color: var(--body-quiet-color); }
+  .axon-dash h2 { margin: 14px 0 8px; font-size: 14px; }
+  .axon-dash table { width: 100%; }
+</style>
+{% endblock %}
+
+{% block content %}
+{% if user.is_staff %}
+{% axon_dashboard as d %}
+<div class="axon-dash">
+  <h2>Users &amp; cases</h2>
+  <div class="axon-grid">
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:accounts_user_changelist' %}?role__exact=patient&amp;is_active__exact=1">{{ d.patients }}</a></div><div class="lbl">Patients</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:accounts_user_changelist' %}?role__exact=doctor&amp;is_active__exact=1">{{ d.doctors }}</a></div><div class="lbl">Doctors</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:accounts_user_changelist' %}?role__exact=engineer&amp;is_active__exact=1">{{ d.engineers }}</a></div><div class="lbl">Engineers</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:cases_case_changelist' %}?status__exact=in_treatment">{{ d.active_cases }}</a></div><div class="lbl">Active cases</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:cases_case_changelist' %}?status__exact=closed">{{ d.closed_cases }}</a></div><div class="lbl">Closed cases</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:devices_device_changelist' %}?link=free">{{ d.devices_free }}</a></div><div class="lbl">Free devices</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:devices_device_changelist' %}?link=linked">{{ d.devices_linked }}</a></div><div class="lbl">Linked devices (of {{ d.devices_total }})</div></div>
+  </div>
+
+  <h2>Activity</h2>
+  <div class="axon-grid">
+    <div class="axon-card"><div class="num">{{ d.sessions_today }}</div><div class="lbl">Sessions today</div></div>
+    <div class="axon-card"><div class="num">{{ d.sessions_week }}</div><div class="lbl">Sessions this week (since Sat {{ d.week_start|date:"M j" }})</div></div>
+    <div class="axon-card"><div class="num">{{ d.attacks_week }}</div><div class="lbl">Attacks this week</div></div>
+    <div class="axon-card"><div class="num"><a href="{% url 'admin:cases_case_changelist' %}?activity=inactive">{{ d.inactive_count }}</a></div><div class="lbl">Active cases with no session in {{ d.inactive_days }} days</div></div>
+    <div class="axon-card"><div class="num">—</div><div class="lbl">Patients on an old app version: not tracked by the server</div></div>
+  </div>
+
+  {% if d.inactive_cases %}
+  <h2>Active cases with no session in the last {{ d.inactive_days }} days</h2>
+  <table>
+    <thead><tr><th>Case</th><th>Patient</th><th>Doctor</th><th>Registered</th></tr></thead>
+    <tbody>
+    {% for c in d.inactive_cases %}
+      <tr>
+        <td><a href="{% url 'admin:cases_case_change' c.pk %}">#{{ c.pk }}</a></td>
+        <td>{{ c.patient.get_full_name|default:c.patient.username }}</td>
+        <td>{% if c.doctor %}{{ c.doctor.get_full_name|default:c.doctor.username }}{% else %}—{% endif %}</td>
+        <td>{{ c.created_at|date:"Y-m-d" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if d.inactive_count > d.inactive_cases|length %}<p><a href="{% url 'admin:cases_case_changelist' %}?activity=inactive">All {{ d.inactive_count }} cases…</a></p>{% endif %}
+  {% endif %}
+</div>
+{% endif %}
+{{ block.super }}
+{% endblock %}

@@ -17,3 +17,8 @@ def delete_voice_file(sender, instance, **kwargs):
     if instance.audio:
         name, storage = instance.audio.name, instance.audio.storage
         transaction.on_commit(lambda: storage.delete(name))
+    # A message hidden from the admin keeps its voice file for "Restore"
+    backup = getattr(instance, 'moderation_backup', None) or {}
+    if backup.get('audio'):
+        storage = instance.audio.storage
+        transaction.on_commit(lambda: storage.delete(backup['audio']))

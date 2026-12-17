@@ -68,6 +68,22 @@ class User(AbstractUser):
         super().clean()
         if self.is_manager and self.role != UserRole.ENGINEER:
             raise ValidationError({"is_manager": "صلاحية المدير متاحة للمهندسين فقط."})
+        # Django admin: no role change that would leave cases pointing at a
+        # user of the wrong role.
+        if self.pk:
+            from cases.models import Case, CaseStatus
+
+            old_role = type(self).objects.filter(pk=self.pk).values_list("role", flat=True).first()
+            if old_role == UserRole.PATIENT and self.role != old_role and (
+                Case.objects.filter(patient_id=self.pk).exists()
+            ):
+                raise ValidationError({"role": "This patient has cases; the role cannot be changed."})
+            if old_role == UserRole.DOCTOR and self.role != old_role and (
+                Case.objects.filter(doctor_id=self.pk).exclude(status=CaseStatus.CLOSED).exists()
+            ):
+                raise ValidationError(
+                    {"role": "This doctor has active cases; move them to another doctor first."}
+                )
 
     def is_patient(self) -> bool:
         return self.role == UserRole.PATIENT

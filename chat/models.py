@@ -77,6 +77,10 @@ class DiscussionMessage(models.Model):
     duration_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Hidden from the Django admin ("Soft-delete"): the removed text / voice
+    # file name / duration, so the admin can restore it. Never sent to the
+    # app. Null for messages deleted by their sender (gone for good).
+    moderation_backup = models.JSONField(null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ['created_at', 'id']

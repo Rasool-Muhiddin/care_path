@@ -95,6 +95,8 @@ INSTALLED_APPS = [
     'chat',
     'app_updates',
     'notifications',
+    # Django admin dashboard, export actions, confirmation pages
+    'axon_admin',
 ]
 
 MIDDLEWARE = [

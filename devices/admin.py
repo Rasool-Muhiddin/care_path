@@ -1,23 +1,121 @@
 from django.contrib import admin
+from django.db.models import Count, Exists, OuterRef
+from django.urls import reverse
+from django.utils.html import format_html
+
+from axon_admin.actions import ExportActionsMixin, SafeSaveMixin
+from cases.models import Case, CaseStatus
 
 from .models import Clinic, Device, DeviceType
 
 
+def _active_cases():
+    return Case.objects.exclude(status=CaseStatus.CLOSED)
+
+
+class DeviceInline(admin.TabularInline):
+    model = Device
+    extra = 0
+    fields = ("serial_number", "device_type", "status", "installed_at", "last_maintenance_at")
+    autocomplete_fields = ("device_type",)
+    show_change_link = True
+
+
 @admin.register(Clinic)
-class ClinicAdmin(admin.ModelAdmin):
-    list_display = ("name", "responsible_engineer", "phone_number", "created_at")
-    search_fields = ("name", "contact_person")
+class ClinicAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    list_display = ("name", "responsible_engineer", "contact_person", "phone_number", "devices_count", "created_at")
+    list_filter = ("responsible_engineer",)
+    search_fields = ("name", "contact_person", "phone_number", "address")
+    ordering = ("name",)
+    date_hierarchy = "created_at"
+    autocomplete_fields = ("responsible_engineer",)
+    readonly_fields = ("created_at",)
+    inlines = (DeviceInline,)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_devices=Count("devices"))
+
+    @admin.display(description="devices", ordering="_devices")
+    def devices_count(self, obj):
+        return obj._devices
 
 
 @admin.register(DeviceType)
-class DeviceTypeAdmin(admin.ModelAdmin):
-    list_display = ("name", "is_active", "updated_at")
+class DeviceTypeAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    list_display = ("name", "is_active", "devices_count", "updated_at")
     list_filter = ("is_active",)
-    search_fields = ("name",)
+    search_fields = ("name", "description")
+    ordering = ("name",)
+    readonly_fields = ("created_at", "updated_at")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_devices=Count("devices"))
+
+    @admin.display(description="devices", ordering="_devices")
+    def devices_count(self, obj):
+        return obj._devices
+
+
+class CaseHistoryInline(admin.TabularInline):
+    """Every case this device was used in (the active one and history).
+    Change the link from the case itself (Case admin checks the rules)."""
+
+    model = Case
+    fk_name = "device"
+    extra = 0
+    fields = ("case_link", "patient", "doctor", "status", "created_at")
+    readonly_fields = fields
+    can_delete = False
+    ordering = ("-created_at",)
+    verbose_name_plural = "case history"
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="case")
+    def case_link(self, obj):
+        return format_html('<a href="{}">#{}</a>', reverse("admin:cases_case_change", args=[obj.pk]), obj.pk)
+
+
+class LinkFilter(admin.SimpleListFilter):
+    title = "link"
+    parameter_name = "link"
+
+    def lookups(self, request, model_admin):
+        return (("linked", "Linked to an active case"), ("free", "Free"))
+
+    def queryset(self, request, queryset):
+        if self.value() == "linked":
+            return queryset.filter(_linked=True)
+        if self.value() == "free":
+            return queryset.filter(_linked=False)
+        return queryset
 
 
 @admin.register(Device)
-class DeviceAdmin(admin.ModelAdmin):
-    list_display = ("serial_number", "device_type", "clinic", "status", "updated_at")
-    list_filter = ("status", "device_type", "clinic")
-    search_fields = ("serial_number",)
+class DeviceAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    list_display = ("serial_number", "device_type", "clinic", "status", "linked_patient", "last_maintenance_at", "updated_at")
+    list_filter = ("status", LinkFilter, "device_type", "clinic")
+    search_fields = ("serial_number", "clinic__name")
+    ordering = ("serial_number",)
+    autocomplete_fields = ("device_type", "clinic")
+    readonly_fields = ("id", "created_at", "updated_at")
+    list_select_related = ("device_type", "clinic")
+    inlines = (CaseHistoryInline,)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            _linked=Exists(_active_cases().filter(device=OuterRef("pk")))
+        )
+
+    @admin.display(description="linked to")
+    def linked_patient(self, obj):
+        if not obj._linked:
+            return "Free"
+        case = _active_cases().filter(device=obj).select_related("patient").first()
+        if case is None:
+            return "Free"
+        return format_html(
+            '<a href="{}">#{} {}</a>', reverse("admin:cases_case_change", args=[case.pk]), case.pk,
+            case.patient.get_full_name() or case.patient.username,
+        )

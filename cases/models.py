@@ -204,17 +204,50 @@ class Case(models.Model):
         ]
 
     def clean(self):
-        """Same seizure_types rules as CaseSerializer, for the Django admin."""
+        """The CaseSerializer business rules, for the Django admin (ModelForms
+        call this; the API does not): one active case per patient, one active
+        case per device, disease type / seizure types matching the diagnosis.
+        Errors are per field, so the admin shows them on the form instead of
+        failing on the database constraints."""
         super().clean()
+        errors = {}
         types = self.seizure_types
         if types in (None, ""):
             self.seizure_types = types = []
         if not isinstance(types, list) or any(t not in SeizureType.values for t in types):
-            raise ValidationError({"seizure_types": "Use a list of SeizureType codes."})
-        if len(set(types)) != len(types):
-            raise ValidationError({"seizure_types": "Each seizure type can be selected only once."})
-        if types and self.diagnosis_type != DiagnosisType.EPILEPSY:
-            raise ValidationError({"seizure_types": "Seizure types can only be set for epilepsy cases."})
+            errors["seizure_types"] = "Use a list of SeizureType codes."
+        elif len(set(types)) != len(types):
+            errors["seizure_types"] = "Each seizure type can be selected only once."
+        elif types and self.diagnosis_type != DiagnosisType.EPILEPSY:
+            errors["seizure_types"] = "Seizure types can only be set for epilepsy cases."
+
+        if self.disease_type and self.diagnosis_type:
+            allowed = dict(DISEASE_TYPE_CHOICES_BY_DIAGNOSIS.get(self.diagnosis_type, []))
+            if self.disease_type not in allowed:
+                errors["disease_type"] = (
+                    f"\"{self.get_disease_type_display()}\" is not a type of {self.get_diagnosis_type_display()}."
+                )
+
+        if self.status != CaseStatus.CLOSED:
+            active = Case.objects.exclude(status=CaseStatus.CLOSED)
+            if self.pk:
+                active = active.exclude(pk=self.pk)
+            if self.patient_id:
+                other = active.filter(patient_id=self.patient_id).first()
+                if other:
+                    errors["patient"] = (
+                        f"This patient already has an active case (#{other.pk}). "
+                        "Close that case first (one active case per patient)."
+                    )
+            if self.device_id:
+                other = active.filter(device_id=self.device_id).select_related("patient").first()
+                if other:
+                    errors["device"] = (
+                        f"This device is linked to active case #{other.pk} ({other.patient.username}). "
+                        "Close that case or choose another device (one device per active case)."
+                    )
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self) -> str:
         return f"Case #{self.pk} - {self.patient} ({self.get_diagnosis_type_display()})"
@@ -270,7 +303,29 @@ class AttackEvent(models.Model):
             models.Index(fields=["case", "occurred_at"], name="attack_case_occurred_idx"),
         ]
 
+    def clean(self):
+        """AttackEventSerializer's severity and duration rules, for the Django
+        admin (correcting data keeps the same limits)."""
+        super().clean()
+        if self.case_id is None:
+            return
+        errors = {}
+        diagnosis = self.case.diagnosis_type
+        if diagnosis == DiagnosisType.MIGRAINE:
+            if self.severity is None or not 1 <= self.severity <= 10:
+                errors["severity"] = "Severity (1–10) is required for migraine attacks."
+        elif self.severity is not None:
+            errors["severity"] = "Severity is recorded for migraine attacks only; leave it empty."
+        max_duration = MAX_ATTACK_DURATION_SECONDS.get(diagnosis)
+        if self.duration_seconds is not None and max_duration is not None:
+            if not 1 <= self.duration_seconds <= max_duration:
+                errors["duration_seconds"] = f"Duration must be between 1 and {max_duration} seconds."
+        if errors:
+            raise ValidationError(errors)
+
     def __str__(self) -> str:
+        if self.occurred_at is None:
+            return f"Attack on Case #{self.case_id}"
         return f"Attack on Case #{self.case_id} @ {self.occurred_at:%Y-%m-%d %H:%M}"
 
 

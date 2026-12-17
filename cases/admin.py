@@ -1,28 +1,230 @@
-from django.contrib import admin
+import io
+import zipfile
+from datetime import timedelta
 
-from .models import AttackEvent, AttackLogConfirmation, Case
+from django.contrib import admin, messages
+from django.db.models import Count, Exists, OuterRef
+from django.http import HttpResponse
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.html import format_html
+
+from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMixin, confirm_action
+from treatments.models import TreatmentSession
+
+from .export import build_case_workbook_bytes, export_filename
+from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
+
+
+class SessionInline(admin.TabularInline):
+    """Correct session dates, durations and currents in place."""
+
+    model = TreatmentSession
+    extra = 0
+    fields = ("session_date", "duration_minutes", "stimulation_current", "device", "performed_by", "doctor_notes", "created_at")
+    readonly_fields = ("created_at",)
+    autocomplete_fields = ("device", "performed_by")
+    ordering = ("-session_date", "-id")
+    show_change_link = True
+
+
+class AttackInline(admin.TabularInline):
+    model = AttackEvent
+    extra = 0
+    fields = ("occurred_at", "time_is_approximate", "duration_seconds", "severity", "took_medication", "created_at")
+    readonly_fields = ("created_at",)
+    ordering = ("-occurred_at", "-id")
+    show_change_link = True
+
+
+class ConfirmationInline(admin.TabularInline):
+    model = AttackLogConfirmation
+    extra = 0
+    fields = ("had_unlogged", "confirmed_at")
+    readonly_fields = ("had_unlogged", "confirmed_at")
+    can_delete = False
+    show_change_link = True
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class ActivityFilter(admin.SimpleListFilter):
+    """Active cases with / without a session in the last 7 days."""
+
+    title = "session activity"
+    parameter_name = "activity"
+    days = 7
+
+    def lookups(self, request, model_admin):
+        return (("inactive", f"Active, no session in {self.days} days"), ("active", f"Session in last {self.days} days"))
+
+    def queryset(self, request, queryset):
+        if self.value() not in ("inactive", "active"):
+            return queryset
+        recent = TreatmentSession.objects.filter(
+            case=OuterRef("pk"), session_date__gte=timezone.now() - timedelta(days=self.days)
+        )
+        queryset = queryset.annotate(_recent=Exists(recent))
+        if self.value() == "inactive":
+            return queryset.exclude(status=CaseStatus.CLOSED).filter(_recent=False)
+        return queryset.filter(_recent=True)
 
 
 @admin.register(Case)
-class CaseAdmin(admin.ModelAdmin):
-    list_display = ("id", "patient", "doctor", "diagnosis_type", "status", "created_at")
-    list_filter = ("status", "diagnosis_type")
-    search_fields = ("patient__username", "doctor__username")
-    # seizure_types: JSON list of cases.models.SeizureType codes (epilepsy only)
+class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    list_display = (
+        "id", "patient_link", "doctor", "diagnosis_type", "status", "device_link",
+        "sessions", "attacks", "created_at",
+    )
+    list_display_links = ("id",)
+    list_filter = ("status", "diagnosis_type", ActivityFilter, "device__clinic", "doctor")
+    search_fields = (
+        "=id", "patient__username", "patient__first_name", "patient__last_name", "patient__phone_number",
+        "doctor__username", "doctor__first_name", "doctor__last_name", "device__serial_number",
+    )
+    date_hierarchy = "created_at"
+    ordering = ("-created_at", "-id")
+    autocomplete_fields = ("patient", "doctor", "device")
+    readonly_fields = ("created_at", "updated_at", "linked_info")
+    list_select_related = ("patient", "doctor", "device")
+    inlines = (SessionInline, AttackInline, ConfirmationInline)
+    actions = ("export_case_excel", "close_cases")
+    fieldsets = (
+        (None, {"fields": ("patient", "doctor", "device", "status", "linked_info")}),
+        ("Diagnosis", {"fields": (
+            "diagnosis_type", "disease_type", "seizure_types", "monthly_episode_count",
+            "episode_duration_minutes", "symptoms", "current_medications",
+        )}),
+        ("Treatment", {"fields": (
+            "total_sessions_planned", "initial_evaluation", "treatment_plan", "device_setup_parameters",
+        )}),
+        ("Timestamps", {"fields": ("created_at", "updated_at")}),
+    )
+
+    def get_queryset(self, request):
+        return (
+            super().get_queryset(request)
+            .annotate(_sessions=Count("sessions", distinct=True), _attacks=Count("attack_events", distinct=True))
+        )
+
+    @admin.display(description="patient", ordering="patient__username")
+    def patient_link(self, obj):
+        url = reverse("admin:accounts_user_change", args=[obj.patient_id])
+        return format_html('<a href="{}">{}</a>', url, obj.patient.get_full_name() or obj.patient.username)
+
+    @admin.display(description="device", ordering="device__serial_number")
+    def device_link(self, obj):
+        if not obj.device_id:
+            return "—"
+        return format_html(
+            '<a href="{}">{}</a>', reverse("admin:devices_device_change", args=[obj.device_id]), obj.device
+        )
+
+    @admin.display(description="sessions", ordering="_sessions")
+    def sessions(self, obj):
+        planned = f" / {obj.total_sessions_planned}" if obj.total_sessions_planned is not None else ""
+        return f"{obj._sessions}{planned}"
+
+    @admin.display(description="attacks", ordering="_attacks")
+    def attacks(self, obj):
+        return obj._attacks
+
+    @admin.display(description="linked info")
+    def linked_info(self, obj):
+        if not obj.pk:
+            return "—"
+        device = obj.device
+        clinic = device.clinic if device else None
+        engineer = clinic.responsible_engineer if clinic else None
+        export_url = reverse("case-export", args=[obj.pk])
+        return format_html(
+            "Clinic: {} · Supervising engineer: {} · Device type: {} · Phone: {}<br>"
+            "API export (doctor/engineer token): <code>{}</code>",
+            clinic.name if clinic else "—",
+            (engineer.get_full_name() or engineer.username) if engineer else "Not assigned",
+            device.device_type.name if device and device.device_type else "—",
+            obj.patient.phone_number or "—",
+            export_url,
+        )
+
+    @admin.action(description="Export case Excel file (full workbook)")
+    def export_case_excel(self, request, queryset):
+        cases = list(queryset.select_related(
+            "patient", "doctor", "device__device_type", "device__clinic__responsible_engineer"
+        ))
+        if len(cases) == 1:
+            case = cases[0]
+            response = HttpResponse(build_case_workbook_bytes(case), content_type=XLSX_CONTENT_TYPE)
+            response["Content-Disposition"] = f'attachment; filename="{export_filename(case)}"'
+            return response
+        if len(cases) > 50:
+            self.message_user(request, "Select at most 50 cases for a full export.", messages.ERROR)
+            return None
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            used = set()
+            for case in cases:
+                name = export_filename(case)
+                if name in used:
+                    name = name.replace(".xlsx", f"_case{case.pk}.xlsx")
+                used.add(name)
+                archive.writestr(name, build_case_workbook_bytes(case))
+        response = HttpResponse(buffer.getvalue(), content_type="application/zip")
+        response["Content-Disposition"] = (
+            f'attachment; filename="axon_cases_{timezone.localdate():%Y-%m-%d}.zip"'
+        )
+        return response
+
+    @admin.action(description="Close selected cases (frees their devices)")
+    def close_cases(self, request, queryset):
+        page = confirm_action(
+            self, request, queryset, action="close_cases",
+            title="Close cases",
+            message=(
+                "The selected cases will be closed. Their devices become free for other patients; "
+                "sessions, attacks and chats stay with the closed case as history."
+            ),
+            button="Yes, close them",
+        )
+        if page is not None:
+            return page
+        closed = 0
+        for case in queryset.exclude(status=CaseStatus.CLOSED):
+            case.status = CaseStatus.CLOSED
+            case.save(update_fields=["status", "updated_at"])
+            closed += 1
+        self.message_user(request, f"{closed} case(s) closed; their devices are now free.", messages.SUCCESS)
+        return None
+
 
 
 @admin.register(AttackEvent)
-class AttackEventAdmin(admin.ModelAdmin):
+class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     list_display = (
         "id", "case", "occurred_at", "time_is_approximate", "duration_seconds",
-        "severity", "took_medication", "created_at",
+        "severity", "took_medication", "logged_late", "created_at",
     )
     list_filter = ("took_medication", "time_is_approximate", "case__diagnosis_type")
-    search_fields = ("case__patient__username",)
+    search_fields = ("=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name")
+    date_hierarchy = "occurred_at"
+    ordering = ("-occurred_at", "-id")
+    autocomplete_fields = ("case",)
+    readonly_fields = ("created_at",)
+    list_select_related = ("case__patient",)
+
+    @admin.display(description="logged late (>24 h)", boolean=True)
+    def logged_late(self, obj):
+        return obj.created_at - obj.occurred_at > timedelta(hours=24)
 
 
 @admin.register(AttackLogConfirmation)
-class AttackLogConfirmationAdmin(admin.ModelAdmin):
+class AttackLogConfirmationAdmin(ExportActionsMixin, admin.ModelAdmin):
     list_display = ("id", "case", "had_unlogged", "confirmed_at")
     list_filter = ("had_unlogged",)
-    search_fields = ("case__patient__username",)
+    search_fields = ("=case__id", "case__patient__username")
+    date_hierarchy = "confirmed_at"
+    ordering = ("-confirmed_at", "-id")
+    autocomplete_fields = ("case",)
+    readonly_fields = ("confirmed_at",)
+    list_select_related = ("case__patient",)

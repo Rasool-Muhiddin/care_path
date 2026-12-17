@@ -1,0 +1,231 @@
+import io
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from django.utils import timezone
+from openpyxl import load_workbook
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from accounts.models import UserRole
+from chat.models import ChatMessage
+from config.testing import CareWorldMixin, make_user
+from devices.models import Clinic, DeviceType
+from treatments.models import TreatmentSession
+
+from .export import build_case_workbook, export_filename
+from .models import AttackEvent, Case, CaseStatus, DiagnosisType
+
+
+def export_url(case, query=""):
+    return f"/api/cases/{case.pk}/export.xlsx{query}"
+
+
+def aware(y, m, d, hh=10, mm=0):
+    return timezone.make_aware(datetime(y, m, d, hh, mm))
+
+
+class ExportFixtureMixin(CareWorldMixin):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.sup_engineer = make_user("sup_eng", UserRole.ENGINEER, first_name="Sara", last_name="Eng")
+        clinic = Clinic.objects.create(name="Baghdad Clinic", responsible_engineer=cls.sup_engineer)
+        dtype = DeviceType.objects.create(name="Type A")
+        cls.device_1.clinic = clinic
+        cls.device_1.device_type = dtype
+        cls.device_1.save()
+        cls.patient_1.first_name, cls.patient_1.last_name = "Ali", "Hassan"
+        cls.patient_1.phone_number = "07700000000"
+        cls.patient_1.save()
+        Case.objects.filter(pk=cls.case_1.pk).update(
+            created_at=aware(2026, 9, 1), monthly_episode_count=8, episode_duration_minutes=240,
+            disease_type="with_aura", symptoms="Nausea", current_medications="Topiramate",
+            total_sessions_planned=30, treatment_plan="Daily sessions",
+        )
+        cls.case_1.refresh_from_db()
+        TreatmentSession.objects.filter(case=cls.case_1).delete()
+        for day, current in ((5, "1.50"), (12, "40.00"), (20, "12.25"), (3, None)):
+            month = 10 if day != 3 else 11
+            TreatmentSession.objects.create(
+                case=cls.case_1, device=cls.device_1, performed_by=cls.patient_1,
+                session_date=aware(2026, month, day), duration_minutes=20,
+                stimulation_current=Decimal(current) if current else None,
+            )
+        cls.attack_on_time = AttackEvent.objects.create(
+            case=cls.case_1, occurred_at=aware(2026, 10, 6), duration_seconds=3 * 3600,
+            severity=7, took_medication=True,
+        )
+        late = AttackEvent.objects.create(
+            case=cls.case_1, occurred_at=aware(2026, 11, 4), duration_seconds=3600,
+            severity=4, took_medication=False,
+        )
+        AttackEvent.objects.filter(pk=late.pk).update(created_at=aware(2026, 11, 7))
+        AttackEvent.objects.filter(pk=cls.attack_on_time.pk).update(created_at=aware(2026, 10, 6, 11))
+        ChatMessage.objects.create(case=cls.case_1, sender=cls.patient_1, text="SECRET CHAT TEXT")
+
+
+class CaseExportPermissionTests(ExportFixtureMixin, APITestCase):
+    def test_doctor_exports_own_case(self):
+        response = self.client_for(self.doctor_a).get(export_url(self.case_1))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        today = timezone.localdate().isoformat()
+        self.assertEqual(
+            response["Content-Disposition"], f'attachment; filename="axon_patient_1_{today}.xlsx"'
+        )
+        load_workbook(io.BytesIO(response.content))  # a valid workbook
+
+    def test_doctor_cannot_export_another_doctors_case(self):
+        response = self.client_for(self.doctor_b).get(export_url(self.case_1))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_engineer_exports_any_case(self):
+        for case in (self.case_1, self.case_2, self.orphan_case):
+            response = self.client_for(self.engineer).get(export_url(case))
+            self.assertEqual(response.status_code, status.HTTP_200_OK, case.pk)
+
+    def test_patient_and_anonymous_cannot_export(self):
+        self.assertEqual(
+            self.client_for(self.patient_1).get(export_url(self.case_1)).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(self.client_for().get(export_url(self.case_1)).status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_role_less_superuser_cannot_export_via_api(self):
+        response = self.client_for(self.no_role).get(export_url(self.case_1))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_bad_dates(self):
+        client = self.client_for(self.doctor_a)
+        for query in ("?from=2026-13-01", "?to=abc", "?from=2026-11-02&to=2026-11-01"):
+            self.assertEqual(client.get(export_url(self.case_1, query)).status_code, 400, query)
+
+    def test_unknown_case(self):
+        self.assertEqual(self.client_for(self.engineer).get("/api/cases/999999/export.xlsx").status_code, 404)
+
+
+class CaseExportContentTests(ExportFixtureMixin, APITestCase):
+    def workbook(self, query=""):
+        response = self.client_for(self.engineer).get(export_url(self.case_1, query))
+        self.assertEqual(response.status_code, 200)
+        return load_workbook(io.BytesIO(response.content))
+
+    @staticmethod
+    def column(ws, title):
+        headers = [c.value for c in ws[1]]
+        idx = headers.index(title)
+        return [row[idx] for row in ws.iter_rows(min_row=2, values_only=True)]
+
+    def test_sheets_and_headers(self):
+        wb = self.workbook()
+        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Comparison"])
+        self.assertEqual(
+            [c.value for c in wb["Sessions"][1]],
+            ["Date", "Time", "Duration (min)", "Stimulation current (mA)"],
+        )
+        self.assertEqual(
+            [c.value for c in wb["Attacks"][1]],
+            ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
+             "Severity (1–10)", "Medication taken", "Logged late (>24 h)", "Logged at"],
+        )
+        for name in ("Sessions", "Attacks"):
+            self.assertEqual(wb[name].freeze_panes, "A2")
+            self.assertTrue(wb[name]["A1"].font.bold)
+
+    def test_patient_and_case_details(self):
+        ws = self.workbook()["Patient & Case"]
+        values = {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
+        self.assertEqual(values["Patient name"], "Ali Hassan")
+        self.assertEqual(values["Username"], "patient_1")
+        self.assertEqual(values["Phone"], "07700000000")
+        self.assertEqual(values["Doctor"], "doctor_a")
+        self.assertEqual(values["Supervising engineer"], "Sara Eng")
+        self.assertEqual(values["Clinic"], "Baghdad Clinic")
+        self.assertEqual(values["Device serial number"], "SN-1")
+        self.assertEqual(values["Device type"], "Type A")
+        self.assertEqual(values["Migraine type"], "Migraine with Aura")
+        self.assertEqual(values["Required sessions (planned)"], 30)
+        self.assertEqual(values["Recorded sessions"], 4)
+        self.assertEqual(values["Status"], "In Treatment")
+        self.assertEqual(values["Treatment plan"], "Daily sessions")
+        before = [row for row in ws.iter_rows(values_only=True) if row[0] == "Average attacks / month"][0]
+        self.assertEqual(before[1], 8)
+
+    def test_epilepsy_seizure_type_labels(self):
+        Case.objects.filter(pk=self.orphan_case.pk).update(seizure_types=["focal_impaired", "generalized_tc"])
+        self.orphan_case.refresh_from_db()
+        ws = build_case_workbook(self.orphan_case)["Patient & Case"]
+        values = {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
+        self.assertEqual(
+            values["Seizure types"],
+            "Focal with impaired consciousness\nGeneralized tonic clonic seizure",
+        )
+        # No severity column for epilepsy
+        self.assertNotIn("Severity (1–10)", [c.value for c in build_case_workbook(self.orphan_case)["Attacks"][1]])
+
+    def test_sessions_rows(self):
+        ws = self.workbook()["Sessions"]
+        self.assertEqual(self.column(ws, "Stimulation current (mA)"), [1.5, 40.0, 12.25, None])
+        self.assertEqual(ws["D2"].number_format, "0.00")
+        self.assertEqual(ws["A2"].number_format, "yyyy-mm-dd")
+        self.assertEqual(self.column(ws, "Duration (min)"), [20, 20, 20, 20])
+
+    def test_attack_rows_and_late_flag(self):
+        ws = self.workbook()["Attacks"]
+        self.assertEqual(self.column(ws, "Logged late (>24 h)"), ["No", "Yes"])
+        self.assertEqual(self.column(ws, "Medication taken"), ["Yes", "No"])
+        self.assertEqual(self.column(ws, "Severity (1–10)"), [7, 4])
+        self.assertEqual(self.column(ws, "Duration (min)"), [180, 60])
+
+    def test_date_range_filters_sessions_and_attacks(self):
+        wb = self.workbook("?from=2026-11-01&to=2026-11-30")
+        self.assertEqual(len(self.column(wb["Sessions"], "Date")), 1)
+        self.assertEqual(len(self.column(wb["Attacks"], "Date & time")), 1)
+
+    def test_comparison_tables_and_charts(self):
+        ws = self.workbook("?from=2026-10-01&to=2026-11-30")["Comparison"]
+        rows = list(ws.iter_rows(values_only=True))
+        monthly_title = next(i for i, r in enumerate(rows) if r[0] == "Monthly")
+        october = rows[monthly_title + 2]
+        self.assertEqual(october[0].date().isoformat(), "2026-10-01")
+        self.assertEqual(october[2:4], (3, 1))  # sessions, attacks
+        self.assertAlmostEqual(october[4], (1.5 + 40 + 12.25) / 3, places=2)
+        self.assertEqual(october[5:7], (1.5, 40.0))
+        self.assertEqual(october[7], 180)  # average attack duration (min)
+        self.assertEqual(october[8], 7)
+        november = rows[monthly_title + 3]
+        self.assertEqual(november[2:4], (1, 1))
+        self.assertIsNone(november[4])  # no current recorded
+        # Weekly table: weeks start on Saturday
+        first_week = rows[2]
+        self.assertEqual(first_week[0].weekday(), 5)
+        self.assertEqual(len(ws._charts), 2)
+
+    def test_no_chat_messages_in_export(self):
+        wb = self.workbook()
+        for ws in wb.worksheets:
+            for row in ws.iter_rows(values_only=True):
+                self.assertNotIn("SECRET CHAT TEXT", [str(v) for v in row])
+
+    def test_closed_case_and_empty_case(self):
+        Case.objects.filter(pk=self.case_2.pk).update(status=CaseStatus.CLOSED)
+        TreatmentSession.objects.filter(case=self.case_2).delete()
+        self.case_2.refresh_from_db()
+        wb = build_case_workbook(self.case_2)
+        self.assertEqual(wb["Sessions"].max_row, 1)
+
+
+class ExportFilenameTests(APITestCase):
+    def test_ascii_only(self):
+        from datetime import date
+
+        user = make_user("علي.x y", UserRole.PATIENT)
+        case = Case.objects.create(patient=user, diagnosis_type=DiagnosisType.MIGRAINE)
+        self.assertEqual(export_filename(case, date(2026, 12, 17)), "axon_x_y_2026-12-17.xlsx")
+        arabic = make_user("مريض", UserRole.PATIENT)
+        case2 = Case.objects.create(patient=arabic, diagnosis_type=DiagnosisType.MIGRAINE)
+        self.assertEqual(export_filename(case2, date(2026, 12, 17)), f"axon_case{case2.pk}_2026-12-17.xlsx")

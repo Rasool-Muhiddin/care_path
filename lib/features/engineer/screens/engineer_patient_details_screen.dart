@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/attacks/attack_repository.dart';
+import '../../../core/export/export_excel_button.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/glass_container.dart';
@@ -62,6 +63,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
           elevation: 0,
           foregroundColor: Colors.white,
           title: const Text('Patient Details', style: TextStyle(color: Colors.white)),
+          actions: [ExportExcelButton(caseId: c.id, caseCreatedAt: c.createdAt)],
         ),
         body: AppGradientBackground(
           child: SafeArea(

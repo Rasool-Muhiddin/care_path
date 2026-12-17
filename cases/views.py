@@ -1,17 +1,21 @@
 from django.db.models import Count, Q
+from django.http import Http404, HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, permissions
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.models import UserRole
 from accounts.permissions import (
+    IsDoctorOrEngineer,
     IsDoctorOrEngineerManager,
     IsEngineerManager,
     IsPatient,
     IsPatientOrEngineerManager,
 )
 from config.drf import AtomicSaveMixin, int_query_param, uuid_query_param
+from .export import build_case_workbook_bytes, export_filename, parse_export_date
 from .models import (
     ATTACK_DELETE_WINDOW,
     AttackEvent,
@@ -159,3 +163,41 @@ class AttackLogConfirmationViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
         if case_id is not None:
             queryset = queryset.filter(case_id=case_id)
         return queryset
+
+
+XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class CaseExportView(APIView):
+    """GET /api/cases/<id>/export.xlsx[?from=YYYY-MM-DD&to=YYYY-MM-DD]
+
+    The case as an Excel workbook (cases/export.py). Doctor: own cases only;
+    engineer: every case they can see (scoped_cases). Patients get 403, a
+    case outside the user's scope 404. from / to are inclusive Baghdad dates;
+    without them the whole history is exported. No chat messages.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsDoctorOrEngineer]
+
+    def get(self, request, pk):
+        case = (
+            scoped_cases(request.user)
+            .select_related("patient", "doctor", "device__device_type", "device__clinic__responsible_engineer")
+            .filter(pk=pk)
+            .first()
+        )
+        if case is None:
+            raise Http404
+        try:
+            date_from = parse_export_date(request.query_params.get("from"))
+            date_to = parse_export_date(request.query_params.get("to"))
+        except ValueError:
+            raise ValidationError({"detail": "Invalid date. Use YYYY-MM-DD."})
+        if date_from and date_to and date_from > date_to:
+            raise ValidationError({"detail": "The start date must be on or before the end date."})
+
+        response = HttpResponse(
+            build_case_workbook_bytes(case, date_from, date_to), content_type=XLSX_CONTENT_TYPE
+        )
+        response["Content-Disposition"] = f'attachment; filename="{export_filename(case)}"'
+        return response

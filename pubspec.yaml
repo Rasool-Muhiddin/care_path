@@ -41,6 +41,7 @@ dependencies:
   path_provider: ^2.1.6
   # نسخة الويب (PWA): blob التسجيل وعنصر <audio> (voice_platform_web.dart)
   web: ^1.1.1
+  share_plus: ^12.0.2
 
 dev_dependencies:
   flutter_test:

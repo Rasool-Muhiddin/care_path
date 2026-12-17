@@ -1,0 +1,471 @@
+"""Excel (.xlsx) export of one case: patient & case details, sessions,
+attacks, and a weekly / monthly comparison with native Excel charts.
+
+Used by the API (CaseExportView: doctor for own cases, engineer for every
+case, never the patient) and by the Django admin ("Export case Excel file").
+Chat messages are never exported.
+
+Times are written in the server time zone (Asia/Baghdad) as naive Excel
+datetimes. Weeks start on Saturday and an attack counts as "logged late"
+when it was entered more than 24 h after it happened, matching the app
+(lib/core/attacks/attack_stats.dart, attack_models.dart).
+"""
+
+import io
+import re
+from datetime import date, datetime, time, timedelta
+
+from django.utils import timezone
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from .models import CaseStatus, DiagnosisType, SeizureType
+
+LATE_LOG_THRESHOLD = timedelta(hours=24)
+
+DATE_FMT = "yyyy-mm-dd"
+TIME_FMT = "hh:mm"
+DATETIME_FMT = "yyyy-mm-dd hh:mm"
+CURRENT_FMT = "0.00"
+ONE_DECIMAL_FMT = "0.0"
+
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
+_SECTION_FONT = Font(bold=True, size=12, color="1F3A5F")
+_TITLE_FONT = Font(bold=True, size=14)
+_WRAP = Alignment(wrap_text=True, vertical="top")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _local(dt):
+    """Aware datetime -> naive Baghdad datetime (Excel has no time zones)."""
+    if dt is None:
+        return None
+    return timezone.localtime(dt).replace(tzinfo=None)
+
+
+def _name(user):
+    if user is None:
+        return ""
+    return user.get_full_name() or user.username
+
+
+def _current(value):
+    return float(value) if value is not None else None
+
+
+def _avg(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def _saturday_week_start(day: date) -> date:
+    # Python: Monday=0 .. Saturday=5, Sunday=6
+    return day - timedelta(days=(day.weekday() - 5) % 7)
+
+
+def _month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def _next_month(day: date) -> date:
+    return date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+
+
+def export_filename(case, today=None) -> str:
+    """axon_<patient-username>_<YYYY-MM-DD>.xlsx, ASCII only."""
+    today = today or timezone.localdate()
+    username = re.sub(r"[^A-Za-z0-9._-]+", "_", case.patient.username).strip("._-")
+    return f"axon_{username or f'case{case.pk}'}_{today:%Y-%m-%d}.xlsx"
+
+
+def _header_row(ws, row, headers):
+    for col, title in enumerate(headers, start=1):
+        cell = ws.cell(row=row, column=col, value=title)
+        cell.font = _HEADER_FONT
+        cell.fill = _HEADER_FILL
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+
+def _widths(ws, widths):
+    for col, width in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+
+def _table_sheet(wb, title, headers, widths, rows, formats):
+    """Sheet with a bold frozen header row, an auto filter and per-column
+    number formats ({column index (1-based): format})."""
+    ws = wb.create_sheet(title)
+    _header_row(ws, 1, headers)
+    ws.freeze_panes = "A2"
+    _widths(ws, widths)
+    for r, values in enumerate(rows, start=2):
+        for c, value in enumerate(values, start=1):
+            cell = ws.cell(row=r, column=c, value=value)
+            if c in formats and value is not None:
+                cell.number_format = formats[c]
+    last_row = max(len(rows) + 1, 1)
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
+    return ws
+
+
+# ---------------------------------------------------------------------------
+# Data
+# ---------------------------------------------------------------------------
+
+def _range_bounds(date_from, date_to):
+    """Aware [start, end) for inclusive local dates (None = open)."""
+    tz = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(date_from, time.min), tz) if date_from else None
+    end = timezone.make_aware(datetime.combine(date_to + timedelta(days=1), time.min), tz) if date_to else None
+    return start, end
+
+
+def _filtered(queryset, field, start, end):
+    if start is not None:
+        queryset = queryset.filter(**{f"{field}__gte": start})
+    if end is not None:
+        queryset = queryset.filter(**{f"{field}__lt": end})
+    return queryset
+
+
+def _periods(first_day, last_day, start_of, next_of):
+    periods = []
+    p = start_of(first_day)
+    while p <= last_day:
+        nxt = next_of(p)
+        periods.append((p, nxt - timedelta(days=1)))
+        p = nxt
+    return periods
+
+
+def _comparison_rows(periods, sessions, attacks):
+    """One row per period: start, end, sessions, attacks, current avg/min/max,
+    average attack duration (min) and average severity."""
+    rows = []
+    for p_start, p_end in periods:
+        s_in = [s for s in sessions if p_start <= timezone.localdate(s.session_date) <= p_end]
+        a_in = [a for a in attacks if p_start <= timezone.localdate(a.occurred_at) <= p_end]
+        currents = [_current(s.stimulation_current) for s in s_in if s.stimulation_current is not None]
+        durations = [a.duration_seconds / 60 for a in a_in]
+        severities = [a.severity for a in a_in if a.severity is not None]
+        rows.append([
+            p_start,
+            p_end,
+            len(s_in),
+            len(a_in),
+            _avg(currents),
+            min(currents) if currents else None,
+            max(currents) if currents else None,
+            _avg(durations),
+            _avg(severities),
+        ])
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Workbook
+# ---------------------------------------------------------------------------
+
+def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
+    """The workbook for [case], with sessions and attacks limited to the
+    inclusive local dates [date_from, date_to] (None = open-ended)."""
+    start, end = _range_bounds(date_from, date_to)
+    sessions = list(
+        _filtered(case.sessions.all(), "session_date", start, end).order_by("session_date", "id")
+    )
+    attacks = list(
+        _filtered(case.attack_events.all(), "occurred_at", start, end).order_by("occurred_at", "id")
+    )
+    is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to)
+    _sessions_sheet(wb, sessions)
+    _attacks_sheet(wb, attacks, is_migraine)
+    _comparison_sheet(wb, case, sessions, attacks, date_from, date_to)
+    wb.properties.title = f"Axon case #{case.pk}"
+    wb.properties.creator = "Axon"
+    return wb
+
+
+def build_case_workbook_bytes(case, date_from=None, date_to=None) -> bytes:
+    buffer = io.BytesIO()
+    build_case_workbook(case, date_from, date_to).save(buffer)
+    return buffer.getvalue()
+
+
+def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
+    ws = wb.create_sheet("Patient & Case")
+    _widths(ws, [34, 60, 34])
+    ws.cell(row=1, column=1, value=f"Axon — Case #{case.pk}").font = _TITLE_FONT
+    period = (
+        f"{date_from.isoformat() if date_from else 'start'} to {date_to.isoformat() if date_to else 'today'}"
+        if (date_from or date_to) else "All time"
+    )
+    ws.cell(row=2, column=1, value="Export period")
+    ws.cell(row=2, column=2, value=period)
+    ws.cell(row=3, column=1, value="Exported at")
+    exported = ws.cell(row=3, column=2, value=_local(timezone.now()))
+    exported.number_format = DATETIME_FMT
+    exported.alignment = Alignment(horizontal="left")
+
+    row = 5
+    device = case.device
+    clinic = device.clinic if device else None
+    engineer = clinic.responsible_engineer if clinic else None
+    patient = case.patient
+    is_epilepsy = case.diagnosis_type == DiagnosisType.EPILEPSY
+    is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
+    seizure_labels = dict(SeizureType.choices)
+    recorded = case.sessions.count()
+
+    def section(title):
+        nonlocal row
+        if row > 5:
+            row += 1  # blank line between sections
+        ws.cell(row=row, column=1, value=title).font = _SECTION_FONT
+        row += 1
+
+    def line(label, value, fmt=None):
+        nonlocal row
+        label_cell = ws.cell(row=row, column=1, value=label)
+        label_cell.font = Font(bold=True)
+        label_cell.alignment = _WRAP
+        cell = ws.cell(row=row, column=2, value=value if value not in ("", None) else "—")
+        cell.alignment = Alignment(wrap_text=True, vertical="top", horizontal="left")
+        if fmt and value is not None:
+            cell.number_format = fmt
+        row += 1
+
+    section("Patient")
+    line("Patient name", _name(patient))
+    line("Username", patient.username)
+    line("Phone", patient.phone_number)
+
+    section("Case")
+    line("Case ID", case.pk)
+    line("Status", case.get_status_display())
+    line("Registration date (treatment start)", _local(case.created_at), DATETIME_FMT)
+    line("Last updated", _local(case.updated_at), DATETIME_FMT)
+    line("Doctor", _name(case.doctor))
+    line("Supervising engineer", _name(engineer) or "Not assigned")
+    line("Clinic", clinic.name if clinic else "")
+    line("Device serial number", device.serial_number if device else "")
+    line("Device type", device.device_type.name if device and device.device_type else "")
+    line("Diagnosis", case.get_diagnosis_type_display())
+    line(
+        f"{case.get_diagnosis_type_display()} type",
+        case.get_disease_type_display() if case.disease_type else "",
+    )
+    if is_epilepsy:
+        line(
+            "Seizure types",
+            "\n".join(seizure_labels.get(code, code) for code in case.seizure_types or []),
+        )
+    line("Symptoms", case.symptoms)
+    line("Current medications", case.current_medications)
+    line("Initial evaluation", case.initial_evaluation)
+    line("Treatment plan", case.treatment_plan)
+    line("Required sessions (planned)", case.total_sessions_planned)
+    line("Recorded sessions", recorded)
+    if case.total_sessions_planned is not None:
+        line("Remaining sessions", max(case.total_sessions_planned - recorded, 0))
+
+    # Before treatment (baseline entered at registration) vs Current (logged
+    # attacks). "Current" columns: this calendar month, and the export period.
+    row += 1
+    ws.cell(row=row, column=1, value="Before treatment vs Current").font = _SECTION_FONT
+    row += 1
+    _header_row(ws, row, ["Measure", "Before treatment", "Current (this month)", "Current (export period)"])
+    ws.column_dimensions["C"].width = 24
+    ws.column_dimensions["D"].width = 24
+    row += 1
+
+    today = timezone.localdate()
+    month_start = _month_start(today)
+    month_attacks = [
+        a for a in case.attack_events.all() if timezone.localdate(a.occurred_at) >= month_start
+    ]
+    # Attacks per month over the export period: count / (days / 30.44)
+    first = date_from or timezone.localdate(case.created_at)
+    last = min(date_to or today, today)
+    days = max((last - first).days + 1, 1)
+    per_month_period = len(attacks) / (days / 30.44)
+
+    def compare(label, before, this_month, period_value, fmt):
+        nonlocal row
+        ws.cell(row=row, column=1, value=label).font = Font(bold=True)
+        for col, value in ((2, before), (3, this_month), (4, period_value)):
+            cell = ws.cell(row=row, column=col, value=value if value is not None else "—")
+            if value is not None:
+                cell.number_format = fmt
+            cell.alignment = Alignment(horizontal="right")
+        row += 1
+
+    compare(
+        "Average attacks / month", case.monthly_episode_count, len(month_attacks),
+        round(per_month_period, 1), ONE_DECIMAL_FMT,
+    )
+    compare(
+        "Average attack duration (min)", case.episode_duration_minutes,
+        _avg([a.duration_seconds / 60 for a in month_attacks]),
+        _avg([a.duration_seconds / 60 for a in attacks]), ONE_DECIMAL_FMT,
+    )
+    if is_migraine:
+        compare(
+            "Average severity (1–10)", None,
+            _avg([a.severity for a in month_attacks if a.severity is not None]),
+            _avg([a.severity for a in attacks if a.severity is not None]), ONE_DECIMAL_FMT,
+        )
+    currents = [_current(s.stimulation_current) for s in sessions if s.stimulation_current is not None]
+    compare("Average stimulation current (mA)", None, None, _avg(currents), CURRENT_FMT)
+    compare("Sessions in export period", None, None, len(sessions), "0")
+    compare("Attacks in export period", None, None, len(attacks), "0")
+    ws.freeze_panes = "A5"
+
+
+def _sessions_sheet(wb, sessions):
+    rows = [
+        [
+            _local(s.session_date).date(),
+            _local(s.session_date).time().replace(second=0, microsecond=0),
+            s.duration_minutes,
+            _current(s.stimulation_current),
+        ]
+        for s in sessions
+    ]
+    _table_sheet(
+        wb, "Sessions",
+        ["Date", "Time", "Duration (min)", "Stimulation current (mA)"],
+        [14, 10, 16, 26],
+        rows,
+        {1: DATE_FMT, 2: TIME_FMT, 3: "0", 4: CURRENT_FMT},
+    )
+
+
+def _attacks_sheet(wb, attacks, is_migraine):
+    headers = ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
+    widths = [18, 18, 16, 18]
+    if is_migraine:
+        headers.append("Severity (1–10)")
+        widths.append(16)
+    headers += ["Medication taken", "Logged late (>24 h)", "Logged at"]
+    widths += [18, 20, 18]
+    rows = []
+    for a in attacks:
+        values = [
+            _local(a.occurred_at),
+            "Yes" if a.time_is_approximate else "No",
+            round(a.duration_seconds / 60, 2),
+            timedelta(seconds=a.duration_seconds),
+        ]
+        if is_migraine:
+            values.append(a.severity)
+        values += [
+            "Yes" if a.took_medication else "No",
+            "Yes" if a.created_at - a.occurred_at > LATE_LOG_THRESHOLD else "No",
+            _local(a.created_at),
+        ]
+        rows.append(values)
+    formats = {1: DATETIME_FMT, 3: "0.00", 4: "[h]:mm:ss", len(headers): DATETIME_FMT}
+    if is_migraine:
+        formats[5] = "0"
+    _table_sheet(wb, "Attacks", headers, widths, rows, formats)
+
+
+_COMPARISON_HEADERS = [
+    "Period start", "Period end", "Sessions", "Attacks",
+    "Avg current (mA)", "Min current (mA)", "Max current (mA)",
+    "Avg attack duration (min)", "Avg severity (1–10)",
+]
+_COMPARISON_FORMATS = {
+    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0",
+    5: CURRENT_FMT, 6: CURRENT_FMT, 7: CURRENT_FMT, 8: ONE_DECIMAL_FMT, 9: ONE_DECIMAL_FMT,
+}
+
+
+def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
+    ws = wb.create_sheet("Comparison")
+    _widths(ws, [14, 14, 10, 10, 16, 16, 16, 22, 18])
+    today = timezone.localdate()
+    first = date_from or timezone.localdate(case.created_at)
+    dates = [timezone.localdate(s.session_date) for s in sessions] + [
+        timezone.localdate(a.occurred_at) for a in attacks
+    ]
+    if dates and not date_from:
+        first = min([first, *dates])
+    if date_to:
+        last = date_to
+    elif case.status == CaseStatus.CLOSED and dates:
+        last = max(dates)  # a closed case: stop at its last activity
+    else:
+        last = max([today, *dates])
+    if last < first:
+        last = first
+
+    weekly = _comparison_rows(
+        _periods(first, last, _saturday_week_start, lambda d: d + timedelta(days=7)), sessions, attacks
+    )
+    monthly = _comparison_rows(_periods(first, last, _month_start, _next_month), sessions, attacks)
+
+    def table(top, title, rows):
+        ws.cell(row=top, column=1, value=title).font = _SECTION_FONT
+        _header_row(ws, top + 1, _COMPARISON_HEADERS)
+        for r, values in enumerate(rows, start=top + 2):
+            for c, value in enumerate(values, start=1):
+                cell = ws.cell(row=r, column=c, value=value)
+                if value is not None and c in _COMPARISON_FORMATS:
+                    cell.number_format = _COMPARISON_FORMATS[c]
+        return top + 1, top + 1 + len(rows)  # header row, last data row
+
+    weekly_header, weekly_last = table(1, "Weekly (weeks start on Saturday)", weekly)
+    monthly_top = weekly_last + 3
+    monthly_header, monthly_last = table(monthly_top, "Monthly", monthly)
+    ws.freeze_panes = "A3"
+
+    # Charts on the monthly table when there is more than one month, else the
+    # weekly one (a single bar says little).
+    if len(monthly) > 1:
+        header, last_row, label = monthly_header, monthly_last, "month"
+    else:
+        header, last_row, label = weekly_header, weekly_last, "week"
+    if last_row <= header:
+        return
+    categories = Reference(ws, min_col=1, min_row=header + 1, max_row=last_row)
+
+    bars = BarChart()
+    bars.type = "col"
+    bars.title = f"Sessions vs attacks per {label}"
+    bars.y_axis.title = "Count"
+    bars.x_axis.title = f"{label.capitalize()} starting"
+    bars.add_data(Reference(ws, min_col=3, max_col=4, min_row=header, max_row=last_row), titles_from_data=True)
+    bars.set_categories(categories)
+    bars.x_axis.number_format = DATE_FMT
+    bars.height, bars.width = 8, 18
+    ws.add_chart(bars, "K2")
+
+    line = LineChart()
+    line.title = f"Stimulation current per {label} (mA)"
+    line.y_axis.title = "mA"
+    line.x_axis.title = f"{label.capitalize()} starting"
+    line.add_data(Reference(ws, min_col=5, max_col=7, min_row=header, max_row=last_row), titles_from_data=True)
+    line.set_categories(categories)
+    line.x_axis.number_format = DATE_FMT
+    line.height, line.width = 8, 18
+    ws.add_chart(line, "K20")
+
+
+def parse_export_date(raw):
+    """'YYYY-MM-DD' -> date; None for missing/empty; ValueError if invalid."""
+    if raw in (None, ""):
+        return None
+    return date.fromisoformat(raw.strip())
+
+

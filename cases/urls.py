@@ -1,8 +1,10 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
     AttackEventViewSet,
     AttackLogConfirmationViewSet,
+    CaseExportView,
     CaseViewSet,
 )
 
@@ -15,4 +17,8 @@ router.register(
     basename="attack-log-confirmation",
 )
 
-urlpatterns = router.urls
+urlpatterns = [
+    # Before the router: Excel export of one case (doctor / engineer)
+    path("cases/<int:pk>/export.xlsx", CaseExportView.as_view(), name="case-export"),
+    *router.urls,
+]

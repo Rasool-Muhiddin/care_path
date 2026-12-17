@@ -325,7 +325,7 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
             _avg([a.severity for a in attacks if a.severity is not None]), ONE_DECIMAL_FMT,
         )
     currents = [_current(s.stimulation_current) for s in sessions if s.stimulation_current is not None]
-    compare("Average stimulation current (mA)", None, None, _avg(currents), CURRENT_FMT)
+    compare("Average stimulation current (µA)", None, None, _avg(currents), CURRENT_FMT)
     compare("Sessions in export period", None, None, len(sessions), "0")
     compare("Attacks in export period", None, None, len(attacks), "0")
     ws.freeze_panes = "A5"
@@ -343,7 +343,7 @@ def _sessions_sheet(wb, sessions):
     ]
     _table_sheet(
         wb, "Sessions",
-        ["Date", "Time", "Duration (min)", "Stimulation current (mA)"],
+        ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],
         [14, 10, 16, 26],
         rows,
         {1: DATE_FMT, 2: TIME_FMT, 3: "0", 4: CURRENT_FMT},
@@ -382,7 +382,7 @@ def _attacks_sheet(wb, attacks, is_migraine):
 
 _COMPARISON_HEADERS = [
     "Period start", "Period end", "Sessions", "Attacks",
-    "Avg current (mA)", "Min current (mA)", "Max current (mA)",
+    "Avg current (µA)", "Min current (µA)", "Max current (µA)",
     "Avg attack duration (min)", "Avg severity (1–10)",
 ]
 _COMPARISON_FORMATS = {
@@ -452,8 +452,8 @@ def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     ws.add_chart(bars, "K2")
 
     line = LineChart()
-    line.title = f"Stimulation current per {label} (mA)"
-    line.y_axis.title = "mA"
+    line.title = f"Stimulation current per {label} (µA)"
+    line.y_axis.title = "µA"
     line.x_axis.title = f"{label.capitalize()} starting"
     line.add_data(Reference(ws, min_col=5, max_col=7, min_row=header, max_row=last_row), titles_from_data=True)
     line.set_categories(categories)

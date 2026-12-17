@@ -156,7 +156,7 @@ class StimulationCurrentChart extends StatelessWidget {
     );
   }
 
-  /// Y-axis tick: no decimals from 100 mA up (ticks there are whole-ish
+  /// Y-axis tick: no decimals from 100 µA up (ticks there are whole-ish
   /// steps and the label must stay short); the tooltip keeps full precision.
   static String axisValueLabel(double value) =>
       value.abs() >= 100 ? value.toStringAsFixed(0) : formatStimulationCurrent(value);

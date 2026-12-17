@@ -8,7 +8,7 @@ from .models import TreatmentSession
 @admin.register(TreatmentSession)
 class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     # stimulation_current is editable on the change form (fixing session data).
-    # Column and form label "Stimulation current (mA)" come from the field's verbose_name.
+    # Column and form label "Stimulation current (µA)" come from the field's verbose_name.
     list_display = (
         "id", "case", "session_date", "duration_minutes", "stimulation_current",
         "device", "performed_by", "created_at",

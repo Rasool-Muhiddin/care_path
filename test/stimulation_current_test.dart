@@ -71,12 +71,17 @@ void main() {
     });
   });
 
+  test('unit is microamps written with U+00B5 MICRO SIGN', () {
+    // The web font (IBM Plex Sans Arabic) has U+00B5 but not Greek mu U+03BC
+    expect(stimulationCurrentUnit.codeUnits, [0x00B5, 0x41]);
+  });
+
   test('formatStimulationCurrent', () {
     expect(formatStimulationCurrent(null), '—');
     expect(formatStimulationCurrent(0.75), '0.75');
     expect(formatStimulationCurrent(1.5), '1.5');
     expect(formatStimulationCurrent(2), '2');
-    expect(formatStimulationCurrentWithUnit(1.5), '1.5 mA');
+    expect(formatStimulationCurrentWithUnit(1.5), '1.5 µA');
     expect(formatStimulationCurrentWithUnit(null), '—');
     expect(parseApiDecimal('1.50'), 1.5);
     expect(parseApiDecimal(null), isNull);

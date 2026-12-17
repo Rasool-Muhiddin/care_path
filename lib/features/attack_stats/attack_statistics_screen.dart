@@ -272,7 +272,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         const SectionHeader(
           icon: Icons.electric_bolt_outlined,
           color: AppAccent.doctor,
-          title: 'Stimulation Current (mA)',
+          title: 'Stimulation Current (µA)',
           subtitleText: 'One point per session; sessions without a recorded value are skipped.',
         ),
         const SizedBox(height: 10),

@@ -139,12 +139,12 @@ void main() {
 
     await tester.tap(find.text('7'));
     await tester.pump();
-    expect(find.text('Stimulation current: 12345.67 mA'), findsOneWidget);
+    expect(find.text('Stimulation current: 12345.67 µA'), findsOneWidget);
 
     await tester.tap(find.text('4'));
     await tester.pump();
-    expect(find.text('Stimulation current: 12.25 mA'), findsOneWidget);
-    expect(find.text('Under the day: current (mA)'), findsOneWidget);
+    expect(find.text('Stimulation current: 12.25 µA'), findsOneWidget);
+    expect(find.text('Under the day: current (µA)'), findsOneWidget);
     await tester.tap(find.text('5'));
     await tester.pump();
     expect(find.text('Stimulation current: —'), findsOneWidget);
@@ -165,7 +165,7 @@ void main() {
     expect(find.text('1.5'), findsNothing);
     await tester.tap(find.text('3'));
     await tester.pump();
-    expect(find.text('تيار التحفيز: 1.5 mA'), findsOneWidget);
-    expect(find.text('تحت اليوم: التيار (mA)'), findsNothing);
+    expect(find.text('تيار التحفيز: 1.5 µA'), findsOneWidget);
+    expect(find.text('تحت اليوم: التيار (µA)'), findsNothing);
   });
 }

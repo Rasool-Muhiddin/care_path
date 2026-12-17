@@ -91,6 +91,13 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
         ):
             self.assertEqual(self.client.get(changelist(model) + query).status_code, 200, (model, query))
 
+    def test_current_unit_label_is_microamps(self):
+        response = self.client.get(change(self.session_1))
+        self.assertContains(response, "Stimulation current (\u00b5A)")
+        self.assertNotContains(response, "(mA)")
+        listing = self.client.get(changelist(TreatmentSession))
+        self.assertContains(listing, "\u00b5A")
+
     def test_add_pages_load(self):
         for model in (Case, TreatmentSession, AttackEvent, User, Clinic, DeviceType, type(self.device_1), AppVersion):
             url = reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_add")

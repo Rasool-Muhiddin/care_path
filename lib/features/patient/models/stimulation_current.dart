@@ -1,9 +1,11 @@
 import 'package:flutter/services.dart';
 
-/// Unit of the stimulation current (milliamps), shown with every value.
-const String stimulationCurrentUnit = 'mA';
+/// Unit of the stimulation current (microamps), shown with every value.
+/// Written as an escape (U+00B5 MICRO SIGN) so the source encoding can't
+/// change it.
+const String stimulationCurrentUnit = '\u00B5A';
 
-/// Stimulation current per session, in mA — same rules as the backend
+/// Stimulation current per session, in µA — same rules as the backend
 /// (treatments.models.STIMULATION_CURRENT_*): > 0, at most 2 decimals, no
 /// upper limit. The server column holds at most 8 whole digits, so the field
 /// stops there.
@@ -81,7 +83,7 @@ String formatStimulationCurrent(double? value) {
   return s;
 }
 
-/// "1.5 mA"; "—" for null (no unit on a missing value).
+/// "1.5 µA"; "—" for null (no unit on a missing value).
 String formatStimulationCurrentWithUnit(double? value) =>
     value == null ? '—' : '${formatStimulationCurrent(value)} $stimulationCurrentUnit';
 

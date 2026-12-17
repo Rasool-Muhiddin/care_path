@@ -7,7 +7,7 @@ from django.db import models
 from cases.models import Case
 from devices.models import Device
 
-# Stimulation current per session, in milliamps (mA): > 0, at most 2
+# Stimulation current per session, in microamps (µA): > 0, at most 2
 # decimals, no upper limit (the column holds up to 8 whole digits,
 # 99999999.99). The Flutter dialog uses the same rules
 # (lib/features/patient/models/stimulation_current.dart).
@@ -52,11 +52,11 @@ class TreatmentSession(models.Model):
     # send it can still end sessions; the current app requires it. Old
     # sessions stay null (shown as "—").
     stimulation_current = models.DecimalField(
-        "Stimulation current (mA)",
+        "Stimulation current (µA)",
         max_digits=STIMULATION_CURRENT_MAX_DIGITS, decimal_places=STIMULATION_CURRENT_DECIMALS,
         null=True, blank=True,
         validators=[MinValueValidator(STIMULATION_CURRENT_MIN)],
-        help_text="Stimulation current used in this session, in milliamps (> 0, at most 2 decimals)",
+        help_text="Stimulation current used in this session, in microamps, µA (> 0, at most 2 decimals)",
     )
 
     created_at = models.DateTimeField(auto_now_add=True)

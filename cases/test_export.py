@@ -125,7 +125,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Comparison"])
         self.assertEqual(
             [c.value for c in wb["Sessions"][1]],
-            ["Date", "Time", "Duration (min)", "Stimulation current (mA)"],
+            ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],
         )
         self.assertEqual(
             [c.value for c in wb["Attacks"][1]],
@@ -135,6 +135,15 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         for name in ("Sessions", "Attacks"):
             self.assertEqual(wb[name].freeze_panes, "A2")
             self.assertTrue(wb[name]["A1"].font.bold)
+
+    def test_unit_is_microamps_in_the_file(self):
+        wb = self.workbook()
+        self.assertEqual(wb["Sessions"]["D1"].value, "Stimulation current (\u00b5A)")
+        headers = [c.value for c in wb["Comparison"][2]]
+        self.assertIn("Avg current (\u00b5A)", headers)
+        for ws in wb.worksheets:
+            for row in ws.iter_rows(values_only=True):
+                self.assertFalse(any(isinstance(v, str) and "(mA)" in v for v in row))
 
     def test_patient_and_case_details(self):
         ws = self.workbook()["Patient & Case"]
@@ -169,7 +178,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
 
     def test_sessions_rows_with_large_currents(self):
         ws = self.workbook()["Sessions"]
-        self.assertEqual(self.column(ws, "Stimulation current (mA)"), [1.5, 1000.0, 12345.67, None])
+        self.assertEqual(self.column(ws, "Stimulation current (µA)"), [1.5, 1000.0, 12345.67, None])
         self.assertEqual(ws["D2"].number_format, "0.00")
         self.assertEqual(ws["A2"].number_format, "yyyy-mm-dd")
         self.assertEqual(self.column(ws, "Duration (min)"), [20, 20, 20, 20])

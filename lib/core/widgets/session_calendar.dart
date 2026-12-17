@@ -41,7 +41,7 @@ class SessionCalendarStrings {
   /// Stimulation current of the session ("—" when not recorded)
   final String currentLabel;
 
-  /// Legend line explaining the number under the day (cells have no room for "mA")
+  /// Legend line explaining the number under the day (cells have no room for the unit)
   final String legendCurrent;
   final String today;
 
@@ -57,7 +57,7 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'Duration: $m min',
     timeLabel: 'Time',
     currentLabel: 'Stimulation current',
-    legendCurrent: 'Under the day: current (mA)',
+    legendCurrent: 'Under the day: current (µA)',
     today: 'Today',
   );
 
@@ -73,7 +73,7 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'المدة: $m دقيقة',
     timeLabel: 'الوقت',
     currentLabel: 'تيار التحفيز',
-    legendCurrent: 'تحت اليوم: التيار (mA)',
+    legendCurrent: 'تحت اليوم: التيار (µA)',
     today: 'اليوم',
   );
 }

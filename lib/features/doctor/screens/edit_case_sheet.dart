@@ -7,9 +7,10 @@ import '../../../core/widgets/ltr_scope.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import '../models/seizure_type.dart';
+import '../widgets/age_gender_fields.dart';
 import '../widgets/seizure_type_field.dart';
 
-/// Opens the "Edit Case" form (status, total sessions planned, initial
+/// Opens the "Edit Case" form (status, age, gender, total sessions planned, initial
 /// evaluation, treatment plan) in a modal bottom sheet. Resolves to the
 /// updated case after a successful save, or null if the doctor closed it.
 Future<CaseModel?> showEditCaseSheet(BuildContext context, CaseModel caseModel) {
@@ -90,7 +91,10 @@ class _EditCaseForm extends ConsumerStatefulWidget {
 }
 
 class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
+  final _formKey = GlobalKey<FormState>();
   late CaseStatus _status;
+  late Gender? _gender;
+  late final TextEditingController _ageController;
   late List<SeizureType> _seizureTypes;
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
@@ -103,11 +107,14 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   void initState() {
     super.initState();
     _status = widget.caseModel.status;
+    _gender = widget.caseModel.gender;
+    _ageController = TextEditingController(text: widget.caseModel.age?.toString() ?? '');
     _seizureTypes = widget.caseModel.seizureTypes;
     _treatmentPlanController = TextEditingController(text: widget.caseModel.treatmentPlan);
     _initialEvaluationController = TextEditingController(text: widget.caseModel.initialEvaluation);
     _totalSessionsController =
         TextEditingController(text: widget.caseModel.totalSessionsPlanned?.toString() ?? '');
+    _ageController.addListener(_markChanged);
     _treatmentPlanController.addListener(_markChanged);
     _initialEvaluationController.addListener(_markChanged);
     _totalSessionsController.addListener(_markChanged);
@@ -119,6 +126,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
 
   @override
   void dispose() {
+    _ageController.dispose();
     _treatmentPlanController.dispose();
     _initialEvaluationController.dispose();
     _totalSessionsController.dispose();
@@ -128,6 +136,10 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   bool get _isEpilepsy => widget.caseModel.diagnosisType == DiagnosisType.epilepsy;
 
   Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) {
+      setState(() => _error = 'Please correct the fields marked in red.');
+      return;
+    }
     setState(() {
       _isSaving = true;
       _error = null;
@@ -137,6 +149,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
             widget.caseModel.id,
             CaseUpdatePayload(
               status: _status,
+              age: int.tryParse(_ageController.text.trim()),
+              gender: _gender,
               treatmentPlan: _treatmentPlanController.text.trim(),
               initialEvaluation: _initialEvaluationController.text.trim(),
               totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
@@ -159,118 +173,147 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.edit_outlined, size: 18, color: AppAccent.doctor),
-                const SizedBox(width: 8),
-                const Expanded(child: Text('Edit Case', style: _Txt.title)),
-                IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70),
-                  tooltip: 'Close',
-                  onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const _FieldLabel('Status', icon: Icons.flag_outlined),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<CaseStatus>(
-              // isExpanded: يأخذ عرض الحقل، والنص الطويل يلتف بدل أن يتجاوز الشاشة
-              isExpanded: true,
-              initialValue: _status,
-              decoration: _fieldDecoration(),
-              dropdownColor: AppGlassColors.baseDark,
-              style: _Txt.body,
-              iconEnabledColor: Colors.white70,
-              items: CaseStatus.values.map((s) => DropdownMenuItem(value: s, child: Text(s.label))).toList(),
-              onChanged: (value) {
-                setState(() {
-                  _status = value!;
-                  _hasUnsavedChanges = true;
-                });
-              },
-            ),
-            const SizedBox(height: 20),
-
-            if (_isEpilepsy) ...[
-              const _FieldLabel('Seizure Type', icon: Icons.bolt_outlined),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.edit_outlined, size: 18, color: AppAccent.doctor),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('Edit Case', style: _Txt.title)),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white70),
+                    tooltip: 'Close',
+                    onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
-              SeizureTypeField(
-                selected: _seizureTypes,
-                enabled: !_isSaving,
-                onChanged: (value) => setState(() {
-                  _seizureTypes = value;
-                  _hasUnsavedChanges = true;
-                }),
+              const _FieldLabel('Status', icon: Icons.flag_outlined),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<CaseStatus>(
+                // isExpanded: يأخذ عرض الحقل، والنص الطويل يلتف بدل أن يتجاوز الشاشة
+                isExpanded: true,
+                initialValue: _status,
+                decoration: _fieldDecoration(),
+                dropdownColor: AppGlassColors.baseDark,
+                style: _Txt.body,
+                iconEnabledColor: Colors.white70,
+                items: CaseStatus.values.map((s) => DropdownMenuItem(value: s, child: Text(s.label))).toList(),
+                onChanged: (value) {
+                  setState(() {
+                    _status = value!;
+                    _hasUnsavedChanges = true;
+                  });
+                },
               ),
               const SizedBox(height: 20),
-            ],
 
-            const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _totalSessionsController,
-              keyboardType: TextInputType.number,
-              style: _Txt.body,
-              cursorColor: Colors.white,
-              decoration: _fieldDecoration(hint: 'e.g. 20'),
-            ),
-            const SizedBox(height: 20),
-
-            const _FieldLabel('Initial Evaluation', icon: Icons.fact_check_outlined),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _initialEvaluationController,
-              maxLines: 3,
-              style: _Txt.body,
-              cursorColor: Colors.white,
-              decoration: _fieldDecoration(),
-            ),
-            const SizedBox(height: 20),
-
-            const _FieldLabel('Treatment Plan', icon: Icons.assignment_outlined),
-            const SizedBox(height: 8),
-            TextFormField(
-              controller: _treatmentPlanController,
-              maxLines: 3,
-              style: _Txt.body,
-              cursorColor: Colors.white,
-              decoration: _fieldDecoration(),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: AppText.error),
-            ],
-            const SizedBox(height: 20),
-
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.18),
-                  disabledBackgroundColor: Colors.white.withValues(alpha: 0.06),
-                  foregroundColor: Colors.white,
-                  disabledForegroundColor: Colors.white38,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-                  ),
-                ),
-                onPressed: (_isSaving || !_hasUnsavedChanges) ? null : _save,
-                child: _isSaving
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.w600)),
+              // An older case without age / gender can still be saved without
+              // them; once recorded they can be changed but not emptied.
+              const _FieldLabel('Age', icon: Icons.cake_outlined),
+              const SizedBox(height: 8),
+              AgeField(
+                controller: _ageController,
+                decoration: _fieldDecoration(),
+                required: widget.caseModel.age != null,
+                enabled: !_isSaving,
               ),
-            ),
-          ],
+              const SizedBox(height: 20),
+              const _FieldLabel('Gender', icon: Icons.wc_outlined),
+              const SizedBox(height: 8),
+              GenderField(
+                value: _gender,
+                decoration: _fieldDecoration(),
+                required: false,
+                onChanged: _isSaving
+                    ? null
+                    : (value) => setState(() {
+                          _gender = value;
+                          _hasUnsavedChanges = true;
+                        }),
+              ),
+              const SizedBox(height: 20),
+
+              if (_isEpilepsy) ...[
+                const _FieldLabel('Seizure Type', icon: Icons.bolt_outlined),
+                const SizedBox(height: 8),
+                SeizureTypeField(
+                  selected: _seizureTypes,
+                  enabled: !_isSaving,
+                  onChanged: (value) => setState(() {
+                    _seizureTypes = value;
+                    _hasUnsavedChanges = true;
+                  }),
+                ),
+                const SizedBox(height: 20),
+              ],
+
+              const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _totalSessionsController,
+                keyboardType: TextInputType.number,
+                style: _Txt.body,
+                cursorColor: Colors.white,
+                decoration: _fieldDecoration(hint: 'e.g. 20'),
+              ),
+              const SizedBox(height: 20),
+
+              const _FieldLabel('Initial Evaluation', icon: Icons.fact_check_outlined),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _initialEvaluationController,
+                maxLines: 3,
+                style: _Txt.body,
+                cursorColor: Colors.white,
+                decoration: _fieldDecoration(),
+              ),
+              const SizedBox(height: 20),
+
+              const _FieldLabel('Treatment Plan', icon: Icons.assignment_outlined),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _treatmentPlanController,
+                maxLines: 3,
+                style: _Txt.body,
+                cursorColor: Colors.white,
+                decoration: _fieldDecoration(),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: AppText.error),
+              ],
+              const SizedBox(height: 20),
+
+              SizedBox(
+                height: 52,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.18),
+                    disabledBackgroundColor: Colors.white.withValues(alpha: 0.06),
+                    foregroundColor: Colors.white,
+                    disabledForegroundColor: Colors.white38,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+                    ),
+                  ),
+                  onPressed: (_isSaving || !_hasUnsavedChanges) ? null : _save,
+                  child: _isSaving
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

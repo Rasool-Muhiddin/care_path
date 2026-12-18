@@ -62,6 +62,8 @@ class CaseSerializer(serializers.ModelSerializer):
             "device_serial_number",
             "clinic_name",
             "device_setup_parameters",
+            "age",
+            "gender",
             "diagnosis_type",
             "disease_type",
             "seizure_types",
@@ -93,6 +95,10 @@ class CaseSerializer(serializers.ModelSerializer):
     def get_seizure_type_labels(self, obj):
         labels = dict(SeizureType.choices)
         return [labels.get(code, code) for code in obj.seizure_types or []]
+
+    def validate_gender(self, value):
+        # "" and null both mean "not recorded": stored as NULL only
+        return value or None
 
     def validate_seizure_types(self, value):
         if len(set(value)) != len(value):

@@ -12,6 +12,7 @@ import '../models/case_model.dart';
 import '../models/device_model.dart';
 import '../models/patient_model.dart';
 import '../models/seizure_type.dart';
+import '../widgets/age_gender_fields.dart';
 import '../widgets/seizure_type_field.dart';
 import 'add_patient_dialog.dart';
 
@@ -114,6 +115,8 @@ class AddCaseScreen extends ConsumerStatefulWidget {
 
 class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _scrollController = ScrollController();
+  final _ageController = TextEditingController();
   final _initialEvaluationController = TextEditingController();
   final _treatmentPlanController = TextEditingController();
   final _monthlyEpisodeCountController = TextEditingController();
@@ -123,6 +126,9 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   final _totalSessionsController = TextEditingController();
 
   PatientModel? _selectedPatient;
+  Gender? _selectedGender;
+  // After a failed save: fields show their errors also when scrolled back in
+  bool _showErrors = false;
   DeviceModel? _selectedDevice;
   DiagnosisType _selectedDiagnosis = DiagnosisType.migraine;
   String _selectedDiseaseType = diseaseTypeChoicesFor(DiagnosisType.migraine).first.$1;
@@ -132,6 +138,8 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
+    _ageController.dispose();
     _initialEvaluationController.dispose();
     _treatmentPlanController.dispose();
     _monthlyEpisodeCountController.dispose();
@@ -143,13 +151,20 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_selectedPatient == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a patient first')),
-      );
+    // The required fields are checked here and not only by the form: the
+    // ListView drops fields scrolled out of view, and the form then skips them.
+    final formValid = _formKey.currentState!.validate();
+    final problem = _selectedPatient == null
+        ? 'Please select a patient first'
+        : validateAge(_ageController.text) ?? validateGender(_selectedGender);
+    if (problem != null) {
+      setState(() => _showErrors = true);
+      // All required fields are at the top of the form
+      _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
+    if (!formValid) return;
 
     final authState = ref.read(authStateProvider);
     if (authState is! AuthAuthenticated) return;
@@ -168,6 +183,8 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               patientId: _selectedPatient!.id,
               doctorId: authState.user.id,
               deviceId: _selectedDevice?.id,
+              age: int.parse(_ageController.text.trim()),
+              gender: _selectedGender!,
               diagnosisType: _selectedDiagnosis,
               diseaseType: _selectedDiseaseType,
               seizureTypes: _selectedDiagnosis == DiagnosisType.epilepsy ? _seizureTypes : const [],
@@ -256,7 +273,9 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
           child: SafeArea(
             child: Form(
               key: _formKey,
+              autovalidateMode: _showErrors ? AutovalidateMode.always : AutovalidateMode.disabled,
               child: ListView(
+                controller: _scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 children: [
                   // --- Attending doctor (auto-filled, read-only) ---
@@ -308,6 +327,20 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                       onChanged: (value) => setState(() => _selectedPatient = value),
                       validator: (value) => value == null ? 'This field is required' : null,
                     ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // --- Age and gender (required) ---
+                  _sectionTitle('Age', icon: Icons.cake_outlined, color: AppAccent.patient),
+                  const SizedBox(height: 8),
+                  AgeField(controller: _ageController, decoration: _dropdownDecoration(), enabled: !_isSubmitting),
+                  const SizedBox(height: 20),
+                  _sectionTitle('Gender', icon: Icons.wc_outlined, color: AppAccent.patient),
+                  const SizedBox(height: 8),
+                  GenderField(
+                    value: _selectedGender,
+                    decoration: _dropdownDecoration(),
+                    onChanged: _isSubmitting ? null : (value) => setState(() => _selectedGender = value),
                   ),
                   const SizedBox(height: 20),
 

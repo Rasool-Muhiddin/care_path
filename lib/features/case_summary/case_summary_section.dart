@@ -66,6 +66,8 @@ class CaseSummarySection extends ConsumerWidget {
           title: 'Before treatment',
           caption: 'The patient\'s condition at registration',
           children: [
+            _Row('Age', c.age?.toString() ?? '—'),
+            _Row('Gender', c.gender?.label ?? '—'),
             _Row('Diagnosis', c.diagnosisType.label),
             _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
             if (c.diagnosisType == DiagnosisType.epilepsy)

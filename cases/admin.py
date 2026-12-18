@@ -74,11 +74,11 @@ class ActivityFilter(admin.SimpleListFilter):
 @admin.register(Case)
 class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     list_display = (
-        "id", "patient_link", "doctor", "diagnosis_type", "status", "device_link",
+        "id", "patient_link", "age", "gender", "doctor", "diagnosis_type", "status", "device_link",
         "sessions", "attacks", "created_at",
     )
     list_display_links = ("id",)
-    list_filter = ("status", "diagnosis_type", ActivityFilter, "device__clinic", "doctor")
+    list_filter = ("status", "diagnosis_type", "gender", ActivityFilter, "device__clinic", "doctor")
     search_fields = (
         "=id", "patient__username", "patient__first_name", "patient__last_name", "patient__phone_number",
         "doctor__username", "doctor__first_name", "doctor__last_name", "device__serial_number",
@@ -91,7 +91,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     inlines = (SessionInline, AttackInline, ConfirmationInline)
     actions = ("export_case_excel", "close_cases")
     fieldsets = (
-        (None, {"fields": ("patient", "doctor", "device", "status", "linked_info")}),
+        (None, {"fields": ("patient", "age", "gender", "doctor", "device", "status", "linked_info")}),
         ("Diagnosis", {"fields": (
             "diagnosis_type", "disease_type", "seizure_types", "monthly_episode_count",
             "episode_duration_minutes", "symptoms", "current_medications",

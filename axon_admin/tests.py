@@ -198,6 +198,17 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(str(self.session_1.stimulation_current), "12345.67")
         self.assertEqual(self.session_1.duration_minutes, 25)
 
+    def test_age_and_gender_edit_and_filter(self):
+        response = self.client.post(change(self.case_1), self.form_data(self.case_1, age="130", gender="male"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("age", response.context["adminform"].form.errors)
+        response = self.client.post(change(self.case_1), self.form_data(self.case_1, age="42", gender="male"))
+        self.assertEqual(response.status_code, 302)
+        self.case_1.refresh_from_db()
+        self.assertEqual((self.case_1.age, self.case_1.gender), (42, "male"))
+        found = self.client.get(changelist(Case) + "?gender__exact=male").context["cl"].queryset
+        self.assertEqual([c.pk for c in found], [self.case_1.pk])
+
     def test_device_of_another_active_case_is_a_form_error(self):
         response = self.client.post(change(self.case_1), self.form_data(self.case_1, device=self.device_2.pk))
         self.assertEqual(response.status_code, 200)

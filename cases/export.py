@@ -248,6 +248,8 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     line("Patient name", _name(patient))
     line("Username", patient.username)
     line("Phone", patient.phone_number)
+    line("Age", case.age)
+    line("Gender", case.get_gender_display())
 
     section("Case")
     line("Case ID", case.pk)

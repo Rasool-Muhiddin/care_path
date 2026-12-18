@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-CaseModel _case(DiagnosisType diagnosis) => CaseModel(
+CaseModel _case(DiagnosisType diagnosis, {int? age, Gender? gender}) => CaseModel(
       id: 7,
       patientId: 1,
       patientName: 'Sara',
@@ -16,6 +16,8 @@ CaseModel _case(DiagnosisType diagnosis) => CaseModel(
       deviceSerialNumber: 'SN-42',
       clinicName: 'Baghdad Clinic',
       deviceSetupParameters: const {},
+      age: age,
+      gender: gender,
       diagnosisType: diagnosis,
       status: CaseStatus.inTreatment,
       monthlyEpisodeCount: 8,
@@ -76,6 +78,19 @@ void main() {
     expect(find.text('Baghdad Clinic'), findsOneWidget);
     expect(find.text('Guarantor'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('age and gender, "—" on older cases', (tester) async {
+    Finder inRow(String label, String value) =>
+        find.descendant(of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first, matching: find.text(value));
+
+    await _pump(tester, _case(DiagnosisType.migraine, age: 34, gender: Gender.female), []);
+    expect(inRow('Age', '34'), findsOneWidget);
+    expect(inRow('Gender', 'Female'), findsOneWidget);
+
+    await _pump(tester, _case(DiagnosisType.migraine), []);
+    expect(inRow('Age', '—'), findsOneWidget);
+    expect(inRow('Gender', '—'), findsOneWidget);
   });
 
   testWidgets('epilepsy: no severity row', (tester) async {

@@ -164,6 +164,17 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         before = [row for row in ws.iter_rows(values_only=True) if row[0] == "Average attacks / month"][0]
         self.assertEqual(before[1], 8)
 
+    def test_age_and_gender(self):
+        def details():
+            ws = self.workbook()["Patient & Case"]
+            return {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
+
+        values = details()
+        self.assertEqual((values["Age"], values["Gender"]), ("—", "—"))
+        Case.objects.filter(pk=self.case_1.pk).update(age=0, gender="female")
+        values = details()
+        self.assertEqual((values["Age"], values["Gender"]), (0, "Female"))
+
     def test_epilepsy_seizure_type_labels(self):
         Case.objects.filter(pk=self.orphan_case.pk).update(seizure_types=["focal_impaired", "generalized_tc"])
         self.orphan_case.refresh_from_db()

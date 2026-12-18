@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -90,6 +91,15 @@ def _all_disease_type_choices():
     return list(merged.items())
 
 
+class Gender(models.TextChoices):
+    MALE = "male", "Male"
+    FEMALE = "female", "Female"
+
+
+# Case.age is 0..MAX_PATIENT_AGE (the app mirrors it: age_gender_fields.dart)
+MAX_PATIENT_AGE = 120
+
+
 class CaseStatus(models.TextChoices):
     # العلاج يبدأ لحظة إنشاء الحالة؛ لا توجد مرحلة قبله.
     IN_TREATMENT = "in_treatment", "In Treatment"
@@ -132,6 +142,15 @@ class Case(models.Model):
         blank=True,
         help_text="إعدادات الجهاز الخاصة بهذه الحالة (حسب نوع الجهاز المختار)",
     )
+
+    # The patient's age (years) and gender when the case was registered.
+    # Required by the app's New Case screen but not here: cases created before
+    # these fields, and by app versions up to 0.1.9, don't have them (NULL).
+    age = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(MAX_PATIENT_AGE)],
+        help_text="Age in years at registration (0–120)",
+    )
+    gender = models.CharField(max_length=10, choices=Gender.choices, null=True, blank=True)
 
     diagnosis_type = models.CharField(max_length=20, choices=DiagnosisType.choices)
     disease_type = models.CharField(

@@ -648,3 +648,54 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
         dart = (Path(settings.BASE_DIR) / "lib/features/doctor/models/seizure_type.dart").read_text("utf-8")
         pairs = re.findall(r"^\s+\w+\('([a-z_]+)', '([^']+)'\)[,;]$", dart, re.M)
         self.assertEqual(pairs, list(SeizureType.choices))
+
+
+class AgeGenderTests(CareWorldMixin, APITestCase):
+    """Optional in the API (older apps don't send them), validated when sent."""
+
+    def create(self, **extra):
+        return self.client_for(self.doctor_a).post(
+            "/api/cases/", {"patient": self.patient_4.pk, "diagnosis_type": "migraine", **extra}, format="json"
+        )
+
+    def patch(self, **data):
+        return self.client_for(self.doctor_a).patch(f"/api/cases/{self.case_1.pk}/", data, format="json")
+
+    def test_old_app_creates_a_case_without_them(self):
+        response = self.create()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsNone(response.data["age"])
+        self.assertIsNone(response.data["gender"])
+
+    def test_created_with_both_and_read_by_engineer(self):
+        response = self.create(age=34, gender="female")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        data = self.client_for(self.engineer).get(f"/api/cases/{response.data['id']}/").data
+        self.assertEqual((data["age"], data["gender"]), (34, "female"))
+
+    def test_age_range(self):
+        for age in (0, 120):
+            self.assertEqual(self.patch(age=age).data["age"], age)
+        for age in (-1, 121, 40000, 12.5, "abc"):
+            response = self.patch(age=age)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, age)
+            self.assertIn("age", response.data)
+
+    def test_gender_choices(self):
+        for gender in ("male", "female"):
+            self.assertEqual(self.patch(gender=gender).data["gender"], gender)
+        for gender in ("other", "Male", "m"):
+            response = self.patch(gender=gender)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, gender)
+            self.assertIn("gender", response.data)
+
+    def test_empty_gender_is_stored_as_null(self):
+        self.assertEqual(self.patch(gender="").status_code, status.HTTP_200_OK)
+        self.case_1.refresh_from_db()
+        self.assertIsNone(self.case_1.gender)
+
+    def test_old_app_edit_keeps_them(self):
+        self.patch(age=50, gender="male")
+        self.patch(treatment_plan="New plan")
+        self.case_1.refresh_from_db()
+        self.assertEqual((self.case_1.age, self.case_1.gender), (50, "male"))

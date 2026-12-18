@@ -63,6 +63,20 @@ String diseaseTypeLabel(DiagnosisType diagnosisType, String? diseaseType) {
   return diseaseType;
 }
 
+/// Patient gender — matches Gender in cases/models.py.
+enum Gender {
+  male('male', 'Male'),
+  female('female', 'Female');
+
+  const Gender(this.apiValue, this.label);
+  final String apiValue;
+  final String label;
+
+  /// null for cases created before the field existed.
+  static Gender? fromApiValue(String? value) =>
+      Gender.values.where((e) => e.apiValue == value).firstOrNull;
+}
+
 /// Case status — matches CaseStatus in cases/models.py. A case is in
 /// treatment from the moment it's created until the doctor closes it.
 enum CaseStatus {
@@ -92,6 +106,10 @@ class CaseModel {
   final String? deviceSerialNumber;
   final String? clinicName;
   final Map<String, dynamic> deviceSetupParameters;
+
+  /// Age (years) and gender at registration; null on older cases.
+  final int? age;
+  final Gender? gender;
   final DiagnosisType diagnosisType;
   final String? diseaseType;
 
@@ -122,6 +140,8 @@ class CaseModel {
     this.deviceSerialNumber,
     this.clinicName,
     required this.deviceSetupParameters,
+    this.age,
+    this.gender,
     required this.diagnosisType,
     this.diseaseType,
     this.seizureTypes = const [],
@@ -153,6 +173,8 @@ class CaseModel {
       clinicName: json['clinic_name'] as String?,
       deviceSetupParameters:
           (json['device_setup_parameters'] as Map<String, dynamic>?) ?? const {},
+      age: json['age'] as int?,
+      gender: Gender.fromApiValue(json['gender'] as String?),
       diagnosisType: DiagnosisType.fromApiValue(json['diagnosis_type'] as String),
       diseaseType: (json['disease_type'] as String?)?.isNotEmpty == true
           ? json['disease_type'] as String?
@@ -181,6 +203,8 @@ class NewCasePayload {
   final int doctorId;
   final String? deviceId;
   final Map<String, dynamic> deviceSetupParameters;
+  final int age;
+  final Gender gender;
   final DiagnosisType diagnosisType;
   final String? diseaseType;
   final List<SeizureType> seizureTypes;
@@ -197,6 +221,8 @@ class NewCasePayload {
     required this.doctorId,
     this.deviceId,
     this.deviceSetupParameters = const {},
+    required this.age,
+    required this.gender,
     required this.diagnosisType,
     this.diseaseType,
     this.seizureTypes = const [],
@@ -214,6 +240,8 @@ class NewCasePayload {
         'doctor': doctorId,
         if (deviceId != null) 'device': deviceId,
         'device_setup_parameters': deviceSetupParameters,
+        'age': age,
+        'gender': gender.apiValue,
         'diagnosis_type': diagnosisType.apiValue,
         if (diseaseType != null) 'disease_type': diseaseType,
         // Epilepsy only (the server rejects seizure types for migraine)
@@ -237,6 +265,10 @@ class CaseUpdatePayload {
   final String initialEvaluation;
   final int? totalSessionsPlanned;
 
+  /// null = not sent (still not recorded on an older case)
+  final int? age;
+  final Gender? gender;
+
   /// null = not sent (the case isn't epilepsy)
   final List<SeizureType>? seizureTypes;
 
@@ -245,6 +277,8 @@ class CaseUpdatePayload {
     required this.treatmentPlan,
     required this.initialEvaluation,
     this.totalSessionsPlanned,
+    this.age,
+    this.gender,
     this.seizureTypes,
   });
 
@@ -253,6 +287,8 @@ class CaseUpdatePayload {
         'treatment_plan': treatmentPlan,
         'initial_evaluation': initialEvaluation,
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
+        if (age != null) 'age': age,
+        if (gender != null) 'gender': gender!.apiValue,
         if (seizureTypes != null) 'seizure_types': seizureTypes!.map((t) => t.apiValue).toList(),
       };
 }

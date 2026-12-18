@@ -81,22 +81,25 @@ void main() {
   setUp(() => WidgetController.hitTestWarningShouldBeFatal = true);
 
   group('shouldAskAttackConfirmation', () {
+    // Both fixed: the _case default is relative to the real clock
     final today = DateTime.utc(2026, 10, 14);
+    final monthOld = fromBaghdadWallTime(2026, 9, 14, 12);
 
     test('asks when never confirmed and case is at least a week old', () {
-      expect(shouldAskAttackConfirmation(myCase: _case(DiagnosisType.migraine), confirmations: const [], today: today),
+      final c = _case(DiagnosisType.migraine, createdAt: monthOld);
+      expect(shouldAskAttackConfirmation(myCase: c, confirmations: const [], today: today),
           isTrue);
     });
 
     test('does not ask for a new or closed case', () {
       final newCase = _case(DiagnosisType.migraine, createdAt: fromBaghdadWallTime(2026, 10, 10, 12));
       expect(shouldAskAttackConfirmation(myCase: newCase, confirmations: const [], today: today), isFalse);
-      final closed = _case(DiagnosisType.migraine, status: CaseStatus.closed);
+      final closed = _case(DiagnosisType.migraine, createdAt: monthOld, status: CaseStatus.closed);
       expect(shouldAskAttackConfirmation(myCase: closed, confirmations: const [], today: today), isFalse);
     });
 
     test('waits 7 days after a confirmation or a local dismissal', () {
-      final c = _case(DiagnosisType.migraine);
+      final c = _case(DiagnosisType.migraine, createdAt: monthOld);
       expect(
         shouldAskAttackConfirmation(
             myCase: c, confirmations: [_confirmed(fromBaghdadWallTime(2026, 10, 8, 9))], today: today),

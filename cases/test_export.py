@@ -9,7 +9,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import UserRole
 from chat.models import ChatMessage
-from config.testing import CareWorldMixin, make_user
+from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, DeviceType
 from treatments.models import TreatmentSession
 
@@ -30,7 +30,10 @@ class ExportFixtureMixin(CareWorldMixin):
     def setUpTestData(cls):
         super().setUpTestData()
         cls.sup_engineer = make_user("sup_eng", UserRole.ENGINEER, first_name="Sara", last_name="Eng")
-        clinic = Clinic.objects.create(name="Baghdad Clinic", responsible_engineer=cls.sup_engineer)
+        clinic = make_clinic(
+            "Baghdad Clinic", cls.sup_engineer,
+            make_user("sup_eng_2", UserRole.ENGINEER, first_name="Omar", last_name="Second"),
+        )
         dtype = DeviceType.objects.create(name="Type A")
         cls.device_1.clinic = clinic
         cls.device_1.device_type = dtype
@@ -152,7 +155,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(values["Username"], "patient_1")
         self.assertEqual(values["Phone"], "07700000000")
         self.assertEqual(values["Doctor"], "doctor_a")
-        self.assertEqual(values["Supervising engineer"], "Sara Eng")
+        self.assertEqual(values["Supervising engineers"], "Sara Eng, Omar Second")
         self.assertEqual(values["Clinic"], "Baghdad Clinic")
         self.assertEqual(values["Device serial number"], "SN-1")
         self.assertEqual(values["Device type"], "Type A")

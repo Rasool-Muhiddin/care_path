@@ -10,7 +10,7 @@ import '../models/clinic_model.dart';
 import '../models/engineer_model.dart';
 
 /// Dialog to add a new clinic: name, address, phone, contact person,
-/// and the responsible engineer (picked from the team list).
+/// and the supervising engineers (any number, picked from the team list).
 Future<bool?> showAddClinicDialog(BuildContext context) {
   return showDialog<bool>(
     context: context,
@@ -47,9 +47,9 @@ class _AddClinicDialogState extends ConsumerState<_AddClinicDialog> {
   late final _contactPersonController =
       TextEditingController(text: widget.clinic?.contactPerson ?? '');
 
-  EngineerModel? _selectedEngineer;
-  // يُحدَّد المهندس الحالي مرة واحدة فقط (وضع التعديل) حتى يبقى "None" مختاراً
-  bool _engineerResolved = false;
+  /// Ids in the order they were ticked: the first one is the engineer that
+  /// older app versions (one engineer per clinic) show.
+  late final List<int> _engineerIds = [...?widget.clinic?.engineerIds];
   bool _isSubmitting = false;
   String? _errorMessage;
 
@@ -71,12 +71,15 @@ class _AddClinicDialogState extends ConsumerState<_AddClinicDialog> {
     });
 
     try {
+      // Not loaded (yet, or an error): leave the clinic's engineers unchanged.
+      // Ids missing from the team list are no longer engineers; drop them.
+      final team = ref.read(engineersListProvider).valueOrNull?.map((e) => e.id).toSet();
       final payload = ClinicPayload(
         name: _nameController.text.trim(),
         address: _addressController.text.trim(),
         phoneNumber: _phoneController.text.trim(),
         contactPerson: _contactPersonController.text.trim(),
-        responsibleEngineerId: _selectedEngineer?.id,
+        engineerIds: team == null ? null : _engineerIds.where(team.contains).toList(),
       );
       final repo = ref.read(engineerRepositoryProvider);
       if (widget.isEditing) {
@@ -152,41 +155,19 @@ class _AddClinicDialogState extends ConsumerState<_AddClinicDialog> {
                 SectionHeader(
                   icon: Icons.engineering_outlined,
                   color: AppAccent.clinic,
-                  title: 'Supervising Engineer',
+                  title: 'Supervising Engineers',
                 ),
                 const SizedBox(height: 8),
                 engineersAsync.when(
                   loading: () => const LinearProgressIndicator(color: Colors.white),
                   error: (e, _) => Text('Failed to load engineers: $e', style: AppText.error),
-                  data: (engineers) {
-                    if (widget.isEditing && !_engineerResolved) {
-                      _engineerResolved = true;
-                      for (final e in engineers) {
-                        if (e.id == widget.clinic!.responsibleEngineerId) {
-                          _selectedEngineer = e;
-                          break;
-                        }
-                      }
-                    }
-                    return DropdownButtonFormField<EngineerModel>(
-                      initialValue: _selectedEngineer,
-                      decoration: glassInputDecoration('').copyWith(labelText: null),
-                      dropdownColor: AppGlassColors.baseDark,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      iconEnabledColor: Colors.white70,
-                      hint: const Text('Select engineer', style: TextStyle(color: Colors.white54)),
-                      isExpanded: true,
-                      items: [
-                        // اختيار "None" يزيل المهندس المسؤول (يُرسل responsible_engineer: null)
-                        const DropdownMenuItem<EngineerModel>(
-                          value: null,
-                          child: Text('— None —', style: TextStyle(color: Colors.white54)),
-                        ),
-                        ...engineers.map((e) => DropdownMenuItem(value: e, child: Text(e.displayName))),
-                      ],
-                      onChanged: (value) => setState(() => _selectedEngineer = value),
-                    );
-                  },
+                  data: (engineers) => _EngineersChecklist(
+                    engineers: engineers,
+                    selectedIds: _engineerIds,
+                    onToggle: _isSubmitting
+                        ? null
+                        : (id, on) => setState(() => on ? _engineerIds.add(id) : _engineerIds.remove(id)),
+                  ),
                 ),
               ],
             ),
@@ -218,6 +199,46 @@ class _AddClinicDialogState extends ConsumerState<_AddClinicDialog> {
                   )
                 : Text(widget.isEditing ? 'Save' : 'Create'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every engineer of the team with a checkbox; several can be ticked.
+class _EngineersChecklist extends StatelessWidget {
+  const _EngineersChecklist({required this.engineers, required this.selectedIds, required this.onToggle});
+
+  final List<EngineerModel> engineers;
+  final List<int> selectedIds;
+  final void Function(int id, bool on)? onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    if (engineers.isEmpty) {
+      return const Text('No engineers yet', style: TextStyle(color: Colors.white54, fontSize: 13));
+    }
+    return Material(
+      color: Colors.white.withValues(alpha: 0.06),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (final e in engineers)
+            CheckboxListTile(
+              value: selectedIds.contains(e.id),
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              activeColor: AppAccent.clinic,
+              checkColor: Colors.black,
+              side: const BorderSide(color: Colors.white54),
+              title: Text(e.displayName, style: const TextStyle(color: Colors.white, fontSize: 14)),
+              onChanged: onToggle == null ? null : (on) => onToggle!(e.id, on == true),
+            ),
         ],
       ),
     );

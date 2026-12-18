@@ -21,6 +21,8 @@ from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from devices.models import engineers_of_device
+
 from .models import CaseStatus, DiagnosisType, SeizureType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
@@ -219,7 +221,7 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     row = 5
     device = case.device
     clinic = device.clinic if device else None
-    engineer = clinic.responsible_engineer if clinic else None
+    engineers = ", ".join(_name(e) for e in engineers_of_device(device))
     patient = case.patient
     is_epilepsy = case.diagnosis_type == DiagnosisType.EPILEPSY
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
@@ -257,7 +259,7 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     line("Registration date (treatment start)", _local(case.created_at), DATETIME_FMT)
     line("Last updated", _local(case.updated_at), DATETIME_FMT)
     line("Doctor", _name(case.doctor))
-    line("Supervising engineer", _name(engineer) or "Not assigned")
+    line("Supervising engineers", engineers or "Not assigned")
     line("Clinic", clinic.name if clinic else "")
     line("Device serial number", device.serial_number if device else "")
     line("Device type", device.device_type.name if device and device.device_type else "")

@@ -16,7 +16,7 @@ from accounts.models import User, UserRole
 from app_updates.models import AppVersion
 from cases.models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
 from chat.models import ChatMessage, DiscussionMessage, DiscussionReadState
-from config.testing import CareWorldMixin, make_user
+from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, DeviceType
 from notifications.models import DeviceToken
 from treatments.models import TreatmentSession
@@ -36,7 +36,7 @@ class AdminWorldMixin(CareWorldMixin):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        cls.clinic = Clinic.objects.create(name="Clinic A", responsible_engineer=cls.engineer)
+        cls.clinic = make_clinic("Clinic A", cls.engineer)
         cls.dtype = DeviceType.objects.create(name="Type A")
         cls.device_1.clinic, cls.device_1.device_type = cls.clinic, cls.dtype
         cls.device_1.save()
@@ -272,6 +272,47 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(many["Content-Type"], "application/zip")
         names = zipfile.ZipFile(io.BytesIO(many.content)).namelist()
         self.assertEqual(len(names), 2)
+
+
+class ClinicEngineersAdminTests(AdminWorldMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER, first_name="Bassam", last_name="Ali")
+
+    def save(self, engineers):
+        return self.client.post(change(self.clinic), {
+            "name": "Clinic A", "address": "", "phone_number": "", "contact_person": "",
+            "responsible_engineers": [e.pk for e in engineers],
+            "devices-TOTAL_FORMS": 0, "devices-INITIAL_FORMS": 0,
+        })
+
+    def test_multi_select_engineers_only(self):
+        self.assertEqual(self.save([self.engineer, self.engineer_b]).status_code, 302)
+        self.assertEqual(self.clinic.engineers(), [self.engineer, self.engineer_b])
+        response = self.save([self.engineer, self.doctor_a])
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("responsible_engineers", response.context["adminform"].form.errors)
+        self.assertEqual(self.clinic.engineers(), [self.engineer, self.engineer_b])
+
+    def test_shown_filtered_and_exported(self):
+        self.clinic.set_engineers([self.engineer, self.engineer_b])
+        self.assertContains(self.client.get(changelist(Clinic)), "engineer, Bassam Ali")
+        self.assertContains(self.client.get(change(self.case_1)), "Supervising engineers: engineer, Bassam Ali")
+        for model, path, found in (
+            (Clinic, "responsible_engineers", self.clinic),
+            (Case, "device__clinic__responsible_engineers", self.case_1),
+            (type(self.device_1), "clinic__responsible_engineers", self.device_1),
+        ):
+            for engineer, expected in ((self.engineer, [found]), (self.engineer_b, [found]), (self.manager, [])):
+                response = self.client.get(f"{changelist(model)}?{path}__id__exact={engineer.pk}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(list(response.context["cl"].result_list), expected, (path, engineer.username))
+        for action in ("export_selected_csv", "export_selected_xlsx"):
+            self.assertEqual(self.act(Clinic, action, [self.clinic]).status_code, 200)
+        csv_text = self.act(Clinic, "export_selected_csv", [self.clinic]).content.decode("utf-8-sig")
+        self.assertIn("supervising engineers", csv_text)
+        self.assertIn("Bassam Ali", csv_text)
 
 
 class ExportActionTests(AdminWorldMixin, TestCase):

@@ -3,9 +3,10 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from accounts.models import UserRole
 from cases.models import Case
+from devices.serializers import engineer_fields
 
 from .models import ChatMessage, DiscussionMessage, InquiryType
-from .permissions import can_delete_room_message, engineer_can_reply, responsible_engineer_of
+from .permissions import can_delete_room_message, engineer_can_reply, responsible_engineers_of
 from .voice import prepare_voice_note
 
 # معاينة الرسالة الصوتية في صندوق الوارد (لا نص لها)
@@ -97,7 +98,8 @@ def _display_name(user):
 
 class EngineerInboxRowSerializer(serializers.ModelSerializer):
     """صف في صندوق رسائل المهندس — الحقول المشتقة تأتي من annotations
-    و select_related في EngineerInboxView (لا استعلامات لكل صف)."""
+    و select_related و prefetch_related في EngineerInboxView (لا استعلامات
+    لكل صف). المهندسون المسؤولون: engineer_fields (devices/serializers.py)."""
 
     # نص المعاينة فقط؛ المحادثة كاملة عبر case-messages
     PREVIEW_LENGTH = 200
@@ -106,10 +108,6 @@ class EngineerInboxRowSerializer(serializers.ModelSerializer):
     patient_name = serializers.SerializerMethodField()
     device_serial = serializers.CharField(source='device.serial_number', default=None, read_only=True)
     clinic_name = serializers.CharField(source='device.clinic.name', default=None, read_only=True)
-    responsible_engineer = serializers.IntegerField(
-        source='device.clinic.responsible_engineer_id', default=None, read_only=True
-    )
-    responsible_engineer_name = serializers.SerializerMethodField()
     case_status = serializers.CharField(source='status', read_only=True)
     last_message_text = serializers.SerializerMethodField()
     last_message_at = serializers.DateTimeField(read_only=True)
@@ -119,16 +117,15 @@ class EngineerInboxRowSerializer(serializers.ModelSerializer):
     class Meta:
         model = Case
         fields = [
-            'case', 'patient_name', 'device_serial', 'clinic_name', 'responsible_engineer',
-            'responsible_engineer_name', 'case_status', 'last_message_text', 'last_message_at',
+            'case', 'patient_name', 'device_serial', 'clinic_name', 'case_status', 'last_message_text', 'last_message_at',
             'unread_count', 'can_reply',
         ]
 
     def get_patient_name(self, obj):
         return _display_name(obj.patient)
 
-    def get_responsible_engineer_name(self, obj):
-        return _display_name(responsible_engineer_of(obj))
+    def to_representation(self, obj):
+        return {**super().to_representation(obj), **engineer_fields(responsible_engineers_of(obj))}
 
     def get_last_message_text(self, obj):
         if obj.last_message_audio:

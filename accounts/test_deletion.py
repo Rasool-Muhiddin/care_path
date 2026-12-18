@@ -6,7 +6,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from cases.models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
 from chat.models import ChatMessage, InquiryType
-from config.testing import PASSWORD, CareWorldMixin
+from config.testing import PASSWORD, CareWorldMixin, make_clinic
 from devices.models import Clinic
 from notifications.models import DeviceToken
 from treatments.models import TreatmentSession
@@ -80,13 +80,13 @@ class AccountDeletionTests(CareWorldMixin, APITestCase):
         self.assertIsNone(message.sender)
 
     def test_engineer_deletion_keeps_messages_and_frees_clinic(self):
-        clinic = Clinic.objects.create(name="Clinic", responsible_engineer=self.engineer)
+        clinic = make_clinic("Clinic", self.engineer)
         message = ChatMessage.objects.create(case=self.case_1, sender=self.engineer, text="restart it",
                                              inquiry_type=InquiryType.TECHNICAL)
         self.assertEqual(self.delete(self.engineer).status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(User.objects.filter(pk=self.engineer.pk).exists())
         clinic.refresh_from_db()
-        self.assertIsNone(clinic.responsible_engineer)
+        self.assertEqual(clinic.engineers(), [])
         message.refresh_from_db()
         self.assertIsNone(message.sender)
         response = self.client_for(self.patient_1).get(

@@ -1,5 +1,5 @@
 /// Short engineer model — matches EngineerListSerializer in accounts/serializers.py
-/// Used to pick a "responsible engineer" when creating a clinic.
+/// Used to pick the supervising engineers of a clinic.
 class EngineerModel {
   final int id;
   final String username;

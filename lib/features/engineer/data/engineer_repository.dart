@@ -106,7 +106,7 @@ class EngineerRepository {
     }
   }
 
-  /// فريق المهندسين — لاختيار "المهندس المسؤول" عند إنشاء عيادة
+  /// فريق المهندسين — لاختيار المهندسين المسؤولين عند إنشاء/تعديل عيادة
   Future<List<EngineerModel>> fetchEngineers() async {
     try {
       final items = await _client.getAllPages(ApiEndpoints.engineers);

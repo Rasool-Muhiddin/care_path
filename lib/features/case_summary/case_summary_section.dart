@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/attacks/attack_repository.dart';
 import '../../core/attacks/attack_stats.dart';
+import '../../core/models/supervising_engineers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/time/baghdad_time.dart';
 import '../../core/widgets/app_widgets.dart';
@@ -95,9 +96,7 @@ class CaseSummarySection extends ConsumerWidget {
           children: [
             _Row('Status', c.status.label),
             _Row('Doctor', _orDash(c.doctorName)),
-            _Row('Supervising Engineer', c.responsibleEngineerName?.trim().isNotEmpty == true
-                ? c.responsibleEngineerName!.trim()
-                : 'Not assigned'),
+            _Row(supervisingEngineersLabel(c.engineerNames), supervisingEngineersText(c.engineerNames)),
             _Row('Treatment start', _date(c.createdAt)),
             _Row('Sessions completed', sessionsValue),
             _Row('Treatment plan', _orDash(c.treatmentPlan)),

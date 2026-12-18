@@ -4,38 +4,31 @@ from rest_framework.permissions import BasePermission
 from accounts.models import STAFF_ROLES, UserRole
 from accounts.permissions import is_engineer_manager
 from cases.models import CaseStatus
+from devices.models import engineers_of_device
 
 from .models import ChatMessage, InquiryType
 
 
-def responsible_engineer_of(case):
-    """المهندس المسؤول عن الحالة: حالة ← جهاز ← عيادة ← مهندسها المسؤول.
+def responsible_engineers_of(case) -> list:
+    """المهندسون المسؤولون عن الحالة: حالة ← جهاز ← عيادة ← مهندسوها.
 
-    يُشتق وقت الطلب ولا يُخزَّن على الحالة أو الجهاز، فتغيير مهندس العيادة
-    ينقل حق الرد في كل أجهزتها فوراً. None إن لم يكن للجهاز عيادة أو
+    يُشتق وقت الطلب ولا يُخزَّن على الحالة أو الجهاز، فتغيير مهندسي العيادة
+    ينقل حق الرد في كل أجهزتها فوراً. [] إن لم يكن للجهاز عيادة أو
     لم يُحدَّد لعيادته مهندس.
     """
-    device = getattr(case, 'device', None)
-    clinic = getattr(device, 'clinic', None)
-    return getattr(clinic, 'responsible_engineer', None)
-
-
-def responsible_engineer_id_of(case):
-    device = getattr(case, 'device', None)
-    clinic = getattr(device, 'clinic', None)
-    return getattr(clinic, 'responsible_engineer_id', None)
+    return engineers_of_device(case.device)
 
 
 def engineer_owns_chat(user, case) -> bool:
-    """المحادثة التقنية "تخص" المهندس المسؤول عن عيادة الجهاز.
+    """المحادثة التقنية "تخص" كل مهندس مسؤول عن عيادة الجهاز.
 
     إن لم يوجد مهندس مسؤول (جهاز بلا عيادة أو عيادة بلا مهندس) تخص كل
-    المهندسين كي لا تضيع رسالة المريض. صاحب المحادثة وحده يعلّمها مقروءة.
+    المهندسين كي لا تضيع رسالة المريض. أصحاب المحادثة وحدهم يعلّمونها مقروءة.
     """
     if getattr(user, 'role', None) != UserRole.ENGINEER:
         return False
-    responsible_id = responsible_engineer_id_of(case)
-    return responsible_id is None or responsible_id == user.id
+    responsible = responsible_engineers_of(case)
+    return not responsible or user.id in {e.id for e in responsible}
 
 
 def engineer_can_reply(user, case) -> bool:
@@ -69,16 +62,15 @@ def check_can_send(user, case) -> None:
     """قواعد الإرسال على مستوى الحالة، للنص والصوت معاً. يرفع PermissionDenied.
 
     - لا إرسال في حالة مغلقة.
-    - في القناة التقنية يرد المهندس المسؤول عن عيادة الجهاز، والمدير في أي
+    - في القناة التقنية يرد أي مهندس مسؤول عن عيادة الجهاز، والمدير في أي
       محادثة. (القناة الطبية يرفضها ChatMessageSerializer للمهندس أصلاً.)
     """
     if case.status == CaseStatus.CLOSED:
         raise PermissionDenied('هذه الحالة مغلقة، لا يمكن إرسال رسائل جديدة فيها.')
     if getattr(user, 'role', None) == UserRole.ENGINEER and not engineer_can_reply(user, case):
-        responsible = responsible_engineer_of(case)
-        name = responsible.get_full_name() or responsible.username
+        names = '، '.join(e.get_full_name() or e.username for e in responsible_engineers_of(case))
         raise PermissionDenied(
-            f'لا يمكنك الرد في هذه المحادثة. الرد مخصص للمهندس المسؤول عن عيادة الجهاز: {name}.'
+            f'لا يمكنك الرد في هذه المحادثة. الرد مخصص للمهندس المسؤول عن عيادة الجهاز: {names}.'
         )
 
 

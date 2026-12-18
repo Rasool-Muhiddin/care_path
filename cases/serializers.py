@@ -5,6 +5,8 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.models import UserRole
+from devices.models import engineers_of_device
+from devices.serializers import engineer_fields
 
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
@@ -32,8 +34,10 @@ class CaseSerializer(serializers.ModelSerializer):
         source="device.serial_number", read_only=True, default=None
     )
     clinic_name = serializers.CharField(source="device.clinic.name", read_only=True, default=None)
-    # المهندس المسؤول عن عيادة جهاز الحالة (None إن لم يكن للجهاز عيادة أو
-    # لم يُعيَّن للعيادة مهندس) — للعرض تحت الطبيب المسؤول
+    # Supervising engineers of the clinic of the case's device, for display
+    # ([] without a device, clinic or engineer). responsible_engineer_name: the
+    # first of them, for app versions up to 0.1.9.
+    responsible_engineer_names = serializers.SerializerMethodField()
     responsible_engineer_name = serializers.SerializerMethodField()
     # الجلسات المكتملة فعلياً (تُحسب من TreatmentSession المرتبطة بالحالة)،
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
@@ -56,6 +60,7 @@ class CaseSerializer(serializers.ModelSerializer):
             "patient_name",
             "doctor",
             "doctor_name",
+            "responsible_engineer_names",
             "responsible_engineer_name",
             "device",
             "device_type_name",
@@ -107,12 +112,11 @@ class CaseSerializer(serializers.ModelSerializer):
         order = {code: i for i, code in enumerate(SeizureType.values)}
         return sorted(value, key=order.__getitem__)
 
+    def get_responsible_engineer_names(self, obj):
+        return engineer_fields(engineers_of_device(obj.device))["responsible_engineer_names"]
+
     def get_responsible_engineer_name(self, obj):
-        clinic = obj.device.clinic if obj.device else None
-        engineer = clinic.responsible_engineer if clinic else None
-        if engineer is None:
-            return None
-        return engineer.get_full_name() or engineer.username
+        return engineer_fields(engineers_of_device(obj.device))["responsible_engineer_name"]
 
     def _sessions_count(self, obj):
         # sessions_count محسوبة مسبقاً في CaseViewSet.get_queryset (annotate)؛

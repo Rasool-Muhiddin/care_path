@@ -1,3 +1,4 @@
+import '../../../core/models/supervising_engineers.dart';
 import 'seizure_type.dart';
 
 /// Diagnosis types — matches DiagnosisType in cases/models.py
@@ -98,9 +99,9 @@ class CaseModel {
   final String patientName;
   final int? doctorId;
   final String? doctorName;
-  /// Responsible engineer of the clinic where the case's device is located;
-  /// null when the device has no clinic or the clinic has no engineer.
-  final String? responsibleEngineerName;
+  /// Supervising engineers of the clinic where the case's device is located;
+  /// empty when the device has no clinic or the clinic has no engineer.
+  final List<String> engineerNames;
   final String? deviceId;
   final String? deviceTypeName;
   final String? deviceSerialNumber;
@@ -134,7 +135,7 @@ class CaseModel {
     required this.patientName,
     this.doctorId,
     this.doctorName,
-    this.responsibleEngineerName,
+    this.engineerNames = const [],
     this.deviceId,
     this.deviceTypeName,
     this.deviceSerialNumber,
@@ -166,7 +167,7 @@ class CaseModel {
       patientName: json['patient_name'] as String? ?? '',
       doctorId: json['doctor'] as int?,
       doctorName: json['doctor_name'] as String?,
-      responsibleEngineerName: json['responsible_engineer_name'] as String?,
+      engineerNames: engineerNamesFromJson(json),
       deviceId: json['device'] as String?,
       deviceTypeName: json['device_type_name'] as String?,
       deviceSerialNumber: json['device_serial_number'] as String?,

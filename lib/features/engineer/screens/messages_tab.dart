@@ -18,8 +18,8 @@ final inboxMineFilterProvider = StateProvider<bool>((ref) => true);
 /// Messages tab — every engineer–patient (technical) conversation in one
 /// place, instead of Devices → device → case → chat.
 ///
-/// All engineers can read every conversation; only the responsible
-/// engineer of the device's clinic can reply (rows show "Read only"
+/// All engineers can read every conversation; only the supervising
+/// engineers of the device's clinic can reply (rows show "Read only"
 /// otherwise). Transparent on purpose — [EngineerHomeScreen] owns the
 /// gradient background.
 class MessagesTab extends ConsumerWidget {
@@ -272,8 +272,8 @@ class _ConversationTile extends StatelessWidget {
                       runSpacing: 4,
                       children: [
                         _Pill(label: c.caseStatus.label, color: statusColor),
-                        if (c.responsibleEngineerName != null)
-                          _Pill(label: 'Eng. ${c.responsibleEngineerName}', color: AppAccent.clinic),
+                        for (final name in c.engineerNames)
+                          _Pill(label: 'Eng. $name', color: AppAccent.clinic),
                         if (!c.canReply)
                           const _Pill(label: 'Read only', color: Colors.white54, icon: Icons.visibility_outlined),
                       ],
@@ -334,7 +334,7 @@ class _Pill extends StatelessWidget {
             Icon(icon, size: 12, color: color),
             const SizedBox(width: 4),
           ],
-          Text(label, style: TextStyle(fontSize: 11, color: color)),
+          Flexible(child: Text(label, style: TextStyle(fontSize: 11, color: color))),
         ],
       ),
     );

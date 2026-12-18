@@ -6,7 +6,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import UserRole
-from config.testing import CareWorldMixin, make_user
+from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, Device
 
 from .models import ChatMessage, InquiryType
@@ -221,7 +221,7 @@ class EngineerReplyRightsTests(CareWorldMixin, APITestCase):
         super().setUpTestData()
         cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER)
         # case_1: جهاز في عيادة مسؤولها engineer. case_2: عيادة بلا مسؤول.
-        cls.clinic_a = Clinic.objects.create(name="Clinic A", responsible_engineer=cls.engineer)
+        cls.clinic_a = make_clinic("Clinic A", cls.engineer)
         cls.clinic_free = Clinic.objects.create(name="Clinic Free")
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_a)
         Device.objects.filter(pk=cls.device_2.pk).update(clinic=cls.clinic_free)
@@ -299,9 +299,34 @@ class EngineerReplyRightsTests(CareWorldMixin, APITestCase):
         self.assertEqual(self.send(self.engineer_b, self.case_1).status_code, status.HTTP_201_CREATED)
 
     def test_changing_clinic_engineer_moves_reply_rights(self, _notify):
-        Clinic.objects.filter(pk=self.clinic_a.pk).update(responsible_engineer=self.engineer_b)
+        self.clinic_a.set_engineers([self.engineer_b])
         self.assertEqual(self.send(self.engineer, self.case_1).status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.send(self.engineer_b, self.case_1).status_code, status.HTTP_201_CREATED)
+
+    def test_every_engineer_of_the_clinic_can_reply(self, _notify):
+        engineer_c = make_user("engineer_c", UserRole.ENGINEER)
+        self.clinic_a.set_engineers([self.engineer, self.engineer_b])
+        url = f"/api/chat/cases/{self.case_1.pk}/reply-rights/"
+        for user in (self.engineer, self.engineer_b):
+            self.assertEqual(self.send(user, self.case_1).status_code, status.HTTP_201_CREATED)
+            self.assertTrue(self.client_for(user).get(url).data["can_reply"])
+        # Not in the list: reads, cannot reply; the error names all of them
+        data = self.client_for(engineer_c).get(url).data
+        self.assertFalse(data["can_reply"])
+        self.assertEqual(data["responsible_engineer_names"], ["engineer", "engineer_b"])
+        self.assertEqual(data["responsible_engineer_name"], "engineer")
+        self.assertEqual(
+            len(self.client_for(engineer_c).get(messages_url(self.case_1), {"inquiry_type": "technical"}).data), 3
+        )
+        response = self.send(engineer_c, self.case_1)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("engineer، engineer_b", response.data["detail"])
+
+    def test_second_engineer_marks_read(self, _notify):
+        self.clinic_a.set_engineers([self.engineer, self.engineer_b])
+        self.client_for(self.engineer_b).get(messages_url(self.case_1), {"inquiry_type": "technical"})
+        self.technical.refresh_from_db()
+        self.assertTrue(self.technical.is_read)
 
     def test_doctor_access_unchanged(self, _notify):
         self.assertEqual(self.send(self.doctor_a, self.case_1, "medical").status_code, status.HTTP_201_CREATED)
@@ -313,7 +338,10 @@ class EngineerReplyRightsTests(CareWorldMixin, APITestCase):
         data = self.client_for(self.engineer_b).get(url).data
         self.assertEqual(
             data,
-            {"case": self.case_1.pk, "can_reply": False, "responsible_engineer": self.engineer.pk,
+            {"case": self.case_1.pk, "can_reply": False,
+             "responsible_engineers": [self.engineer.pk],
+             "responsible_engineer_names": [self.engineer.username],
+             "responsible_engineer": self.engineer.pk,
              "responsible_engineer_name": self.engineer.username},
         )
         self.assertTrue(self.client_for(self.engineer).get(url).data["can_reply"])
@@ -327,7 +355,7 @@ class TechnicalPushRecipientsTests(CareWorldMixin, APITestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER)
-        cls.clinic_a = Clinic.objects.create(name="Clinic A", responsible_engineer=cls.engineer)
+        cls.clinic_a = make_clinic("Clinic A", cls.engineer)
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_a)
 
     def recipients_for(self, case):
@@ -343,11 +371,15 @@ class TechnicalPushRecipientsTests(CareWorldMixin, APITestCase):
     def test_patient_message_goes_to_responsible_engineer_only(self):
         self.assertEqual(self.recipients_for(self.case_1), {self.engineer})
 
+    def test_patient_message_goes_to_all_engineers_of_the_clinic(self):
+        self.clinic_a.set_engineers([self.engineer, self.engineer_b])
+        self.assertEqual(self.recipients_for(self.case_1), {self.engineer, self.engineer_b})
+
     def test_without_responsible_engineer_all_engineers_are_notified(self):
         self.assertEqual(self.recipients_for(self.case_2), {self.engineer, self.engineer_b, self.manager})
 
     def test_changing_clinic_engineer_moves_push(self):
-        Clinic.objects.filter(pk=self.clinic_a.pk).update(responsible_engineer=self.engineer_b)
+        self.clinic_a.set_engineers([self.engineer_b])
         self.assertEqual(self.recipients_for(self.case_1), {self.engineer_b})
 
 
@@ -359,7 +391,7 @@ class EngineerInboxTests(CareWorldMixin, APITestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER, first_name="Bassam", last_name="Ali")
-        cls.clinic_b = Clinic.objects.create(name="Clinic B", responsible_engineer=cls.engineer_b)
+        cls.clinic_b = make_clinic("Clinic B", cls.engineer_b)
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_b)  # case_1 → engineer_b
         # case_2: جهاز بلا عيادة. orphan_case: بلا جهاز.
 
@@ -411,9 +443,23 @@ class EngineerInboxTests(CareWorldMixin, APITestCase):
 
     def test_changing_clinic_engineer_moves_rows_between_mine(self, _notify):
         self.add(self.case_1)
-        Clinic.objects.filter(pk=self.clinic_b.pk).update(responsible_engineer=self.engineer)
+        self.clinic_b.set_engineers([self.engineer])
         self.assertEqual([r["case"] for r in self.rows(self.engineer, mine="true")], [self.case_1.pk])
         self.assertEqual(self.rows(self.engineer_b, mine="true"), [])
+
+    def test_several_engineers_one_row_each(self, _notify):
+        self.add(self.case_1)
+        self.clinic_b.set_engineers([self.engineer_b, self.engineer])
+        for user in (self.engineer, self.engineer_b):
+            rows = self.rows(user, mine="true")
+            self.assertEqual([r["case"] for r in rows], [self.case_1.pk])  # not doubled by the join
+            self.assertTrue(rows[0]["can_reply"])
+            self.assertEqual(rows[0]["responsible_engineers"], [self.engineer_b.pk, self.engineer.pk])
+            self.assertEqual(rows[0]["responsible_engineer_names"], ["Bassam Ali", "engineer"])
+            self.assertEqual(rows[0]["responsible_engineer"], self.engineer_b.pk)  # 0.1.9: the first
+            unread = self.client_for(user).get("/api/chat/unread-count/").data
+            self.assertEqual(unread, {"total_unread": 1, "by_case": {self.case_1.pk: 1}})
+        self.assertEqual(self.rows(self.manager, mine="true"), [])
 
     def test_unread_counts_only_unread_patient_technical_messages(self, _notify):
         self.add(self.case_1)
@@ -440,15 +486,16 @@ class EngineerInboxTests(CareWorldMixin, APITestCase):
     def test_query_count_is_constant(self, _notify):
         client = self.client_for(self.engineer)
         self.add(self.case_1)
-        with self.assertNumQueries(2):  # COUNT + الصفحة
+        with self.assertNumQueries(3):  # COUNT + الصفحة + مهندسو العيادات
             client.get(self.URL)
         for case in (self.case_1, self.case_2, self.orphan_case):
             for _ in range(3):
                 self.add(case)
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             response = client.get(self.URL)
         self.assertEqual(len(response.data["results"]), 3)
-        with self.assertNumQueries(2):
+        self.clinic_b.set_engineers([self.engineer, self.engineer_b, self.manager])
+        with self.assertNumQueries(3):
             client.get(self.URL, {"mine": "true"})
 
     def test_non_engineers_are_forbidden(self, _notify):

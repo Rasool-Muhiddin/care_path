@@ -37,7 +37,7 @@ class SeedDemoDataTests(TestCase):
         )
         self.assertTrue(User.objects.get(username="ahmed").check_password("aassddff"))
         self.assertEqual(Clinic.objects.count(), 2)
-        self.assertFalse(Clinic.objects.filter(responsible_engineer=self.rasool).exists())
+        self.assertFalse(Clinic.objects.filter(responsible_engineers=self.rasool).exists())
         self.assertEqual(Device.objects.count(), 4)
         self.assertEqual(Case.objects.filter(status=CaseStatus.CLOSED).count(), 1)
         # the returned device is reused by Patient 1

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_state.dart';
+import '../../../core/models/supervising_engineers.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
@@ -127,8 +128,6 @@ class _ClinicTile extends ConsumerWidget {
       if (clinic.address.isNotEmpty) clinic.address,
       if (clinic.phoneNumber.isNotEmpty) clinic.phoneNumber,
     ];
-    final engineerName = clinic.responsibleEngineerName?.trim() ?? '';
-    final engineerLabel = engineerName.isNotEmpty ? engineerName : 'Not assigned';
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -147,12 +146,14 @@ class _ClinicTile extends ConsumerWidget {
                 ],
                 const SizedBox(height: 2),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Icon(Icons.engineering_outlined, size: 14, color: Colors.white54),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        'Supervising Engineer: $engineerLabel',
+                        '${supervisingEngineersLabel(clinic.engineerNames)}: '
+                        '${supervisingEngineersText(clinic.engineerNames)}',
                         style: AppText.tileSubtitle,
                       ),
                     ),

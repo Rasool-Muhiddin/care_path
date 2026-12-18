@@ -281,7 +281,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 )
               else if (isEngineerTechnicalReadOnly)
                 _ReadOnlyBar(
-                  text: 'Read only — responsible: Eng. ${replyRights.responsibleEngineerName ?? '—'}',
+                  text: 'Read only — responsible: Eng. ${replyRights.engineerNames.isEmpty ? '—' : replyRights.engineerNames.join(', ')}',
                 )
               else
                 Padding(

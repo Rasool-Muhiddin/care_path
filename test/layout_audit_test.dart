@@ -56,6 +56,9 @@ CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreat
       patientId: 1,
       patientName: 'Abdulrahman Mohammed Al-Husseini',
       doctorName: 'Dr. Zainab Abdulkareem',
+      engineerNames: _engineerNames,
+      age: 34,
+      gender: Gender.female,
       deviceId: 'dev-1',
       deviceTypeName: 'Neurostimulator Model A',
       deviceSerialNumber: 'SN-2026-000042',
@@ -114,6 +117,8 @@ final _confirmations = [
   AttackLogConfirmationModel(id: 2, caseId: 7, hadUnlogged: true, confirmedAt: _daysAgo(1)),
 ];
 
+const _engineerNames = ['Mustafa Kareem', 'Abdulrahman Mohammed Al-Husseini', 'Zainab Abdulkareem'];
+
 final _deviceJson = {
   'id': 'dev-1',
   'serial_number': 'SN-2026-000042',
@@ -134,6 +139,8 @@ final _clinic = ClinicModel.fromJson({
   'address': 'Baghdad, Al-Mansour district',
   'phone_number': '07701234567',
   'contact_person': 'Dr. Haider Al-Saadi',
+  'responsible_engineers': [3, 4, 5],
+  'responsible_engineer_names': _engineerNames,
   'responsible_engineer': 3,
 });
 
@@ -150,8 +157,7 @@ final _conversation = EngineerConversationModel.fromJson({
   'patient_name': 'Abdulrahman Mohammed Al-Husseini',
   'device_serial': 'SN-2026-000042',
   'clinic_name': 'Al-Kindy Teaching Hospital Neurology Clinic',
-  'responsible_engineer': 3,
-  'responsible_engineer_name': 'Eng. Mustafa Kareem',
+  'responsible_engineer_names': _engineerNames,
   'case_status': 'in_treatment',
   'last_message_text': 'The device stopped after five minutes, what should I do?',
   'last_message_at': _now.toUtc().toIso8601String(),
@@ -201,7 +207,8 @@ List<Override> _common(UserRole role, CaseModel c, {bool migraine = true}) => [
             DoctorModel.fromJson({'id': 2, 'username': 'dr_zainab', 'full_name': 'Dr. Zainab Abdulkareem', 'specialty': 'Neurology'}),
           ]),
       engineer.engineersListProvider.overrideWith((ref) async => [
-            EngineerModel.fromJson({'id': 3, 'username': 'eng_mustafa', 'full_name': 'Eng. Mustafa Kareem'}),
+            for (final (i, name) in _engineerNames.indexed)
+              EngineerModel.fromJson({'id': 3 + i, 'username': 'eng_$i', 'full_name': name}),
           ]),
       engineer.clinicsListProvider.overrideWith((ref) async => [_clinic]),
       engineer.deviceTypesListProvider.overrideWith((ref) async => [_deviceType]),

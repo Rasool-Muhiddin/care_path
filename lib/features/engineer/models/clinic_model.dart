@@ -1,13 +1,16 @@
+import '../../../core/models/supervising_engineers.dart';
+
 /// Clinic model — matches ClinicSerializer in devices/serializers.py
-/// (fields = "__all__" plus read-only responsible_engineer_name)
 class ClinicModel {
   final int id;
   final String name;
   final String address;
   final String phoneNumber;
   final String contactPerson;
-  final int? responsibleEngineerId;
-  final String? responsibleEngineerName;
+
+  /// Supervising engineers, first assigned first (same order in both lists).
+  final List<int> engineerIds;
+  final List<String> engineerNames;
 
   const ClinicModel({
     required this.id,
@@ -15,8 +18,8 @@ class ClinicModel {
     required this.address,
     required this.phoneNumber,
     required this.contactPerson,
-    this.responsibleEngineerId,
-    this.responsibleEngineerName,
+    this.engineerIds = const [],
+    this.engineerNames = const [],
   });
 
   factory ClinicModel.fromJson(Map<String, dynamic> json) {
@@ -26,8 +29,10 @@ class ClinicModel {
       address: json['address'] as String? ?? '',
       phoneNumber: json['phone_number'] as String? ?? '',
       contactPerson: json['contact_person'] as String? ?? '',
-      responsibleEngineerId: json['responsible_engineer'] as int?,
-      responsibleEngineerName: json['responsible_engineer_name'] as String?,
+      engineerIds: ((json['responsible_engineers'] as List<dynamic>?) ?? [json['responsible_engineer']])
+          .whereType<int>()
+          .toList(),
+      engineerNames: engineerNamesFromJson(json),
     );
   }
 }
@@ -38,14 +43,16 @@ class ClinicPayload {
   final String address;
   final String phoneNumber;
   final String contactPerson;
-  final int? responsibleEngineerId;
+
+  /// The whole new list (empty = no engineer); null = not sent, unchanged.
+  final List<int>? engineerIds;
 
   const ClinicPayload({
     required this.name,
     this.address = '',
     this.phoneNumber = '',
     this.contactPerson = '',
-    this.responsibleEngineerId,
+    this.engineerIds,
   });
 
   Map<String, dynamic> toJson() => {
@@ -53,7 +60,6 @@ class ClinicPayload {
         'address': address,
         'phone_number': phoneNumber,
         'contact_person': contactPerson,
-        // دائماً يُرسل: null يعني إزالة المهندس المسؤول عند التعديل
-        'responsible_engineer': responsibleEngineerId,
+        if (engineerIds != null) 'responsible_engineers': engineerIds,
       };
 }

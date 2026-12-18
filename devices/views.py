@@ -4,18 +4,18 @@ from rest_framework import viewsets, permissions
 from accounts.models import STAFF_ROLES
 from accounts.permissions import IsEngineer, IsEngineerManager
 from config.drf import int_query_param
-from .models import Clinic, Device, DeviceType
+from .models import Clinic, Device, DeviceType, engineers_prefetch
 from .serializers import ClinicSerializer, DeviceSerializer, DeviceTypeSerializer
 
 
 class ClinicViewSet(viewsets.ModelViewSet):
     """
     إدارة العيادات — القراءة لكل المهندسين، والإنشاء/التعديل (بما فيه
-    المهندس المسؤول، الذي يحدد حق الرد على المرضى) والحذف لمدير المهندسين
+    المهندسون المسؤولون، وهم من يحق لهم الرد على المرضى) والحذف لمدير المهندسين
     فقط. لا يحتاج الطبيب أو المريض رؤية قائمة العيادات إطلاقاً.
     """
 
-    queryset = Clinic.objects.select_related("responsible_engineer").order_by("name", "pk")
+    queryset = Clinic.objects.prefetch_related(engineers_prefetch()).order_by("name", "pk")
     serializer_class = ClinicSerializer
 
     def get_permissions(self):

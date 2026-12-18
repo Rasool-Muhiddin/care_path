@@ -204,14 +204,14 @@ class Command(BaseCommand):
             "ahmed": Clinic.objects.create(
                 name="عيادة د. أحمد", address="بغداد، الكرادة، شارع 62",
                 phone_number="07901122334", contact_person="د. أحمد جبار الموسوي",
-                responsible_engineer=self.users["amir"],
             ),
             "omer": Clinic.objects.create(
                 name="عيادة د. عمر", address="بغداد، المنصور، شارع 14 رمضان",
                 phone_number="07733445566", contact_person="د. عمر فاضل العبيدي",
-                responsible_engineer=self.users["baneen"],
             ),
         }
+        self.clinics["ahmed"].set_engineers([self.users["amir"]])
+        self.clinics["omer"].set_engineers([self.users["baneen"]])
         Clinic.objects.update(created_at=joined + timedelta(days=30))
 
     def _create_devices(self):

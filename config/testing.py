@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User, UserRole
 from cases.models import Case, CaseStatus
-from devices.models import Device
+from devices.models import Clinic, Device
 from treatments.models import TreatmentSession
 
 PASSWORD = "Passw0rd!x-test"
@@ -31,6 +31,13 @@ def results(response):
 
 def make_user(username, role, **extra):
     return User.objects.create_user(username=username, password=PASSWORD, role=role, **extra)
+
+
+def make_clinic(name, *engineers):
+    """A clinic with its supervising engineers, in this order."""
+    clinic = Clinic.objects.create(name=name)
+    clinic.set_engineers(engineers)
+    return clinic
 
 
 class CareWorldMixin:

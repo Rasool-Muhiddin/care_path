@@ -51,8 +51,8 @@ class AccountMenuStrings {
           'Records of your closed cases are kept without your name, so your patients\' history '
           'stays complete. Messages you sent stay in the conversations as "Deleted user".',
       UserRole.engineer => 'Your account and sign-in will be deleted permanently.\n\n'
-          'Messages you sent stay in the patients\' conversations as "Deleted user", and clinics '
-          'you are responsible for will have no responsible engineer until one is assigned.',
+          'Messages you sent stay in the patients\' conversations as "Deleted user", and you '
+          'will be removed from the clinics you supervise.',
       UserRole.patient => 'Your account and all of your data will be deleted permanently.',
     },
     passwordTitle: 'Confirm your password',

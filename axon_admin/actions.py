@@ -28,14 +28,17 @@ XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml
 ALWAYS_EXCLUDED = frozenset({"password", "token", "moderation_backup"})
 
 
-def _export_fields(model, exclude=()):
-    return [
+def _export_fields(model, exclude=(), m2m=()):
+    fields = [
         f for f in model._meta.concrete_fields
         if f.name not in ALWAYS_EXCLUDED and f.name not in exclude
     ]
+    return fields + [f for f in model._meta.many_to_many if f.name in m2m]
 
 
 def _cell_value(obj, field):
+    if isinstance(field, models.ManyToManyField):
+        return ", ".join(str(related) for related in getattr(obj, field.name).all()) or None
     if isinstance(field, models.ForeignKey):
         related = getattr(obj, field.name)
         return str(related) if related is not None else None
@@ -59,14 +62,14 @@ def _stamp():
     return timezone.localtime().strftime("%Y-%m-%d_%H%M")
 
 
-def export_queryset_csv(queryset, exclude=()):
+def export_queryset_csv(queryset, exclude=(), m2m=()):
     model = queryset.model
-    fields = _export_fields(model, exclude)
+    fields = _export_fields(model, exclude, m2m)
     buffer = io.StringIO()
     buffer.write("\ufeff")  # BOM: Excel opens Arabic text correctly
     writer = csv.writer(buffer)
     writer.writerow([str(f.verbose_name) for f in fields])
-    for obj in queryset.iterator():
+    for obj in queryset.iterator(chunk_size=2000):
         row = []
         for f in fields:
             value = _cell_value(obj, f)
@@ -81,9 +84,9 @@ def export_queryset_csv(queryset, exclude=()):
     return response
 
 
-def export_queryset_xlsx(queryset, exclude=()):
+def export_queryset_xlsx(queryset, exclude=(), m2m=()):
     model = queryset.model
-    fields = _export_fields(model, exclude)
+    fields = _export_fields(model, exclude, m2m)
     wb = Workbook()
     ws = wb.active
     ws.title = str(model._meta.verbose_name_plural)[:31]
@@ -93,7 +96,7 @@ def export_queryset_xlsx(queryset, exclude=()):
         cell.fill = PatternFill("solid", fgColor="1F3A5F")
         ws.column_dimensions[get_column_letter(col)].width = max(12, min(40, len(str(f.verbose_name)) + 4))
     ws.freeze_panes = "A2"
-    for r, obj in enumerate(queryset.iterator(), start=2):
+    for r, obj in enumerate(queryset.iterator(chunk_size=2000), start=2):
         for c, f in enumerate(fields, start=1):
             value = _cell_value(obj, f)
             cell = ws.cell(row=r, column=c, value=value)
@@ -110,9 +113,11 @@ def export_queryset_xlsx(queryset, exclude=()):
 
 class ExportActionsMixin:
     """Adds CSV / Excel export of the selected rows. export_exclude: more
-    field names to leave out for this model."""
+    field names to leave out for this model. export_m2m: many-to-many fields
+    to include (comma-separated)."""
 
     export_exclude = ()
+    export_m2m = ()
 
     def get_actions(self, request):
         actions = super().get_actions(request)
@@ -122,12 +127,12 @@ class ExportActionsMixin:
         return actions
 
     def export_selected_csv(self, request, queryset):
-        return export_queryset_csv(queryset, self.export_exclude)
+        return export_queryset_csv(queryset, self.export_exclude, self.export_m2m)
 
     export_selected_csv.short_description = "Export selected to CSV"
 
     def export_selected_xlsx(self, request, queryset):
-        return export_queryset_xlsx(queryset, self.export_exclude)
+        return export_queryset_xlsx(queryset, self.export_exclude, self.export_m2m)
 
     export_selected_xlsx.short_description = "Export selected to Excel"
 

@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.deletion import delete_account
 from accounts.models import UserRole
 from cases.models import Case, CaseStatus
-from config.testing import CareWorldMixin, make_user
+from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, Device
 
 from .models import ChatMessage, InquiryType
@@ -115,7 +115,7 @@ class VoicePermissionTests(VoiceStorageMixin, CareWorldMixin, APITestCase):
         super().setUpTestData()
         cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER)
         # case_1: عيادة مسؤولها engineer. case_2: عيادة بلا مسؤول.
-        cls.clinic_a = Clinic.objects.create(name="Clinic A", responsible_engineer=cls.engineer)
+        cls.clinic_a = make_clinic("Clinic A", cls.engineer)
         cls.clinic_free = Clinic.objects.create(name="Clinic Free")
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_a)
         Device.objects.filter(pk=cls.device_2.pk).update(clinic=cls.clinic_free)
@@ -250,7 +250,7 @@ class VoiceFileAccessTests(VoiceStorageMixin, CareWorldMixin, APITestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER)
-        clinic = Clinic.objects.create(name="Clinic A", responsible_engineer=cls.engineer)
+        clinic = make_clinic("Clinic A", cls.engineer)
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=clinic)
 
     def setUp(self):

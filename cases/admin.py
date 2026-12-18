@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMixin, confirm_action
+from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
 from .export import build_case_workbook_bytes, export_filename
@@ -78,7 +79,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         "sessions", "attacks", "created_at",
     )
     list_display_links = ("id",)
-    list_filter = ("status", "diagnosis_type", "gender", ActivityFilter, "device__clinic", "doctor")
+    list_filter = ("status", "diagnosis_type", "gender", ActivityFilter, "device__clinic", "device__clinic__responsible_engineers", "doctor")
     search_fields = (
         "=id", "patient__username", "patient__first_name", "patient__last_name", "patient__phone_number",
         "doctor__username", "doctor__first_name", "doctor__last_name", "device__serial_number",
@@ -136,13 +137,13 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
             return "—"
         device = obj.device
         clinic = device.clinic if device else None
-        engineer = clinic.responsible_engineer if clinic else None
+        engineers = ", ".join(e.get_full_name() or e.username for e in engineers_of_device(device))
         export_url = reverse("case-export", args=[obj.pk])
         return format_html(
-            "Clinic: {} · Supervising engineer: {} · Device type: {} · Phone: {}<br>"
+            "Clinic: {} · Supervising engineers: {} · Device type: {} · Phone: {}<br>"
             "API export (doctor/engineer token): <code>{}</code>",
             clinic.name if clinic else "—",
-            (engineer.get_full_name() or engineer.username) if engineer else "Not assigned",
+            engineers or "Not assigned",
             device.device_type.name if device and device.device_type else "—",
             obj.patient.phone_number or "—",
             export_url,
@@ -151,8 +152,8 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     @admin.action(description="Export case Excel file (full workbook)")
     def export_case_excel(self, request, queryset):
         cases = list(queryset.select_related(
-            "patient", "doctor", "device__device_type", "device__clinic__responsible_engineer"
-        ))
+            "patient", "doctor", "device__device_type", "device__clinic"
+        ).prefetch_related(engineers_prefetch("device__clinic__responsible_engineers")))
         if len(cases) == 1:
             case = cases[0]
             response = HttpResponse(build_case_workbook_bytes(case), content_type=XLSX_CONTENT_TYPE)

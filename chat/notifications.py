@@ -6,7 +6,7 @@ from django.db import connection
 from accounts.models import User, UserRole
 
 from .models import ChatMessage, DiscussionMessage, InquiryType
-from .permissions import responsible_engineer_of
+from .permissions import responsible_engineers_of
 
 logger = logging.getLogger(__name__)
 
@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 def _recipients_for(message: ChatMessage):
     case = message.case
     if message.inquiry_type == InquiryType.TECHNICAL:
-        # نفس قاعدة صاحب المحادثة (engineer_owns_chat): المهندس المسؤول عن عيادة
-        # الجهاز فقط. بلا مسؤول يستطيع أي مهندس الرد، فيُشعَر الجميع.
-        engineer = responsible_engineer_of(case)
-        if engineer:
-            return [engineer]
+        # نفس قاعدة صاحب المحادثة (engineer_owns_chat): كل المهندسين المسؤولين عن
+        # عيادة الجهاز. بلا مسؤول يستطيع أي مهندس الرد، فيُشعَر الجميع.
+        engineers = responsible_engineers_of(case)
+        if engineers:
+            return engineers
         return list(User.objects.filter(role=UserRole.ENGINEER, is_active=True))
     return [case.patient, case.doctor]
 
@@ -51,7 +51,7 @@ def notify_message_by_id(message_id: int) -> None:
     """يُشغَّل داخل thread الخلفية: يقرأ الرسالة من جديد ويرسل الإشعار."""
     try:
         message = ChatMessage.objects.select_related(
-            "sender", "case__patient", "case__doctor", "case__device__clinic__responsible_engineer"
+            "sender", "case__patient", "case__doctor", "case__device__clinic"
         ).get(pk=message_id)
         notify_new_message(message)
     except Exception:

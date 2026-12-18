@@ -15,6 +15,7 @@ from accounts.permissions import (
     IsPatientOrEngineerManager,
 )
 from config.drf import AtomicSaveMixin, int_query_param, uuid_query_param
+from devices.models import engineers_prefetch
 from .export import build_case_workbook_bytes, export_filename, parse_export_date
 from .models import (
     ATTACK_DELETE_WINDOW,
@@ -64,12 +65,12 @@ class CaseViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         # كل ما يحتاجه CaseSerializer في عدد ثابت من الاستعلامات مهما كثرت
-        # الحالات: الأسماء ونوع الجهاز بـ JOIN، وعدد الجلسات بـ annotate.
+        # الحالات: الأسماء ونوع الجهاز بـ JOIN، وعدد الجلسات بـ annotate،
+        # ومهندسو العيادات باستعلام واحد (prefetch).
         queryset = (
             scoped_cases(self.request.user)
-            .select_related(
-                "patient", "doctor", "device__device_type", "device__clinic__responsible_engineer"
-            )
+            .select_related("patient", "doctor", "device__device_type", "device__clinic")
+            .prefetch_related(engineers_prefetch("device__clinic__responsible_engineers"))
             .annotate(sessions_count=Count("sessions", distinct=True))
             # صريحاً: Django يتجاهل Meta.ordering في استعلامات GROUP BY (annotate
             # Count)، فكانت القائمة المرقّمة بلا ترتيب ثابت
@@ -182,7 +183,7 @@ class CaseExportView(APIView):
     def get(self, request, pk):
         case = (
             scoped_cases(request.user)
-            .select_related("patient", "doctor", "device__device_type", "device__clinic__responsible_engineer")
+            .select_related("patient", "doctor", "device__device_type", "device__clinic")
             .filter(pk=pk)
             .first()
         )

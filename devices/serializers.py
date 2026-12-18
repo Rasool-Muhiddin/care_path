@@ -1,22 +1,79 @@
+from django.db import transaction
 from rest_framework import serializers
+
+from accounts.models import User, UserRole
 
 from .models import Clinic, Device, DeviceType
 
 
-class ClinicSerializer(serializers.ModelSerializer):
-    # اسم المهندس المسؤول للعرض فقط (None إن لم يُعيَّن)؛ responsible_engineer
-    # محمّل مسبقاً في ClinicViewSet.queryset عبر select_related
-    responsible_engineer_name = serializers.SerializerMethodField()
+def engineer_fields(engineers) -> dict:
+    """The supervising engineers as every endpoint returns them. The two single
+    fields (first assigned engineer) are for app versions up to 0.1.9."""
+    names = [e.get_full_name() or e.username for e in engineers]
+    return {
+        "responsible_engineers": [e.pk for e in engineers],
+        "responsible_engineer_names": names,
+        "responsible_engineer": engineers[0].pk if engineers else None,
+        "responsible_engineer_name": names[0] if names else None,
+    }
 
-    def get_responsible_engineer_name(self, obj):
-        engineer = obj.responsible_engineer
-        if engineer is None:
-            return None
-        return engineer.get_full_name() or engineer.username
+
+class ClinicSerializer(serializers.ModelSerializer):
+    """Write responsible_engineers (list of ids). responsible_engineer (one id
+    or null) is what app versions up to 0.1.9 send: they only see the first
+    engineer, so it replaces or removes that one and keeps the others."""
+
+    responsible_engineers = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=User.objects.filter(role=UserRole.ENGINEER), required=False, write_only=True,
+    )
+    responsible_engineer = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(role=UserRole.ENGINEER), required=False, allow_null=True, write_only=True,
+    )
 
     class Meta:
         model = Clinic
-        fields = "__all__"
+        fields = [
+            "id",
+            "name",
+            "address",
+            "phone_number",
+            "contact_person",
+            "responsible_engineers",
+            "responsible_engineer",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    def to_representation(self, obj):
+        return {**super().to_representation(obj), **engineer_fields(obj.engineers())}
+
+    def _pop_engineers(self, validated_data, current):
+        """The new list of engineers, or None when the request doesn't change it."""
+        many = validated_data.pop("responsible_engineers", None)
+        has_single = "responsible_engineer" in validated_data
+        single = validated_data.pop("responsible_engineer", None)
+        if many is not None:
+            return many
+        if not has_single:
+            return None
+        if current and single == current[0]:
+            return current
+        return ([single] if single else []) + current[1:]
+
+    @transaction.atomic
+    def create(self, validated_data):
+        engineers = self._pop_engineers(validated_data, [])
+        clinic = super().create(validated_data)
+        clinic.set_engineers(engineers or [])
+        return clinic
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        engineers = self._pop_engineers(validated_data, instance.engineers())
+        clinic = super().update(instance, validated_data)
+        if engineers is not None:
+            clinic.set_engineers(engineers)
+        return clinic
 
 
 class DeviceTypeSerializer(serializers.ModelSerializer):

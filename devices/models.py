@@ -1,7 +1,8 @@
 import uuid
 
 from django.conf import settings
-from django.db import models
+from django.contrib.auth import get_user_model
+from django.db import models, transaction
 
 
 class Clinic(models.Model):
@@ -14,20 +15,58 @@ class Clinic(models.Model):
         max_length=100, blank=True, help_text="اسم الشخص المسؤول في العيادة"
     )
 
-    # المهندس المسؤول عن متابعة هذه العيادة من فريقكم
-    responsible_engineer = models.ForeignKey(
+    # Supervising engineers of this clinic (none, one or several). Each of them
+    # may reply to its patients and is notified of their messages. Read them
+    # with engineers(), which keeps the assignment order.
+    responsible_engineers = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
-        related_name="responsible_clinics",
+        related_name="supervised_clinics",
         limit_choices_to={"role": "engineer"},
+        verbose_name="supervising engineers",
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
         return self.name
+
+    def engineers(self) -> list:
+        """Supervising engineers, first assigned first. The first one is what
+        the API returns in the single-engineer fields that app versions up to
+        0.1.9 read."""
+        if "responsible_engineers" in getattr(self, "_prefetched_objects_cache", {}):
+            return list(self.responsible_engineers.all())  # engineers_prefetch(): ordered
+        return list(_in_assignment_order(self.responsible_engineers.all()))
+
+    def set_engineers(self, engineers) -> None:
+        """Replace the supervising engineers; the given order is kept."""
+        engineers = list(dict.fromkeys(engineers))
+        if engineers == self.engineers():
+            return
+        with transaction.atomic():
+            self.responsible_engineers.clear()
+            for engineer in engineers:  # one by one: add(*many) doesn't keep the order
+                self.responsible_engineers.add(engineer)
+
+
+def _in_assignment_order(engineers):
+    # The link table is already joined by the relation (same table name Django
+    # itself relies on in prefetch_related); its id grows with each assignment.
+    return engineers.extra(order_by=[f"{Clinic.responsible_engineers.through._meta.db_table}.id"])
+
+
+def engineers_prefetch(path="responsible_engineers"):
+    """prefetch_related() argument for lists that call Clinic.engineers();
+    path: the lookup to Clinic.responsible_engineers from the queryset's model."""
+    return models.Prefetch(path, queryset=_in_assignment_order(get_user_model().objects.all()))
+
+
+def engineers_of_device(device) -> list:
+    """Supervising engineers of the device's clinic; [] without a device, a
+    clinic or an engineer."""
+    clinic = device.clinic if device else None
+    return clinic.engineers() if clinic else []
 
 
 class DeviceType(models.Model):

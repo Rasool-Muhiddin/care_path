@@ -13,6 +13,8 @@ from accounts.models import UserRole
 from accounts.permissions import IsEngineer
 from cases.models import Case
 from config.drf import int_query_param
+from devices.models import engineers_prefetch
+from devices.serializers import engineer_fields
 from .models import ChatMessage
 from .models import InquiryType
 from .serializers import ChatMessageSerializer, EngineerInboxRowSerializer
@@ -22,7 +24,7 @@ from .permissions import (
     engineer_can_reply,
     engineer_owns_chat,
     messages_visible_to,
-    responsible_engineer_of,
+    responsible_engineers_of,
 )
 from .notifications import notify_in_background
 from .voice import CONTENT_TYPE as VOICE_CONTENT_TYPE
@@ -47,7 +49,7 @@ class CaseMessagesView(generics.ListCreateAPIView):
 
     def get_case(self):
         if not hasattr(self, '_case'):
-            # عيادة الجهاز ومهندسها تحدد حق المهندس في الرد (engineer_can_reply)
+            # عيادة الجهاز ومهندسوها تحدد حق المهندس في الرد (engineer_can_reply)
             self._case = get_object_or_404(
                 Case.objects.select_related('device__clinic'), pk=self.kwargs['case_id']
             )
@@ -102,7 +104,8 @@ class CaseMessagesView(generics.ListCreateAPIView):
         # عند فتح الشاشة، علّم رسائل الطرف الآخر كمقروءة. المدير يطّلع على
         # القناة الطبية فقط، فلا نعلّمها مقروءة كي لا يختفي عدّاد الطبيب/المريض.
         # والمهندس غير المسؤول عن المحادثة (ومنه المدير في محادثة غيره) لا
-        # يعلّم شيئاً كي يبقى العدّاد ظاهراً لدى المهندس المسؤول.
+        # يعلّم شيئاً كي يبقى العدّاد ظاهراً لدى المهندسين المسؤولين (is_read
+        # واحد للرسالة: فتحها من أحدهم يصفّر العدّاد لديهم كلهم).
         unread = queryset.exclude(sender=request.user)
         if getattr(request.user, 'role', None) == UserRole.ENGINEER:
             if not engineer_owns_chat(request.user, self.get_case()):
@@ -120,10 +123,10 @@ class UnreadCountView(APIView):
             # يتلقى المهندس الحالات المسندة إليه. نحافظ على ظهور الحالات
             # القديمة غير المسندة حتى لا تضيع رسائل الدعم إلى حين ربط العيادة.
             cases = Case.objects.filter(
-                Q(device__clinic__responsible_engineer=user)
+                Q(device__clinic__responsible_engineers=user)
                 | Q(device__isnull=True)
                 | Q(device__clinic__isnull=True)
-                | Q(device__clinic__responsible_engineer__isnull=True)
+                | Q(device__clinic__responsible_engineers__isnull=True)
             ).distinct()
         elif getattr(user, 'role', None) == UserRole.DOCTOR:
             cases = Case.objects.filter(doctor=user)
@@ -156,8 +159,8 @@ class EngineerInboxView(generics.ListAPIView):
 
     كل المهندسين يرون كل المحادثات؛ can_reply يحدد هل يرد الطالب.
     ?mine=true: المحادثات التي يملك الطالب حق الرد فيها فقط (عيادته، أو
-    بلا مهندس مسؤول). الترتيب: الأحدث رسالةً أولاً. استعلامان ثابتان لكل
-    صفحة (العدّ + الصفحة) مهما زاد عدد المحادثات.
+    بلا مهندس مسؤول). الترتيب: الأحدث رسالةً أولاً. ثلاثة استعلامات ثابتة
+    لكل صفحة (العدّ + الصفحة + مهندسو العيادات) مهما زاد عدد المحادثات.
     """
 
     serializer_class = EngineerInboxRowSerializer
@@ -182,14 +185,15 @@ class EngineerInboxView(generics.ListAPIView):
                 unread_count=Coalesce(Subquery(unread, output_field=IntegerField()), Value(0)),
             )
             .filter(last_message_id__isnull=False)
-            .select_related('patient', 'device__clinic__responsible_engineer')
+            .select_related('patient', 'device__clinic')
+            .prefetch_related(engineers_prefetch('device__clinic__responsible_engineers'))
             .order_by('-last_message_id')
         )
         if self.request.query_params.get('mine') in ('true', '1'):
             # LEFT JOIN: يشمل الحالة بلا جهاز والجهاز بلا عيادة أيضاً
             queryset = queryset.filter(
-                Q(device__clinic__responsible_engineer=self.request.user)
-                | Q(device__clinic__responsible_engineer__isnull=True)
+                Q(device__clinic__responsible_engineers=self.request.user)
+                | Q(device__clinic__responsible_engineers__isnull=True)
             )
         return queryset
 
@@ -197,7 +201,7 @@ class EngineerInboxView(generics.ListAPIView):
 class CaseReplyRightsView(APIView):
     """هل يستطيع المهندس الطالب الرد في القناة التقنية لهذه الحالة؟
 
-    تستعملها شاشة المحادثة لإخفاء حقل الكتابة وعرض اسم المسؤول. الـ
+    تستعملها شاشة المحادثة لإخفاء حقل الكتابة وعرض أسماء المسؤولين. الـ
     endpoint الفعلي للإرسال يفحص القاعدة نفسها ويرجع 403.
     """
 
@@ -205,16 +209,12 @@ class CaseReplyRightsView(APIView):
 
     def get(self, request, case_id):
         case = get_object_or_404(
-            Case.objects.select_related('device__clinic__responsible_engineer'), pk=case_id
+            Case.objects.select_related('device__clinic'), pk=case_id
         )
-        responsible = responsible_engineer_of(case)
         return Response({
             'case': case.pk,
             'can_reply': engineer_can_reply(request.user, case),
-            'responsible_engineer': responsible.pk if responsible else None,
-            'responsible_engineer_name': (
-                (responsible.get_full_name() or responsible.username) if responsible else None
-            ),
+            **engineer_fields(responsible_engineers_of(case)),
         })
 
 

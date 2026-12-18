@@ -6,7 +6,7 @@ from django.utils.html import format_html
 from axon_admin.actions import ExportActionsMixin, SafeSaveMixin
 from cases.models import Case, CaseStatus
 
-from .models import Clinic, Device, DeviceType
+from .models import Clinic, Device, DeviceType, engineers_prefetch
 
 
 def _active_cases():
@@ -23,17 +23,27 @@ class DeviceInline(admin.TabularInline):
 
 @admin.register(Clinic)
 class ClinicAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
-    list_display = ("name", "responsible_engineer", "contact_person", "phone_number", "devices_count", "created_at")
-    list_filter = ("responsible_engineer",)
+    list_display = ("name", "engineers", "contact_person", "phone_number", "devices_count", "created_at")
+    list_filter = ("responsible_engineers",)
     search_fields = ("name", "contact_person", "phone_number", "address")
     ordering = ("name",)
     date_hierarchy = "created_at"
-    autocomplete_fields = ("responsible_engineer",)
+    filter_horizontal = ("responsible_engineers",)
     readonly_fields = ("created_at",)
     inlines = (DeviceInline,)
+    export_m2m = ("responsible_engineers",)
 
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(_devices=Count("devices"))
+        # distinct: the engineer filter joins the link table
+        return (
+            super().get_queryset(request)
+            .annotate(_devices=Count("devices", distinct=True))
+            .prefetch_related(engineers_prefetch())
+        )
+
+    @admin.display(description="supervising engineers")
+    def engineers(self, obj):
+        return ", ".join(e.get_full_name() or e.username for e in obj.engineers()) or "—"
 
     @admin.display(description="devices", ordering="_devices")
     def devices_count(self, obj):
@@ -95,7 +105,7 @@ class LinkFilter(admin.SimpleListFilter):
 @admin.register(Device)
 class DeviceAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     list_display = ("serial_number", "device_type", "clinic", "status", "linked_patient", "last_maintenance_at", "updated_at")
-    list_filter = ("status", LinkFilter, "device_type", "clinic")
+    list_filter = ("status", LinkFilter, "device_type", "clinic", "clinic__responsible_engineers")
     search_fields = ("serial_number", "clinic__name")
     ordering = ("serial_number",)
     autocomplete_fields = ("device_type", "clinic")

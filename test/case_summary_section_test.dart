@@ -1,10 +1,8 @@
-import 'package:axon/core/attacks/attack_models.dart';
-import 'package:axon/core/attacks/attack_repository.dart';
+import 'package:axon/core/settings/project_credits.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/features/case_summary/case_summary_section.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 CaseModel _case(DiagnosisType diagnosis, {int? age, Gender? gender}) => CaseModel(
@@ -33,43 +31,28 @@ CaseModel _case(DiagnosisType diagnosis, {int? age, Gender? gender}) => CaseMode
       updatedAt: fromBaghdadWallTime(2026, 10, 1, 10),
     );
 
-Future<void> _pump(WidgetTester tester, CaseModel c, List<AttackEventModel> attacks) async {
+Future<void> _pump(WidgetTester tester, CaseModel c) async {
   tester.view.physicalSize = const Size(360, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(ProviderScope(
-    overrides: [caseAttacksProvider(7).overrideWith((ref) async => attacks)],
-    child: MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(child: CaseSummarySection(caseModel: c)),
-      ),
+  await tester.pumpWidget(MaterialApp(
+    home: Scaffold(
+      body: SingleChildScrollView(child: CaseSummarySection(caseModel: c)),
     ),
   ));
   await tester.pumpAndSettle();
 }
 
-AttackEventModel _attackToday({int? severity, int seconds = 2 * 3600}) => AttackEventModel(
-      id: 1,
-      caseId: 7,
-      occurredAt: DateTime.now().subtract(const Duration(minutes: 5)),
-      timeIsApproximate: false,
-      durationSeconds: seconds,
-      severity: severity,
-      tookMedication: false,
-      createdAt: DateTime.now(),
-    );
-
 void main() {
-  testWidgets('migraine: before-treatment and current parts with Average labels', (tester) async {
-    await _pump(tester, _case(DiagnosisType.migraine), [_attackToday(severity: 7)]);
+  testWidgets('migraine: before-treatment and general information parts with Average labels', (tester) async {
+    await _pump(tester, _case(DiagnosisType.migraine));
 
     expect(find.text('Before treatment'), findsOneWidget);
-    expect(find.text('Current'), findsOneWidget);
+    expect(find.text('General Information'), findsOneWidget);
+    expect(find.text('Current'), findsNothing);
     expect(find.text('Average attacks / month'), findsOneWidget);
-    expect(find.text('Average attack duration'), findsNWidgets(2)); // baseline + this month
+    expect(find.text('Average attack duration'), findsOneWidget); // baseline only
     expect(find.text('4 h'), findsOneWidget);
-    expect(find.text('Average severity'), findsOneWidget);
-    expect(find.text('7.0 / 10'), findsOneWidget);
     expect(find.text('Topiramate'), findsOneWidget);
     // Registered + treatment start: both the case creation day.
     expect(find.text('2026/09/01'), findsNWidgets(2));
@@ -84,18 +67,36 @@ void main() {
     Finder inRow(String label, String value) =>
         find.descendant(of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first, matching: find.text(value));
 
-    await _pump(tester, _case(DiagnosisType.migraine, age: 34, gender: Gender.female), []);
+    await _pump(tester, _case(DiagnosisType.migraine, age: 34, gender: Gender.female));
     expect(inRow('Age', '34'), findsOneWidget);
     expect(inRow('Gender', 'Female'), findsOneWidget);
 
-    await _pump(tester, _case(DiagnosisType.migraine), []);
+    await _pump(tester, _case(DiagnosisType.migraine));
     expect(inRow('Age', '—'), findsOneWidget);
     expect(inRow('Gender', '—'), findsOneWidget);
   });
 
-  testWidgets('epilepsy: no severity row', (tester) async {
-    await _pump(tester, _case(DiagnosisType.epilepsy), [_attackToday(seconds: 90)]);
-    expect(find.text('Average severity'), findsNothing);
-    expect(find.text('1 min 30 s'), findsOneWidget);
+  testWidgets('no attack rows in General Information', (tester) async {
+    for (final diagnosis in DiagnosisType.values) {
+      await _pump(tester, _case(diagnosis));
+      for (final text in ['Attacks this month', 'Attacks', 'Average severity']) {
+        expect(find.text(text), findsNothing, reason: '$diagnosis: $text');
+      }
+      expect(find.text('Last updated'), findsOneWidget);
+    }
+  });
+
+  testWidgets('project staff on every case: Arabic right to left, aligned with the other values', (tester) async {
+    for (final diagnosis in DiagnosisType.values) {
+      await _pump(tester, _case(diagnosis));
+      expect(find.text('Project Manager'), findsOneWidget);
+      expect(find.text('App Developer'), findsOneWidget);
+      for (final name in [projectManagerName, appDeveloperName]) {
+        final text = tester.widget<Text>(find.text(name));
+        expect(text.textDirection, TextDirection.rtl);
+        expect(text.textAlign, TextAlign.left);
+        expect(tester.getTopLeft(find.text(name)).dx, tester.getTopLeft(find.text('Baghdad Clinic')).dx);
+      }
+    }
   });
 }

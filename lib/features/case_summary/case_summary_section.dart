@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/attacks/attack_repository.dart';
 import '../../core/attacks/attack_stats.dart';
 import '../../core/models/supervising_engineers.dart';
+import '../../core/settings/project_credits.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/time/baghdad_time.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/auto_direction.dart';
 import '../../core/widgets/glass_container.dart';
 import '../doctor/models/case_model.dart';
 
@@ -19,7 +19,6 @@ String _date(DateTime d) {
 String _orDash(String? s) => (s == null || s.trim().isEmpty) ? '—' : s.trim();
 
 class _Txt {
-  static const groupTitle = TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700);
   static const label = TextStyle(color: Colors.white60, fontSize: 12.5);
   static const value = TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w500);
   static const caption = TextStyle(color: Colors.white54, fontSize: 12);
@@ -27,36 +26,24 @@ class _Txt {
 
 /// Full case information for the doctor and the engineer (English, LTR),
 /// split into "Before treatment" (the patient's condition at registration
-/// — the baseline) and "Current" (treatment, device and this month's
-/// attacks). Every rate or duration field is labelled "Average".
+/// — the baseline) and "General Information" (treatment, device and project
+/// staff). Every rate or duration field is labelled "Average". Logged attacks
+/// are in the Attacks section of the case screen (AttackSummaryCard).
 ///
 /// Treatment starts when the case is created (no separate start event).
-class CaseSummarySection extends ConsumerWidget {
+class CaseSummarySection extends StatelessWidget {
   const CaseSummarySection({super.key, required this.caseModel});
 
   final CaseModel caseModel;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = caseModel;
-    final isMigraine = c.diagnosisType == DiagnosisType.migraine;
-    final attacks = ref.watch(caseAttacksProvider(c.id));
 
     final sessionsValue = c.totalSessionsPlanned != null
         ? '${c.completedSessionsCount} of ${c.totalSessionsPlanned} '
             '(${c.remainingSessionsCount ?? 0} remaining)'
         : '${c.completedSessionsCount} (no total planned)';
-
-    PeriodStats? thisMonth;
-    if (attacks.hasValue) {
-      thisMonth = AttackAnalysis(
-        caseCreatedAt: c.createdAt,
-        sessions: const [],
-        attacks: attacks.value!,
-        confirmations: const [],
-      ).calendarMonth(0);
-    }
-    final attackLoading = attacks.isLoading ? '…' : '—';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -91,7 +78,7 @@ class CaseSummarySection extends ConsumerWidget {
         _Part(
           icon: Icons.monitor_heart_outlined,
           color: AppAccent.patient,
-          title: 'Current',
+          title: 'General Information',
           caption: 'Since the case was created — treatment starts on that day.',
           children: [
             _Row('Status', c.status.label),
@@ -103,22 +90,8 @@ class CaseSummarySection extends ConsumerWidget {
             _Row('Device', _orDash(c.deviceTypeName)),
             _Row('Device serial number', _orDash(c.deviceSerialNumber)),
             _Row('Clinic', _orDash(c.clinicName)),
-            const _SubTitle('Attacks this month'),
-            _Row('Attacks', thisMonth != null ? '${thisMonth.attackCount}' : attackLoading),
-            _Row(
-              'Average attack duration',
-              thisMonth?.avgDurationSeconds != null
-                  ? formatAttackDuration(thisMonth!.avgDurationSeconds!)
-                  : (thisMonth != null ? '—' : attackLoading),
-            ),
-            if (isMigraine)
-              _Row(
-                'Average severity',
-                thisMonth?.avgSeverity != null
-                    ? '${thisMonth!.avgSeverity!.toStringAsFixed(1)} / 10'
-                    : (thisMonth != null ? '—' : attackLoading),
-              ),
-            const SizedBox(height: 4),
+            const _Row('Project Manager', projectManagerName),
+            const _Row('App Developer', appDeveloperName),
             _Row('Last updated', _date(c.updatedAt)),
           ],
         ),
@@ -171,20 +144,10 @@ class _Part extends StatelessWidget {
   }
 }
 
-class _SubTitle extends StatelessWidget {
-  const _SubTitle(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 10, bottom: 2),
-        child: Text(text, style: _Txt.groupTitle),
-      );
-}
-
 /// Label + value side by side; both wrap (never truncated), the label
 /// column takes 2/5 of the width so long labels like "Average attack
-/// duration" fit on narrow phones and with large system fonts.
+/// duration" fit on narrow phones and with large system fonts. An Arabic value
+/// (names) is written right to left but stays in the value column's left edge.
 class _Row extends StatelessWidget {
   const _Row(this.label, this.value);
   final String label;
@@ -199,7 +162,15 @@ class _Row extends StatelessWidget {
         children: [
           Expanded(flex: 2, child: Text(label, style: _Txt.label)),
           const SizedBox(width: 10),
-          Expanded(flex: 3, child: Text(value, style: _Txt.value)),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              textDirection: directionOf(value),
+              textAlign: TextAlign.left,
+              style: _Txt.value,
+            ),
+          ),
         ],
       ),
     );

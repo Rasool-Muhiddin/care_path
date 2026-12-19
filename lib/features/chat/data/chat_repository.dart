@@ -134,6 +134,16 @@ class ChatRepository {
     }
   }
 
+  /// Patients the engineer can start a conversation with, by name.
+  Future<List<LinkedPatientModel>> getLinkedPatients() async {
+    try {
+      final items = await _apiClient.getAllPages(ApiEndpoints.engineerLinkedPatients);
+      return items.map(LinkedPatientModel.fromJson).toList();
+    } on DioException catch (e) {
+      throw _apiClient.mapError(e);
+    }
+  }
+
   Future<ReplyRights> getReplyRights(int caseId) async {
     try {
       final response = await _apiClient.raw.get(ApiEndpoints.caseReplyRights(caseId));

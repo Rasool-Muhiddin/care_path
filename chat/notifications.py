@@ -14,12 +14,13 @@ logger = logging.getLogger(__name__)
 def _recipients_for(message: ChatMessage):
     case = message.case
     if message.inquiry_type == InquiryType.TECHNICAL:
-        # نفس قاعدة صاحب المحادثة (engineer_owns_chat): كل المهندسين المسؤولين عن
-        # عيادة الجهاز. بلا مسؤول يستطيع أي مهندس الرد، فيُشعَر الجميع.
-        engineers = responsible_engineers_of(case)
-        if engineers:
-            return engineers
-        return list(User.objects.filter(role=UserRole.ENGINEER, is_active=True))
+        # المريض (المهندس قد يبدأ المحادثة أو يرد)، ونفس قاعدة صاحب المحادثة
+        # (engineer_owns_chat): كل المهندسين المسؤولين عن عيادة الجهاز. بلا
+        # مسؤول يستطيع أي مهندس الرد، فيُشعَر الجميع. المرسل يُستثنى لاحقاً.
+        engineers = responsible_engineers_of(case) or User.objects.filter(
+            role=UserRole.ENGINEER, is_active=True
+        )
+        return [case.patient, *engineers]
     return [case.patient, case.doctor]
 
 

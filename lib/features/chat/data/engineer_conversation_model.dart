@@ -63,6 +63,38 @@ class ReplyRights {
       );
 }
 
+/// A patient the engineer can message: an active case of a clinic they
+/// supervise (any active case for the manager). See LinkedPatientSerializer.
+class LinkedPatientModel {
+  const LinkedPatientModel({
+    required this.caseId,
+    required this.patientName,
+    this.clinicName,
+    this.deviceSerial,
+    this.deviceTypeName,
+  });
+
+  final int caseId;
+  final String patientName;
+  final String? clinicName;
+  final String? deviceSerial;
+  final String? deviceTypeName;
+
+  factory LinkedPatientModel.fromJson(Map<String, dynamic> json) => LinkedPatientModel(
+        caseId: json['case'] as int,
+        patientName: json['patient_name'] as String? ?? '',
+        clinicName: json['clinic_name'] as String?,
+        deviceSerial: json['device_serial'] as String?,
+        deviceTypeName: json['device_type_name'] as String?,
+      );
+
+  /// Every word of [query] is in the name, clinic or device
+  bool matches(String query) {
+    final text = [patientName, clinicName, deviceSerial, deviceTypeName].nonNulls.join(' ').toLowerCase();
+    return query.toLowerCase().split(RegExp(r'\s+')).every(text.contains);
+  }
+}
+
 /// صفحة من قائمة مرقّمة.
 class InboxPage {
   final List<EngineerConversationModel> items;

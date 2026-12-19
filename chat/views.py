@@ -7,23 +7,24 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.db.models import Count, F, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models import Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from accounts.models import UserRole
-from accounts.permissions import IsEngineer
+from accounts.permissions import IsEngineer, is_engineer_manager
 from cases.models import Case
 from config.drf import int_query_param
 from devices.models import engineers_prefetch
 from devices.serializers import engineer_fields
 from .models import ChatMessage
 from .models import InquiryType
-from .serializers import ChatMessageSerializer, EngineerInboxRowSerializer
+from .serializers import ChatMessageSerializer, EngineerInboxRowSerializer, LinkedPatientSerializer
 from .permissions import (
     IsCaseParticipant,
     check_can_send,
-    engineer_can_reply,
+    engineer_can_send,
     engineer_owns_chat,
     messages_visible_to,
+    patients_linked_to,
     responsible_engineers_of,
 )
 from .notifications import notify_in_background
@@ -49,7 +50,7 @@ class CaseMessagesView(generics.ListCreateAPIView):
 
     def get_case(self):
         if not hasattr(self, '_case'):
-            # عيادة الجهاز ومهندسوها تحدد حق المهندس في الرد (engineer_can_reply)
+            # عيادة الجهاز ومهندسوها تحدد حق المهندس في الإرسال (engineer_can_send)
             self._case = get_object_or_404(
                 Case.objects.select_related('device__clinic'), pk=self.kwargs['case_id']
             )
@@ -159,7 +160,7 @@ class EngineerInboxView(generics.ListAPIView):
 
     كل المهندسين يرون كل المحادثات؛ can_reply يحدد هل يرد الطالب.
     ?mine=true: المحادثات التي يملك الطالب حق الرد فيها فقط (عيادته، أو
-    بلا مهندس مسؤول). الترتيب: الأحدث رسالةً أولاً. ثلاثة استعلامات ثابتة
+    بلا مهندس مسؤول)، وللمدير أيضاً المحادثات التي كتب فيها. الترتيب: الأحدث رسالةً أولاً. ثلاثة استعلامات ثابتة
     لكل صفحة (العدّ + الصفحة + مهندسو العيادات) مهما زاد عدد المحادثات.
     """
 
@@ -191,15 +192,37 @@ class EngineerInboxView(generics.ListAPIView):
         )
         if self.request.query_params.get('mine') in ('true', '1'):
             # LEFT JOIN: يشمل الحالة بلا جهاز والجهاز بلا عيادة أيضاً
-            queryset = queryset.filter(
-                Q(device__clinic__responsible_engineers=self.request.user)
+            user = self.request.user
+            own = (
+                Q(device__clinic__responsible_engineers=user)
                 | Q(device__clinic__responsible_engineers__isnull=True)
             )
+            if is_engineer_manager(user):
+                # The manager may start one in any clinic. pk__in: the join above
+                # combined with another OR would repeat a case per engineer.
+                wrote = _technical_messages_of_case().filter(sender=user).order_by()
+                own = Q(pk__in=Case.objects.filter(own).values('pk')) | Exists(wrote)
+            queryset = queryset.filter(own)
         return queryset
 
 
+class LinkedPatientsView(generics.ListAPIView):
+    """Patients the engineer can start a technical conversation with, by name
+    (patients_linked_to). The first message goes to case-messages as usual."""
+
+    serializer_class = LinkedPatientSerializer
+    permission_classes = [permissions.IsAuthenticated, IsEngineer]
+
+    def get_queryset(self):
+        return (
+            patients_linked_to(self.request.user)
+            .select_related('patient', 'device__clinic', 'device__device_type')
+            .order_by('patient__first_name', 'patient__last_name', 'patient__username', 'pk')
+        )
+
+
 class CaseReplyRightsView(APIView):
-    """هل يستطيع المهندس الطالب الرد في القناة التقنية لهذه الحالة؟
+    """هل يستطيع المهندس الطالب الإرسال (رداً أو بدءاً) في القناة التقنية لهذه الحالة؟
 
     تستعملها شاشة المحادثة لإخفاء حقل الكتابة وعرض أسماء المسؤولين. الـ
     endpoint الفعلي للإرسال يفحص القاعدة نفسها ويرجع 403.
@@ -213,7 +236,7 @@ class CaseReplyRightsView(APIView):
         )
         return Response({
             'case': case.pk,
-            'can_reply': engineer_can_reply(request.user, case),
+            'can_reply': engineer_can_send(request.user, case),
             **engineer_fields(responsible_engineers_of(case)),
         })
 

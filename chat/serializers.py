@@ -96,6 +96,24 @@ def _display_name(user):
     return (user.get_full_name() or user.username) if user else None
 
 
+class LinkedPatientSerializer(serializers.ModelSerializer):
+    """A patient the engineer can message (LinkedPatientsView): one row per
+    active case, which is also the conversation to open."""
+
+    case = serializers.IntegerField(source='pk', read_only=True)
+    patient_name = serializers.SerializerMethodField()
+    device_serial = serializers.CharField(source='device.serial_number', default=None, read_only=True)
+    device_type_name = serializers.CharField(source='device.device_type.name', default=None, read_only=True)
+    clinic_name = serializers.CharField(source='device.clinic.name', default=None, read_only=True)
+
+    class Meta:
+        model = Case
+        fields = ['case', 'patient_name', 'device_serial', 'device_type_name', 'clinic_name']
+
+    def get_patient_name(self, obj):
+        return _display_name(obj.patient)
+
+
 class EngineerInboxRowSerializer(serializers.ModelSerializer):
     """صف في صندوق رسائل المهندس — الحقول المشتقة تأتي من annotations
     و select_related و prefetch_related في EngineerInboxView (لا استعلامات

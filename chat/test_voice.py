@@ -127,6 +127,10 @@ class VoicePermissionTests(VoiceStorageMixin, CareWorldMixin, APITestCase):
         self.assertEqual(voice.status_code, expected, voice.data)
 
     def test_allowed_senders(self, _notify):
+        # Without a supervising engineer any engineer may reply, not start
+        ChatMessage.objects.create(
+            case=self.case_2, sender=self.patient_2, text="help", inquiry_type=InquiryType.TECHNICAL
+        )
         T, M = InquiryType.TECHNICAL, InquiryType.MEDICAL
         for user, case, channel in [
             (self.patient_1, self.case_1, M),

@@ -31,6 +31,7 @@ import 'package:axon/features/engineer/screens/add_device_type_dialog.dart';
 import 'package:axon/features/engineer/screens/device_details_screen.dart';
 import 'package:axon/features/engineer/screens/engineer_home_screen.dart';
 import 'package:axon/features/engineer/screens/engineer_patient_details_screen.dart';
+import 'package:axon/features/engineer/screens/new_message_screen.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:axon/features/patient/patient_providers.dart';
 import 'package:axon/features/patient/screens/log_attack_dialog.dart';
@@ -199,6 +200,18 @@ class _FakeChatRepository extends ChatRepository {
   @override
   Future<InboxPage> getEngineerInbox({required int page, required bool mine}) async =>
       InboxPage([_conversation], false);
+  @override
+  Future<ReplyRights> getReplyRights(int caseId) async => const ReplyRights(canReply: true);
+  @override
+  Future<List<LinkedPatientModel>> getLinkedPatients() async => const [
+        LinkedPatientModel(
+          caseId: 7,
+          patientName: 'Abdulrahman Mohammed Al-Husseini',
+          clinicName: 'Al-Kindy Teaching Hospital Neurology Clinic',
+          deviceSerial: 'SN-2026-000042',
+          deviceTypeName: 'Neurostimulator Model A',
+        ),
+      ];
 }
 
 List<Override> _common(UserRole role, CaseModel c, {bool migraine = true}) => [
@@ -391,6 +404,8 @@ void main() {
             expect(find.textContaining(marker), findsWidgets, reason: 'tab "$tab" did not open');
           }));
     }
+    testWidgets('new message', (t) => _audit(t, 'engineer new message', const NewMessageScreen(),
+        _common(UserRole.engineer, migraine)));
     testWidgets('patient details', (t) => _audit(t, 'engineer patient details',
         EngineerPatientDetailsScreen(caseModel: epilepsy), _common(UserRole.engineer, epilepsy, migraine: false)));
     testWidgets('device details', (t) => _audit(t, 'device details',

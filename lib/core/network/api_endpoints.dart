@@ -49,6 +49,8 @@ class ApiEndpoints {
   static const String chatUnreadCount = '$api/chat/unread-count/';
   static String caseReplyRights(int caseId) => '$api/chat/cases/$caseId/reply-rights/';
   static const String engineerInbox = '$api/chat/engineer/inbox/';
+  /// Patients the engineer can start a conversation with
+  static const String engineerLinkedPatients = '$api/chat/engineer/patients/';
 
   // Doctors & engineers discussion room
   static const String roomMessages = '$api/chat/room/messages/';

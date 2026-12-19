@@ -117,3 +117,9 @@ final engineerInboxProvider =
 final replyRightsProvider = FutureProvider.autoDispose.family<ReplyRights, int>((ref, caseId) {
   return ref.watch(chatRepositoryProvider).getReplyRights(caseId);
 });
+
+/// Patients the engineer can message first ("New message").
+final linkedPatientsProvider = FutureProvider.autoDispose<List<LinkedPatientModel>>((ref) {
+  ref.watch(authStateProvider);
+  return ref.watch(chatRepositoryProvider).getLinkedPatients();
+});

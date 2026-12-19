@@ -10,6 +10,7 @@ import '../../chat/data/engineer_conversation_model.dart';
 import '../../chat/logic/chat_notifier.dart';
 import '../../chat/logic/engineer_inbox_notifier.dart';
 import '../../doctor/models/case_model.dart';
+import 'new_message_screen.dart';
 
 /// فلتر صندوق الرسائل: true = "My clinics" (الافتراضي)، false = "All".
 /// خارج الـ widget حتى يبقى الاختيار عند التنقل بين التبويبات.
@@ -43,6 +44,17 @@ class MessagesTab extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _startConversation(context, ref),
+        backgroundColor: Colors.white.withValues(alpha: 0.18),
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+        ),
+        icon: const Icon(Icons.edit_outlined),
+        label: const Text('New message'),
+      ),
       body: Column(
         children: [
           Padding(
@@ -65,6 +77,16 @@ class MessagesTab extends ConsumerWidget {
     );
   }
 
+  Future<void> _startConversation(BuildContext context, WidgetRef ref) async {
+    final patient = await Navigator.of(context).push<LinkedPatientModel>(
+      MaterialPageRoute(builder: (_) => const NewMessageScreen()),
+    );
+    if (patient == null || !context.mounted) return;
+    await context.push('/engineer/chat/${patient.caseId}');
+    // The conversation is in the inbox once its first message was sent
+    if (context.mounted) ref.invalidate(engineerInboxProvider);
+  }
+
   Widget _buildBody(BuildContext context, WidgetRef ref, EngineerInboxState state, bool mine) {
     final notifier = ref.read(engineerInboxProvider(mine).notifier);
     if (state.isLoading && state.items.isEmpty) {
@@ -78,7 +100,7 @@ class MessagesTab extends ConsumerWidget {
         icon: Icons.forum_outlined,
         color: AppAccent.clinic,
         message: mine
-            ? 'No messages from patients in your clinics yet'
+            ? 'No messages with patients in your clinics yet — tap "New message" to start one'
             : 'No patient messages yet',
       );
     }
@@ -90,7 +112,8 @@ class MessagesTab extends ConsumerWidget {
       },
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+        // Room for the "New message" button below the last row
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 88),
         itemCount: state.items.length + (state.hasMore ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) {

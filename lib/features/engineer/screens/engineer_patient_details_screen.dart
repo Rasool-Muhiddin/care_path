@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/attacks/attack_repository.dart';
 import '../../../core/export/export_excel_button.dart';
@@ -10,6 +11,7 @@ import '../../../core/widgets/ltr_scope.dart';
 import '../../../core/widgets/session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
+import '../../chat/logic/engineer_inbox_notifier.dart';
 import '../../doctor/models/case_model.dart';
 import '../../visits/visit_repository.dart';
 import '../../visits/visits_entry_card.dart';
@@ -58,6 +60,9 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = caseModel;
     final sessionsAsync = ref.watch(engineerCaseSessionsProvider(c.id));
+    // Only for an engineer who may write to this patient (the server refuses others)
+    final canMessage = c.status != CaseStatus.closed &&
+        (ref.watch(replyRightsProvider(c.id)).valueOrNull?.canReply ?? false);
 
     return LtrScope(
       child: Scaffold(
@@ -67,7 +72,15 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
           elevation: 0,
           foregroundColor: Colors.white,
           title: const Text('Patient Details', style: TextStyle(color: Colors.white)),
-          actions: [ExportExcelButton(caseId: c.id, caseCreatedAt: c.createdAt)],
+          actions: [
+            ExportExcelButton(caseId: c.id, caseCreatedAt: c.createdAt),
+            if (canMessage)
+              IconButton(
+                icon: const Icon(Icons.chat_bubble_outline, color: Colors.white),
+                tooltip: 'Message patient',
+                onPressed: () => context.push('/engineer/chat/${c.id}'),
+              ),
+          ],
         ),
         body: AppGradientBackground(
           child: SafeArea(

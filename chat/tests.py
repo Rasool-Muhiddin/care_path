@@ -6,6 +6,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import UserRole
+from cases.models import Case, CaseStatus
 from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, Device
 
@@ -291,6 +292,9 @@ class EngineerReplyRightsTests(CareWorldMixin, APITestCase):
         self.assertTrue(self.client_for(self.manager).get(url).data["can_reply"])
 
     def test_clinic_without_engineer_lets_any_engineer_reply(self, _notify):
+        ChatMessage.objects.create(
+            case=self.case_2, sender=self.patient_2, text="help", inquiry_type=InquiryType.TECHNICAL
+        )
         for user in (self.engineer, self.engineer_b):
             self.assertEqual(self.send(user, self.case_2).status_code, status.HTTP_201_CREATED)
 
@@ -348,6 +352,98 @@ class EngineerReplyRightsTests(CareWorldMixin, APITestCase):
         self.assertEqual(self.client_for(self.doctor_a).get(url).status_code, status.HTTP_403_FORBIDDEN)
 
 
+@mock.patch("chat.views.notify_in_background")
+class EngineerStartsConversationTests(CareWorldMixin, APITestCase):
+    """An engineer writes first: only to patients of the clinics they supervise
+    (the manager: to anyone)."""
+
+    PATIENTS = "/api/chat/engineer/patients/"
+    INBOX = "/api/chat/engineer/inbox/"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.engineer_b = make_user("engineer_b", UserRole.ENGINEER)
+        cls.clinic_a = make_clinic("Clinic A", cls.engineer, cls.engineer_b)
+        cls.clinic_b = make_clinic("Clinic B", cls.engineer_b)
+        Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_a)
+        Device.objects.filter(pk=cls.device_2.pk).update(clinic=cls.clinic_b)
+        # orphan_case: no device, so no supervising engineer
+
+    def send(self, user, case, inquiry_type="technical"):
+        return self.client_for(user).post(
+            messages_url(case), {"text": "hello", "inquiry_type": inquiry_type}, format="json"
+        )
+
+    def linked(self, user):
+        response = self.client_for(user).get(self.PATIENTS)
+        self.assertEqual(response.status_code, 200)
+        return [r["case"] for r in response.data["results"]]
+
+    def test_linked_patients_per_engineer(self, _notify):
+        self.assertEqual(self.linked(self.engineer), [self.case_1.pk])
+        self.assertEqual(self.linked(self.engineer_b), [self.case_1.pk, self.case_2.pk])
+        self.assertEqual(self.linked(self.manager), [self.case_1.pk, self.case_2.pk, self.orphan_case.pk])
+        row = self.client_for(self.engineer).get(self.PATIENTS).data["results"][0]
+        self.assertEqual(dict(row), {
+            "case": self.case_1.pk, "patient_name": "patient_1", "device_serial": "SN-1",
+            "device_type_name": None, "clinic_name": "Clinic A",
+        })
+        Case.objects.filter(pk=self.case_1.pk).update(status=CaseStatus.CLOSED)
+        self.assertEqual(self.linked(self.engineer), [])
+        self.assertNotIn(self.case_1.pk, self.linked(self.manager))
+
+    def test_linked_patients_for_engineers_only(self, _notify):
+        for user in (self.doctor_a, self.patient_1, self.no_role):
+            self.assertEqual(self.client_for(user).get(self.PATIENTS).status_code, 403, user.username)
+        self.assertEqual(self.client_for().get(self.PATIENTS).status_code, 401)
+
+    def test_linked_patients_query_count(self, _notify):
+        with self.assertNumQueries(2):  # COUNT + page
+            self.client_for(self.manager).get(self.PATIENTS)
+
+    def test_linked_engineer_starts_and_patient_sees_it(self, notify):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.send(self.engineer, self.case_1)
+        self.assertEqual(response.status_code, 201, response.data)
+        notify.assert_called_once_with(response.data["id"])
+        patient = self.client_for(self.patient_1)
+        self.assertEqual(patient.get("/api/chat/unread-count/").data["by_case"], {self.case_1.pk: 1})
+        rows = patient.get(messages_url(self.case_1), {"inquiry_type": "technical"}).data
+        self.assertEqual([r["text"] for r in rows], ["hello"])
+
+    def test_conversation_appears_in_the_inbox(self, _notify):
+        self.send(self.engineer, self.case_1)
+        for user in (self.engineer, self.engineer_b):
+            rows = self.client_for(user).get(self.INBOX, {"mine": "true"}).data["results"]
+            self.assertEqual([(r["case"], r["last_message_text"], r["unread_count"]) for r in rows],
+                             [(self.case_1.pk, "hello", 0)])
+
+    def test_outside_own_clinics_is_forbidden(self, _notify):
+        for case in (self.case_2, self.orphan_case):
+            self.assertEqual(self.send(self.engineer, case).status_code, 403)
+            url = f"/api/chat/cases/{case.pk}/reply-rights/"
+            self.assertFalse(self.client_for(self.engineer).get(url).data["can_reply"])
+        Device.objects.filter(pk=self.device_2.pk).update(clinic=Clinic.objects.create(name="No engineer"))
+        self.assertEqual(self.send(self.engineer, self.case_2).status_code, 403)
+        self.assertFalse(ChatMessage.objects.exists())
+
+    def test_medical_channel_and_closed_case_stay_closed(self, _notify):
+        for user in (self.engineer, self.manager):
+            self.assertEqual(self.send(user, self.case_1, "medical").status_code, 403)
+        Case.objects.filter(pk=self.case_1.pk).update(status=CaseStatus.CLOSED)
+        self.assertEqual(self.send(self.engineer, self.case_1).status_code, 403)
+        self.assertFalse(ChatMessage.objects.exists())
+
+    def test_manager_starts_anywhere_and_finds_it_under_mine(self, _notify):
+        for case in (self.case_1, self.orphan_case):
+            self.assertEqual(self.send(self.manager, case).status_code, 201)
+        self.send(self.engineer_b, self.case_2)  # not the manager's
+        rows = self.client_for(self.manager).get(self.INBOX, {"mine": "true"}).data["results"]
+        # One row each, although Clinic A has two engineers
+        self.assertEqual([r["case"] for r in rows], [self.orphan_case.pk, self.case_1.pk])
+
+
 class TechnicalPushRecipientsTests(CareWorldMixin, APITestCase):
     """إشعار رسالة المريض التقنية: للمهندس المسؤول فقط، وبلا مسؤول لكل المهندسين."""
 
@@ -358,9 +454,9 @@ class TechnicalPushRecipientsTests(CareWorldMixin, APITestCase):
         cls.clinic_a = make_clinic("Clinic A", cls.engineer)
         Device.objects.filter(pk=cls.device_1.pk).update(clinic=cls.clinic_a)
 
-    def recipients_for(self, case):
+    def recipients_for(self, case, sender=None):
         message = ChatMessage.objects.create(
-            case=case, sender=case.patient, text="x", inquiry_type=InquiryType.TECHNICAL
+            case=case, sender=sender or case.patient, text="x", inquiry_type=InquiryType.TECHNICAL
         )
         with mock.patch("notifications.services.send_push_to_users") as send_push:
             with mock.patch("chat.notifications.connection"):
@@ -374,6 +470,12 @@ class TechnicalPushRecipientsTests(CareWorldMixin, APITestCase):
     def test_patient_message_goes_to_all_engineers_of_the_clinic(self):
         self.clinic_a.set_engineers([self.engineer, self.engineer_b])
         self.assertEqual(self.recipients_for(self.case_1), {self.engineer, self.engineer_b})
+
+    def test_engineer_message_goes_to_the_patient_and_the_other_engineers(self):
+        self.assertEqual(self.recipients_for(self.case_1, self.engineer), {self.patient_1})
+        self.assertEqual(self.recipients_for(self.case_1, self.manager), {self.patient_1, self.engineer})
+        self.clinic_a.set_engineers([self.engineer, self.engineer_b])
+        self.assertEqual(self.recipients_for(self.case_1, self.engineer), {self.patient_1, self.engineer_b})
 
     def test_without_responsible_engineer_all_engineers_are_notified(self):
         self.assertEqual(self.recipients_for(self.case_2), {self.engineer, self.engineer_b, self.manager})

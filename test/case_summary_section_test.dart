@@ -86,17 +86,25 @@ void main() {
     }
   });
 
-  testWidgets('project staff on every case: Arabic right to left, aligned with the other values', (tester) async {
+  testWidgets('project manager on every case: Arabic right to left, aligned with the other values', (tester) async {
     for (final diagnosis in DiagnosisType.values) {
       await _pump(tester, _case(diagnosis));
-      expect(find.text('Project Manager'), findsOneWidget);
-      expect(find.text('App Developer'), findsOneWidget);
-      for (final name in [projectManagerName, appDeveloperName]) {
-        final text = tester.widget<Text>(find.text(name));
-        expect(text.textDirection, TextDirection.rtl);
-        expect(text.textAlign, TextAlign.left);
-        expect(tester.getTopLeft(find.text(name)).dx, tester.getTopLeft(find.text('Baghdad Clinic')).dx);
-      }
+      expect(find.text('App Developer'), findsNothing);
+      final name = find.text(projectManagerName);
+      final text = tester.widget<Text>(name);
+      expect(text.textDirection, TextDirection.rtl);
+      expect(text.textAlign, TextAlign.left);
+      expect(tester.getTopLeft(name).dx, tester.getTopLeft(find.text('Baghdad Clinic')).dx);
     }
+  });
+
+  testWidgets('General Information: project manager first, then doctor, then the rest', (tester) async {
+    await _pump(tester, _case(DiagnosisType.migraine));
+    const labels = [
+      'General Information', 'Project Manager', 'Doctor', 'Status', 'Supervising Engineer', 'Treatment start',
+      'Sessions completed', 'Treatment plan', 'Device', 'Device serial number', 'Clinic', 'Last updated',
+    ];
+    final tops = [for (final label in labels) tester.getTopLeft(find.text(label)).dy];
+    expect(tops, [...tops]..sort());
   });
 }

@@ -26,8 +26,8 @@ class _Txt {
 
 /// Full case information for the doctor and the engineer (English, LTR),
 /// split into "Before treatment" (the patient's condition at registration
-/// — the baseline) and "General Information" (treatment, device and project
-/// staff). Every rate or duration field is labelled "Average". Logged attacks
+/// — the baseline) and "General Information" (project manager, treatment
+/// and device). Every rate or duration field is labelled "Average". Logged attacks
 /// are in the Attacks section of the case screen (AttackSummaryCard).
 ///
 /// Treatment starts when the case is created (no separate start event).
@@ -81,8 +81,9 @@ class CaseSummarySection extends StatelessWidget {
           title: 'General Information',
           caption: 'Since the case was created — treatment starts on that day.',
           children: [
-            _Row('Status', c.status.label),
+            const _Row('Project Manager', projectManagerName),
             _Row('Doctor', _orDash(c.doctorName)),
+            _Row('Status', c.status.label),
             _Row(supervisingEngineersLabel(c.engineerNames), supervisingEngineersText(c.engineerNames)),
             _Row('Treatment start', _date(c.createdAt)),
             _Row('Sessions completed', sessionsValue),
@@ -90,8 +91,6 @@ class CaseSummarySection extends StatelessWidget {
             _Row('Device', _orDash(c.deviceTypeName)),
             _Row('Device serial number', _orDash(c.deviceSerialNumber)),
             _Row('Clinic', _orDash(c.clinicName)),
-            const _Row('Project Manager', projectManagerName),
-            const _Row('App Developer', appDeveloperName),
             _Row('Last updated', _date(c.updatedAt)),
           ],
         ),

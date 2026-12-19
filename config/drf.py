@@ -6,12 +6,13 @@
 - AtomicSaveMixin: يحفظ داخل transaction.atomic حتى يُلغى الـ savepoint
   عند IntegrityError وتبقى بقية الطلب (والاختبارات) سليمة.
 - DefaultPagination: ترقيم صفحات افتراضي لكل القوائم.
-- int_query_param / uuid_query_param: قراءة معاملات الفلترة (?case=,
-  ?device=, ...) مع إرجاع 400 عند قيمة غير صالحة بدل 500.
+- int_query_param / uuid_query_param / date_query_param: قراءة معاملات
+  الفلترة (?case=, ?device=, ?date=, ...) مع إرجاع 400 عند قيمة غير صالحة بدل 500.
 """
 
 import logging
 import uuid
+from datetime import date
 
 from django.db import IntegrityError, transaction
 from rest_framework import status
@@ -96,3 +97,14 @@ def uuid_query_param(request, name):
         return uuid.UUID(raw)
     except ValueError:
         raise ValidationError({name: "معرّف غير صالح."})
+
+
+def date_query_param(request, name):
+    """?name=YYYY-MM-DD as a date, None when not sent; 400 if invalid."""
+    raw = request.query_params.get(name)
+    if raw in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValidationError({name: "Invalid date. Use YYYY-MM-DD."})

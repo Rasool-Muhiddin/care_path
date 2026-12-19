@@ -14,7 +14,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User, UserRole
 from app_updates.models import AppVersion
-from cases.models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
+from cases.models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit
 from chat.models import ChatMessage, DiscussionMessage, DiscussionReadState
 from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, DeviceType
@@ -45,6 +45,7 @@ class AdminWorldMixin(CareWorldMixin):
             severity=5, took_medication=True,
         )
         cls.confirmation = AttackLogConfirmation.objects.create(case=cls.case_1, had_unlogged=False)
+        cls.visit = CaseVisit.objects.create(case=cls.case_1, created_by=cls.doctor_a, side_effects="None")
         cls.chat = ChatMessage.objects.create(case=cls.case_1, sender=cls.patient_1, text="hello doctor")
         cls.room = DiscussionMessage.objects.create(sender=cls.doctor_a, text="room text")
         cls.read_state = DiscussionReadState.objects.create(user=cls.doctor_a, last_read_id=1)
@@ -70,7 +71,7 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
     def test_changelists_and_change_pages_load(self):
         objects = [
             self.patient_1, self.doctor_a, self.engineer, self.case_1, self.orphan_case, self.session_1,
-            self.attack, self.confirmation, self.chat, self.room, self.read_state, self.version, self.push,
+            self.attack, self.confirmation, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.read_state, self.version, self.push,
             self.clinic, self.dtype, self.device_1, self.device_free,
         ]
         for obj in objects:
@@ -99,7 +100,7 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
         self.assertContains(listing, "\u00b5A")
 
     def test_add_pages_load(self):
-        for model in (Case, TreatmentSession, AttackEvent, User, Clinic, DeviceType, type(self.device_1), AppVersion):
+        for model in (Case, CaseVisit, TreatmentSession, AttackEvent, User, Clinic, DeviceType, type(self.device_1), AppVersion):
             url = reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_add")
             self.assertEqual(self.client.get(url).status_code, 200, model.__name__)
 
@@ -266,7 +267,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(one.status_code, 200)
         self.assertIn("axon_patient_1_", one["Content-Disposition"])
         wb = load_workbook(io.BytesIO(one.content))
-        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Comparison"])
+        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Visits", "Comparison"])
 
         many = self.act(Case, "export_case_excel", [self.case_1, self.case_2])
         self.assertEqual(many["Content-Type"], "application/zip")

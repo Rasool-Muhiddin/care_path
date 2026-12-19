@@ -17,6 +17,7 @@ from .models import (
     AttackLogConfirmation,
     Case,
     CaseStatus,
+    CaseVisit,
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
     SeizureType,
@@ -340,4 +341,53 @@ class AttackLogConfirmationSerializer(serializers.ModelSerializer):
             case=case, confirmed_at__date=timezone.localdate()
         ).exists():
             raise serializers.ValidationError("تم التأكيد اليوم بالفعل.")
+        return attrs
+
+
+class CaseVisitSerializer(serializers.ModelSerializer):
+    """
+    One clinic visit, written by the case's doctor (CaseVisitViewSet).
+    visit_number and created_by are set by the server; the case cannot be
+    changed afterwards. can_edit: the requesting doctor created this visit.
+    """
+
+    created_by_name = serializers.CharField(read_only=True)
+    can_edit = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CaseVisit
+        fields = [
+            "id",
+            "case",
+            "visit_number",
+            "visit_date",
+            *CaseVisit.TEXT_FIELDS,
+            "created_by",
+            "created_by_name",
+            "can_edit",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "visit_number", "created_by", "created_at", "updated_at"]
+
+    def get_can_edit(self, obj):
+        user = self.context["request"].user
+        return user.role == UserRole.DOCTOR and obj.created_by_id == user.pk
+
+    def validate_case(self, case):
+        if self.instance is not None and case != self.instance.case:
+            raise serializers.ValidationError("A visit cannot be moved to another case.")
+        if case.doctor_id != self.context["request"].user.pk:
+            raise serializers.ValidationError("You can only record visits for your own cases.")
+        return case
+
+    def validate_visit_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError(CaseVisit.FUTURE_MESSAGE)
+        return value
+
+    def validate(self, attrs):
+        # attrs are already trimmed; a partial update keeps the stored texts
+        if not any(attrs.get(f, getattr(self.instance, f, "")) for f in CaseVisit.TEXT_FIELDS):
+            raise serializers.ValidationError(CaseVisit.EMPTY_MESSAGE)
         return attrs

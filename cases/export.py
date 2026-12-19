@@ -1,5 +1,5 @@
 """Excel (.xlsx) export of one case: patient & case details, sessions,
-attacks, and a weekly / monthly comparison with native Excel charts.
+attacks, clinic visits, and a weekly / monthly comparison with native Excel charts.
 
 Used by the API (CaseExportView: doctor for own cases, engineer for every
 case, never the patient) and by the Django admin ("Export case Excel file").
@@ -23,7 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from devices.models import engineers_of_device
 
-from .models import CaseStatus, DiagnosisType, SeizureType
+from .models import CaseStatus, CaseVisit, DiagnosisType, SeizureType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
 
@@ -99,9 +99,10 @@ def _widths(ws, widths):
         ws.column_dimensions[get_column_letter(col)].width = width
 
 
-def _table_sheet(wb, title, headers, widths, rows, formats):
+def _table_sheet(wb, title, headers, widths, rows, formats, wrap=()):
     """Sheet with a bold frozen header row, an auto filter and per-column
-    number formats ({column index (1-based): format})."""
+    number formats ({column index (1-based): format}). wrap: columns whose
+    long text wraps."""
     ws = wb.create_sheet(title)
     _header_row(ws, 1, headers)
     ws.freeze_panes = "A2"
@@ -109,8 +110,12 @@ def _table_sheet(wb, title, headers, widths, rows, formats):
     for r, values in enumerate(rows, start=2):
         for c, value in enumerate(values, start=1):
             cell = ws.cell(row=r, column=c, value=value)
+            if isinstance(value, str):
+                cell.data_type = "s"  # typed text starting with "=" is not a formula
             if c in formats and value is not None:
                 cell.number_format = formats[c]
+            if c in wrap:
+                cell.alignment = _WRAP
     last_row = max(len(rows) + 1, 1)
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
     return ws
@@ -175,7 +180,7 @@ def _comparison_rows(periods, sessions, attacks):
 # ---------------------------------------------------------------------------
 
 def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
-    """The workbook for [case], with sessions and attacks limited to the
+    """The workbook for [case], with sessions, attacks and visits limited to the
     inclusive local dates [date_from, date_to] (None = open-ended)."""
     start, end = _range_bounds(date_from, date_to)
     sessions = list(
@@ -184,6 +189,11 @@ def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     attacks = list(
         _filtered(case.attack_events.all(), "occurred_at", start, end).order_by("occurred_at", "id")
     )
+    visits = case.visits.select_related("created_by").order_by("visit_date", "visit_number")
+    if date_from:
+        visits = visits.filter(visit_date__gte=date_from)
+    if date_to:
+        visits = visits.filter(visit_date__lte=date_to)
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
 
     wb = Workbook()
@@ -191,6 +201,7 @@ def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to)
     _sessions_sheet(wb, sessions)
     _attacks_sheet(wb, attacks, is_migraine)
+    _visits_sheet(wb, visits)
     _comparison_sheet(wb, case, sessions, attacks, date_from, date_to)
     wb.properties.title = f"Axon case #{case.pk}"
     wb.properties.creator = "Axon"
@@ -382,6 +393,20 @@ def _attacks_sheet(wb, attacks, is_migraine):
     if is_migraine:
         formats[5] = "0"
     _table_sheet(wb, "Attacks", headers, widths, rows, formats)
+
+
+def _visits_sheet(wb, visits):
+    fields = CaseVisit.TEXT_FIELDS
+    headers = ["Visit number", "Visit date", "Doctor"]
+    headers += [CaseVisit._meta.get_field(f).verbose_name for f in fields]
+    rows = [
+        [v.visit_number, v.visit_date, v.created_by_name, *(getattr(v, f) or None for f in fields)]
+        for v in visits
+    ]
+    _table_sheet(
+        wb, "Visits", headers, [14, 14, 24, 40, 40, 40, 40], rows,
+        {1: "0", 2: DATE_FMT}, wrap=range(1, len(headers) + 1),
+    )
 
 
 _COMPARISON_HEADERS = [

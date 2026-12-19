@@ -1,9 +1,10 @@
+import re
 from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from devices.models import Device
@@ -371,3 +372,98 @@ class AttackLogConfirmation(models.Model):
 
     def __str__(self) -> str:
         return f"Attack-log confirmation for Case #{self.case_id} @ {self.confirmed_at:%Y-%m-%d}"
+
+
+# ---------------------------------------------------------------------------
+# Clinic visits (the doctor's update after each visit)
+# ---------------------------------------------------------------------------
+
+# Control characters (e.g. the vertical tab Word pastes as a line break) are
+# not allowed in an Excel cell; tab and line breaks are.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+class CaseVisit(models.Model):
+    """
+    What the doctor recorded after one clinic visit of a case, so progress can
+    be followed over several visits. Patients never see visits.
+
+    - visit_number: 1, 2, 3... per case, set on the first save and never
+      reused, even after a visit is deleted in the admin (CaseVisitCounter).
+    - At least one of TEXT_FIELDS is filled (clean / CaseVisitSerializer).
+    - "Latest" is the newest visit_date: a visit entered late for an earlier
+      day does not become the latest one.
+    """
+
+    TEXT_FIELDS = ("current_medications", "new_symptoms", "medical_condition_changes", "side_effects")
+    EMPTY_MESSAGE = "Fill in at least one of the four fields."
+    FUTURE_MESSAGE = "The visit date cannot be in the future."
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="visits")
+    visit_number = models.PositiveIntegerField(editable=False)
+    visit_date = models.DateField(default=timezone.localdate)
+    current_medications = models.TextField("Current Medications", blank=True)
+    new_symptoms = models.TextField("New Symptoms", blank=True)
+    medical_condition_changes = models.TextField("Changes in Medical Condition", blank=True)
+    side_effects = models.TextField("Side Effects", blank=True)
+    # NULL once the doctor's account is deleted; the visit stays with the case
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="case_visits_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-visit_date", "-visit_number"]
+        constraints = [
+            models.UniqueConstraint(fields=["case", "visit_number"], name="unique_visit_number_per_case"),
+        ]
+
+    @property
+    def created_by_name(self) -> str:
+        if self.created_by is None:
+            return "Deleted user"
+        return self.created_by.get_full_name() or self.created_by.username
+
+    def clean(self):
+        """CaseVisitSerializer's rules, for the Django admin."""
+        super().clean()
+        if self.visit_date and self.visit_date > timezone.localdate():
+            raise ValidationError({"visit_date": self.FUTURE_MESSAGE})
+        if not any((getattr(self, f) or "").strip() for f in self.TEXT_FIELDS):
+            raise ValidationError(self.EMPTY_MESSAGE)
+
+    def save(self, *args, **kwargs):
+        for field in self.TEXT_FIELDS:
+            setattr(self, field, _CONTROL_CHARACTERS.sub(" ", getattr(self, field) or "").strip())
+        if self.visit_number is not None:
+            return super().save(*args, **kwargs)
+        # One transaction: the counter row stays locked until the visit is
+        # saved, so simultaneous requests get different numbers.
+        with transaction.atomic():
+            self.visit_number = CaseVisitCounter.next_number(self.case_id)
+            return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"Visit #{self.visit_number} of Case #{self.case_id}"
+
+
+class CaseVisitCounter(models.Model):
+    """The last visit_number given out per case. A separate row rather than a
+    Case field: saving a Case writes all its fields and could put back an
+    older number."""
+
+    case = models.OneToOneField(Case, on_delete=models.CASCADE, related_name="visit_counter")
+    last_number = models.PositiveIntegerField(default=0)
+
+    @classmethod
+    def next_number(cls, case_id) -> int:
+        """Reserves the next number; call inside a transaction."""
+        counter, _ = cls.objects.select_for_update().get_or_create(case_id=case_id)
+        counter.last_number += 1
+        counter.save(update_fields=["last_number"])
+        return counter.last_number
+
+    def __str__(self) -> str:
+        return f"Case #{self.case_id}: last visit number {self.last_number}"

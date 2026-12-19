@@ -125,7 +125,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
 
     def test_sheets_and_headers(self):
         wb = self.workbook()
-        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Comparison"])
+        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Visits", "Comparison"])
         self.assertEqual(
             [c.value for c in wb["Sessions"][1]],
             ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],

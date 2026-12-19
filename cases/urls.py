@@ -6,6 +6,7 @@ from .views import (
     AttackLogConfirmationViewSet,
     CaseExportView,
     CaseViewSet,
+    CaseVisitViewSet,
 )
 
 router = DefaultRouter()
@@ -16,6 +17,7 @@ router.register(
     AttackLogConfirmationViewSet,
     basename="attack-log-confirmation",
 )
+router.register("case-visits", CaseVisitViewSet, basename="case-visit")
 
 urlpatterns = [
     # Before the router: Excel export of one case (doctor / engineer)

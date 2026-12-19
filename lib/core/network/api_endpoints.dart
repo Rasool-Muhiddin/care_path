@@ -30,6 +30,8 @@ class ApiEndpoints {
   static const String cases = '$api/cases/';
   static const String attackEvents = '$api/attack-events/';
   static const String attackLogConfirmations = '$api/attack-log-confirmations/';
+  /// Clinic visits (doctor: own cases, engineer: read-only, patient: none)
+  static const String caseVisits = '$api/case-visits/';
   /// Excel export of one case (doctor: own cases, engineer: all)
   static String caseExport(int caseId) => '$api/cases/$caseId/export.xlsx';
 

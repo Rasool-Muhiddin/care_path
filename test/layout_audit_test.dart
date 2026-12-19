@@ -37,6 +37,10 @@ import 'package:axon/features/patient/screens/log_attack_dialog.dart';
 import 'package:axon/features/patient/screens/patient_home_screen.dart';
 import 'package:axon/features/settings/info_pages.dart';
 import 'package:axon/features/settings/settings_screen.dart';
+import 'package:axon/features/visits/case_visit_model.dart';
+import 'package:axon/features/visits/visit_form_screen.dart';
+import 'package:axon/features/visits/visit_repository.dart';
+import 'package:axon/features/visits/visits_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -119,6 +123,20 @@ final _confirmations = [
 
 const _engineerNames = ['Mustafa Kareem', 'Abdulrahman Mohammed Al-Husseini', 'Zainab Abdulkareem'];
 
+final _visit = CaseVisitModel(
+  id: 1,
+  visitNumber: 12,
+  visitDate: baghdadToday(),
+  texts: const {
+    VisitField.currentMedications: 'Topiramate 50 mg twice daily, Sumatriptan as needed',
+    VisitField.newSymptoms: 'دوخة خفيفة بعد الجلسة، تزول خلال ساعة.',
+    VisitField.medicalConditionChanges: 'Fewer attacks than at the previous visit',
+    VisitField.sideEffects: '',
+  },
+  doctorName: 'Dr. Zainab Abdulkareem',
+  canEdit: true,
+);
+
 final _deviceJson = {
   'id': 'dev-1',
   'serial_number': 'SN-2026-000042',
@@ -186,6 +204,7 @@ class _FakeChatRepository extends ChatRepository {
 List<Override> _common(UserRole role, CaseModel c, {bool migraine = true}) => [
       authStateProvider.overrideWith(() => _FakeAuth(_signedIn(role))),
       unreadByCaseProvider.overrideWith((ref) => Stream.value({7: 2})),
+      caseVisitsProvider.overrideWith((ref, query) async => VisitPage(12, query.number == null ? [_visit] : const [])),
       caseAttacksProvider.overrideWith((ref, id) async => _attacks(migraine)),
       caseAttackConfirmationsProvider.overrideWith((ref, id) async => _confirmations),
       // doctor
@@ -312,6 +331,18 @@ void main() {
           await t.pumpAndSettle();
           expect(find.text('September'), findsOneWidget, reason: 'month picker did not open');
         }));
+    testWidgets('visits', (t) => _audit(t, 'visits', VisitsScreen(caseModel: migraine, canCreate: true),
+        _common(UserRole.doctor, migraine)));
+    testWidgets('visits — not found', (t) => _audit(t, 'visits not found',
+        VisitsScreen(caseModel: migraine, canCreate: true), _common(UserRole.doctor, migraine),
+        interact: (t) async {
+          await t.enterText(find.byType(TextField), '99');
+          await t.pump(const Duration(milliseconds: 500));
+          await t.pumpAndSettle();
+          expect(find.text('No visit found'), findsOneWidget);
+        }));
+    testWidgets('visit form', (t) => _audit(t, 'visit form', VisitFormScreen(caseId: 7, visit: _visit),
+        _common(UserRole.doctor, migraine)));
     testWidgets('add case', (t) => _audit(t, 'add case', const AddCaseScreen(), _common(UserRole.doctor, migraine)));
     testWidgets('add patient dialog', (t) => _audit(t, 'add patient dialog',
         _opener((context, ref) => showAddPatientDialog(context, ref)), _common(UserRole.doctor, migraine),

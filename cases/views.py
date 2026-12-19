@@ -8,13 +8,14 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.models import UserRole
 from accounts.permissions import (
+    IsDoctor,
     IsDoctorOrEngineer,
     IsDoctorOrEngineerManager,
     IsEngineerManager,
     IsPatient,
     IsPatientOrEngineerManager,
 )
-from config.drf import AtomicSaveMixin, int_query_param, uuid_query_param
+from config.drf import AtomicSaveMixin, date_query_param, int_query_param, uuid_query_param
 from devices.models import engineers_prefetch
 from .export import build_case_workbook_bytes, export_filename, parse_export_date
 from .models import (
@@ -22,12 +23,14 @@ from .models import (
     AttackEvent,
     AttackLogConfirmation,
     Case,
+    CaseVisit,
 )
 from .scoping import scope_by_case, scoped_cases
 from .serializers import (
     AttackEventSerializer,
     AttackLogConfirmationSerializer,
     CaseSerializer,
+    CaseVisitSerializer,
 )
 
 
@@ -164,6 +167,46 @@ class AttackLogConfirmationViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
         if case_id is not None:
             queryset = queryset.filter(case_id=case_id)
         return queryset
+
+
+class CaseVisitViewSet(viewsets.ModelViewSet):
+    """
+    Clinic visits (the doctor's update after each visit), newest visit first.
+    - Doctor: reads the visits of their own cases, creates visits for them and
+      edits the ones they created themselves.
+    - Engineer (manager included): reads every visit.
+    - Patient and any other role: 403, no access at all.
+    - Nobody deletes from the API (superuser: Django admin).
+
+    Optional filters: ?case=<id>, ?visit_number=, ?date=YYYY-MM-DD, and the
+    inclusive range ?date_from= / ?date_to=.
+    """
+
+    serializer_class = CaseVisitSerializer
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+
+    def get_permissions(self):
+        writing = self.action in ["create", "update", "partial_update"]
+        return [permissions.IsAuthenticated(), IsDoctor() if writing else IsDoctorOrEngineer()]
+
+    def get_queryset(self):
+        queryset = scope_by_case(CaseVisit.objects.select_related("case", "created_by"), self.request.user)
+        filters = {
+            "case_id": int_query_param(self.request, "case"),
+            "visit_number": int_query_param(self.request, "visit_number"),
+            "visit_date": date_query_param(self.request, "date"),
+            "visit_date__gte": date_query_param(self.request, "date_from"),
+            "visit_date__lte": date_query_param(self.request, "date_to"),
+        }
+        return queryset.filter(**{k: v for k, v in filters.items() if v is not None})
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        if serializer.instance.created_by_id != self.request.user.pk:
+            raise PermissionDenied("You can only edit visits you created.")
+        serializer.save()
 
 
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

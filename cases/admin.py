@@ -14,7 +14,7 @@ from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
 from .export import build_case_workbook_bytes, export_filename
-from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
+from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter
 
 
 class SessionInline(admin.TabularInline):
@@ -229,3 +229,48 @@ class AttackLogConfirmationAdmin(ExportActionsMixin, admin.ModelAdmin):
     autocomplete_fields = ("case",)
     readonly_fields = ("confirmed_at",)
     list_select_related = ("case__patient",)
+
+
+@admin.register(CaseVisit)
+class CaseVisitAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    list_display = ("id", "case", "visit_number", "visit_date", "created_by", "updated_at")
+    list_filter = (
+        "visit_date",
+        ("created_by", admin.RelatedOnlyFieldListFilter),
+        ("case", admin.RelatedOnlyFieldListFilter),
+    )
+    search_fields = (
+        "=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name",
+        *CaseVisit.TEXT_FIELDS,
+    )
+    date_hierarchy = "visit_date"
+    ordering = ("-visit_date", "-id")
+    autocomplete_fields = ("case", "created_by")
+    list_select_related = ("case__patient", "created_by")
+    fields = ("case", "visit_number", "visit_date", *CaseVisit.TEXT_FIELDS, "created_by", "created_at", "updated_at")
+
+    def get_readonly_fields(self, request, obj=None):
+        # The number belongs to its case, so a saved visit stays there
+        return ("visit_number", "created_at", "updated_at") + (("case",) if obj else ())
+
+    def save_model(self, request, obj, form, change):
+        if not change and obj.created_by is None:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(CaseVisitCounter)
+class CaseVisitCounterAdmin(admin.ModelAdmin):
+    """Internal numbering; kept off the admin index and read-only."""
+
+    list_display = ("case", "last_number")
+    list_select_related = ("case__patient",)
+
+    def has_module_permission(self, request):
+        return False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

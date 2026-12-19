@@ -11,6 +11,7 @@ import '../../../core/widgets/session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../chat/logic/chat_notifier.dart';
+import '../../visits/visits_entry_card.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import 'edit_case_sheet.dart';
@@ -154,6 +155,8 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                   c.patientName.isNotEmpty ? c.patientName : 'Patient #${c.patientId}',
                   style: AppText.headline,
                 ),
+                const SizedBox(height: 12),
+                VisitsEntryCard(caseModel: c, canCreate: true),
                 const SizedBox(height: 12),
                 // --- Quick stats: days since registration & sessions
                 // recorded, shown prominently at the top so the doctor sees

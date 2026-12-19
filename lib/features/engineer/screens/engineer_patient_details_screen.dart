@@ -11,6 +11,8 @@ import '../../../core/widgets/session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../doctor/models/case_model.dart';
+import '../../visits/visit_repository.dart';
+import '../../visits/visits_entry_card.dart';
 import '../engineer_providers.dart';
 
 /// Accent palette — mirrors the one used in OverviewTab so a patient's
@@ -44,9 +46,11 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(engineerCaseSessionsProvider(caseModel.id));
     ref.invalidate(caseAttacksProvider(caseModel.id));
+    ref.invalidate(caseVisitsProvider);
     await Future.wait([
       ref.read(engineerCaseSessionsProvider(caseModel.id).future),
       ref.read(caseAttacksProvider(caseModel.id).future),
+      ref.read(caseVisitsProvider(latestVisitQuery(caseModel.id)).future),
     ]);
   }
 
@@ -80,6 +84,8 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                     c.patientName.isNotEmpty ? c.patientName : 'Patient #${c.patientId}',
                     style: AppText.headline,
                   ),
+                  const SizedBox(height: 12),
+                  VisitsEntryCard(caseModel: c, canCreate: false),
                   const SizedBox(height: 12),
                   Row(
                     children: [

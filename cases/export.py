@@ -1,5 +1,5 @@
 """Excel (.xlsx) export of one case: patient & case details, sessions,
-attacks, clinic visits, and a weekly / monthly comparison with native Excel charts.
+attacks, a daily summary, clinic visits, and a weekly / monthly comparison with native Excel charts.
 
 Used by the API (CaseExportView: doctor for own cases, engineer for every
 case, never the patient) and by the Django admin ("Export case Excel file").
@@ -13,6 +13,7 @@ when it was entered more than 24 h after it happened, matching the app
 
 import io
 import re
+from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from django.utils import timezone
@@ -201,6 +202,7 @@ def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to)
     _sessions_sheet(wb, sessions)
     _attacks_sheet(wb, attacks, is_migraine)
+    _daily_summary_sheet(wb, sessions, attacks)
     _visits_sheet(wb, visits)
     _comparison_sheet(wb, case, sessions, attacks, date_from, date_to)
     wb.properties.title = f"Axon case #{case.pk}"
@@ -393,6 +395,30 @@ def _attacks_sheet(wb, attacks, is_migraine):
     if is_migraine:
         formats[5] = "0"
     _table_sheet(wb, "Attacks", headers, widths, rows, formats)
+
+
+def _daily_summary_sheet(wb, sessions, attacks):
+    """One row per local day with a session or at least one attack (counted on
+    the day it happened). The current is that of the day's latest session, as
+    in the app's calendar."""
+    session_by_day = {timezone.localdate(s.session_date): s for s in sessions}  # sorted: latest wins
+    attack_counts = Counter(timezone.localdate(a.occurred_at) for a in attacks)
+    rows = []
+    for day in sorted(session_by_day.keys() | attack_counts.keys()):
+        session = session_by_day.get(day)
+        rows.append([
+            day,
+            "Yes" if session else "No",
+            _current(session.stimulation_current) if session else None,
+            attack_counts[day],
+        ])
+    _table_sheet(
+        wb, "Daily Summary",
+        ["Date", "Session", "Stimulation current (µA)", "Number of attacks"],
+        [14, 10, 26, 20],
+        rows,
+        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0"},
+    )
 
 
 def _visits_sheet(wb, visits):

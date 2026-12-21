@@ -267,7 +267,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(one.status_code, 200)
         self.assertIn("axon_patient_1_", one["Content-Disposition"])
         wb = load_workbook(io.BytesIO(one.content))
-        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Visits", "Comparison"])
+        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Daily Summary", "Visits", "Comparison"])
 
         many = self.act(Case, "export_case_excel", [self.case_1, self.case_2])
         self.assertEqual(many["Content-Type"], "application/zip")

@@ -125,7 +125,10 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
 
     def test_sheets_and_headers(self):
         wb = self.workbook()
-        self.assertEqual(wb.sheetnames, ["Patient & Case", "Sessions", "Attacks", "Visits", "Comparison"])
+        self.assertEqual(
+            wb.sheetnames,
+            ["Patient & Case", "Sessions", "Attacks", "Daily Summary", "Visits", "Comparison"],
+        )
         self.assertEqual(
             [c.value for c in wb["Sessions"][1]],
             ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],
@@ -135,7 +138,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
             ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
              "Severity (1–10)", "Medication taken", "Logged late (>24 h)", "Logged at"],
         )
-        for name in ("Sessions", "Attacks"):
+        for name in ("Sessions", "Attacks", "Daily Summary"):
             self.assertEqual(wb[name].freeze_panes, "A2")
             self.assertTrue(wb[name]["A1"].font.bold)
 
@@ -208,6 +211,44 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         wb = self.workbook("?from=2026-11-01&to=2026-11-30")
         self.assertEqual(len(self.column(wb["Sessions"], "Date")), 1)
         self.assertEqual(len(self.column(wb["Attacks"], "Date & time")), 1)
+
+    def daily_rows(self, query=""):
+        ws = self.workbook(query)["Daily Summary"]
+        return [(r[0].date().isoformat(), *r[1:]) for r in ws.iter_rows(min_row=2, values_only=True)]
+
+    def test_daily_summary(self):
+        # Same day as the 12 Oct session: one attack at 00:30 Baghdad time (still
+        # the 11th in UTC) and one logged days later
+        for hh, mm in ((0, 30), (23, 30)):
+            AttackEvent.objects.create(
+                case=self.case_1, occurred_at=aware(2026, 10, 12, hh, mm), duration_seconds=600,
+                severity=5, took_medication=False,
+            )
+        self.assertEqual(self.daily_rows(), [
+            ("2026-10-05", "Yes", 1.5, 0),
+            ("2026-10-06", "No", None, 1),
+            ("2026-10-12", "Yes", 1000, 2),
+            ("2026-10-20", "Yes", 12345.67, 0),
+            ("2026-11-03", "Yes", None, 0),
+            ("2026-11-04", "No", None, 1),  # logged on the 7th
+        ])
+        ws = self.workbook()["Daily Summary"]
+        self.assertEqual(
+            [c.value for c in ws[1]],
+            ["Date", "Session", "Stimulation current (µA)", "Number of attacks"],
+        )
+        self.assertEqual(
+            (ws["A2"].number_format, ws["C2"].number_format, ws["D2"].number_format),
+            ("yyyy-mm-dd", "0.00", "0"),
+        )
+        self.assertEqual(ws.auto_filter.ref, "A1:D7")
+
+    def test_daily_summary_respects_the_date_range(self):
+        self.assertEqual(self.daily_rows("?from=2026-10-06&to=2026-10-12"), [
+            ("2026-10-06", "No", None, 1),
+            ("2026-10-12", "Yes", 1000, 0),
+        ])
+        self.assertEqual(self.daily_rows("?from=2026-12-01&to=2026-12-02"), [])
 
     def test_comparison_tables_and_charts(self):
         ws = self.workbook("?from=2026-10-01&to=2026-11-30")["Comparison"]

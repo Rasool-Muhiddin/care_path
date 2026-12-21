@@ -12,6 +12,10 @@ const String stimulationCurrentUnit = '\u00B5A';
 const int stimulationCurrentDecimals = 2;
 const int stimulationCurrentMaxWholeDigits = 8;
 
+/// Below this the patient is asked to confirm: real values are in the
+/// thousands of µA, and "2.1" usually means 2100. Never blocks the value.
+const double stimulationCurrentLowWarning = 100;
+
 /// Arabic-Indic (٠-٩) and Extended/Persian (۰-۹) digits to ASCII, and the
 /// Arabic decimal separator (٫), comma and Arabic comma (،) to ".".
 String normalizeDecimalInput(String input) {
@@ -54,6 +58,7 @@ class StimulationCurrentInput {
   final double? value;
   final String? error;
   bool get isValid => value != null;
+  bool get isSuspiciouslyLow => value != null && value! < stimulationCurrentLowWarning;
 
   /// The value as sent to the API ("1.5", "12.25")
   String get apiValue => formatStimulationCurrent(value);
@@ -65,7 +70,7 @@ class StimulationCurrentInput {
       return const StimulationCurrentInput._(null, 'يجب أن تكون القيمة أكبر من صفر');
     }
     if (!_complete.hasMatch(text)) {
-      return const StimulationCurrentInput._(null, 'أدخل رقماً صحيحاً، مثل 1.5 (رقمان عشريان كحد أقصى)');
+      return const StimulationCurrentInput._(null, 'أدخل رقماً صحيحاً، مثل 2100 (رقمان عشريان كحد أقصى)');
     }
     final value = double.parse(text.startsWith('.') ? '0$text' : text);
     if (value <= 0) {

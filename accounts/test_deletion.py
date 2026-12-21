@@ -127,6 +127,9 @@ class PrivacyPolicyPageTests(APITestCase):
         content = response.content.decode()
         self.assertIn("سياسة الخصوصية", content)
         self.assertIn("Privacy policy", content)
+        # Who can read and answer messages, in both languages
+        self.assertIn("4. الرسائل: من يستطيع قراءتها والرد عليها", content)
+        self.assertIn("4. Messages: who can read them and reply", content)
         self.assertIn("حذف الحساب", content)
         self.assertIn("Last updated", content)
         # لا اسم لأي جهة ناشرة/مطوّرة في السياسة

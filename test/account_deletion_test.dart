@@ -194,7 +194,7 @@ void main() {
     await tester.tap(find.text('سياسة الخصوصية'));
     await tester.pumpAndSettle();
     expect(find.textContaining('آخر تحديث:'), findsOneWidget);
-    expect(find.text('6. لا بيع ولا إعلانات'), findsOneWidget);
+    expect(find.text('7. لا بيع ولا إعلانات'), findsOneWidget);
     expect(find.textContaining('PLACEHOLDER'), findsNothing);
     expect(find.textContaining('Tera'), findsNothing);
     await tester.pageBack();

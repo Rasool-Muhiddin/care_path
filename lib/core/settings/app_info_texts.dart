@@ -1,3 +1,5 @@
+import 'project_credits.dart';
+
 /// قسم واحد من سياسة الخصوصية: عنوان ونص (الأسطر التي تبدأ بـ • نقاط).
 class PolicySection {
   const PolicySection(this.title, this.body);
@@ -8,20 +10,14 @@ class PolicySection {
 /// كل النصوص الثابتة لشاشة الإعدادات (سياسة الخصوصية، من نحن، التواصل،
 /// إخلاء المسؤولية الطبية) في مكان واحد حتى يسهل استبدالها لاحقاً.
 ///
-/// "من نحن" وبيانات التواصل نصوص مؤقتة (PLACEHOLDER): الجهة الناشرة للتطبيق
-/// لم تُعتمد بعد. سياسة الخصوصية نهائية ولا تذكر اسم أي جهة ناشرة أو مطوّرة
+/// المريض يرى النص العربي وباقي الأدوار النص الإنكليزي. سياسة الخصوصية لا تذكر اسم أي جهة ناشرة أو مطوّرة
 /// عمداً — نفس النص في accounts/templates/accounts/privacy_policy.html.
 class AppInfoTexts {
   AppInfoTexts._();
 
-  static const appName = 'Axon';
-
   /// الرابط العام لسياسة الخصوصية (مطلوب في متجري Google Play وApp Store)،
   /// يقدّمه Django من accounts/templates/accounts/privacy_policy.html
   static const privacyPolicyUrl = 'https://axon.tera-software1.com/privacy/';
-
-  static const developerName = 'Tera';
-  static const developerUrl = 'https://tera-software1.com';
 
   /// غيّره مع أي تعديل على نص السياسة (هنا وفي صفحة الويب)
   static const privacyLastUpdatedAr = 'آخر تحديث: 24 تشرين الأول 2026';
@@ -97,23 +93,48 @@ Your data is not used for any other purpose.'''),
     PolicySection('7. Changes to this policy', '''We may update this policy when the app or legal requirements change. The date of the last update is shown at the top of this page, and we will tell you in the app about any significant change. Continuing to use the app after an update means you accept the updated policy.'''),
   ];
 
-  // TODO(publisher): استبدل وصف التطبيق واسم الجهة الناشرة بالنص النهائي.
-  static const aboutDescriptionAr = '''[نص مؤقت — PLACEHOLDER]
+  // ---- About us: Arabic for patients, English for everyone else
+  static const aboutTitleAr = 'عن Axon';
+  static const aboutAr = '''Axon تطبيق لمتابعة المرضى الذين يستخدمون أجهزة التحفيز العلاجية لحالات الصرع والشقيقة. يربط التطبيق بين المريض والطبيب المعالج والفريق الهندسي في مكان واحد، لتسهيل تسجيل الجلسات والنوبات، ومتابعة تطور الحالة بمرور الوقت، والتواصل بشكل مباشر وآمن.
 
-Axon تطبيق يربط المريض والطبيب وفريق المهندسين حول الأجهزة العلاجية: متابعة الجلسات، تسجيل النوبات، والتواصل حول الحالة.''';
+Axon أداة للمتابعة والتواصل فقط، ولا يقدم تشخيصاً طبياً ولا يغني عن استشارة الطبيب.''';
+  static const teamTitleAr = 'فريق العمل';
+  static const teamAr = '''مدير المشروع: $projectManagerName
+تطوير التطبيق: م. رسول محيي الدين''';
 
-  // TODO(publisher): اسم الجهة الناشرة غير معتمد بعد.
-  static const publisherAr = '[الجهة الناشرة — يُحدَّد لاحقاً]';
+  static const aboutTitleEn = 'About Axon';
+  static const aboutEn = '''Axon is a follow-up app for patients using therapeutic stimulation devices for epilepsy and migraine. It brings the patient, the treating doctor and the engineering team together in one place, making it easier to log sessions and attacks, track progress over time, and communicate directly and securely.
 
-  // TODO(publisher): استبدل بيانات التواصل والدعم ببيانات الجهة الناشرة الفعلية.
-  static const contactAr = '''[نص مؤقت — PLACEHOLDER]
+Axon is a follow-up and communication tool only. It does not provide medical diagnosis and does not replace a doctor's advice.''';
+  static const teamEn = '''Project Manager: Prof. Dr. Amir Farid Al-Bakri
+App Developer: Eng. Rasool Muhiddin''';
 
-للدعم والاستفسارات:
-• البريد الإلكتروني: [يُحدَّد لاحقاً]
-• الهاتف / واتساب: [يُحدَّد لاحقاً]
-• ساعات العمل: [يُحدَّد لاحقاً]
+  // ---- Contact & support (same language split)
+  static const supportWhatsAppDisplay = '07735088603';
+  static const supportWhatsAppInternational = '+9647735088603';
 
-للأسئلة الطبية تواصل مع طبيبك المعالج مباشرة.''';
+  /// wa.me takes the international number without "+"
+  static const supportWhatsAppUrl = 'https://wa.me/9647735088603';
+
+  static const contactAr = '''للأسئلة الطبية: راسل طبيبك المعالج من قسم المحادثة داخل التطبيق.
+
+لمشاكل الجهاز أو الجلسات: راسل الفريق الهندسي من محادثة المهندس داخل التطبيق.
+
+للمشاكل التقنية في التطبيق (تسجيل الدخول، التحديث، الإشعارات): واتساب''';
+  static const contactHoursAr = 'الدعم متاح على مدار 24 ساعة.';
+  static const contactEmergencyAr = '⚠️ التطبيق ليس مخصصاً للحالات الطارئة. في حال حدوث نوبة شديدة أو طويلة أو أي حالة طارئة، '
+      'اتصل بالإسعاف أو توجّه إلى أقرب مستشفى فوراً.';
+  static const whatsAppCopiedAr = 'تعذّر فتح واتساب. تم نسخ الرقم.';
+
+  static const contactEn = '''Medical questions: patients message their doctor in the in-app chat.
+
+Device or session issues: patients message the engineering team in the in-app engineer chat.
+
+App problems, for you or your patients (login, updates, notifications): WhatsApp''';
+  static const contactHoursEn = 'Support is available 24 hours a day.';
+  static const contactEmergencyEn = '⚠️ This app is not for emergencies. If a patient has a severe or prolonged seizure or '
+      'any other emergency, they should call an ambulance or go to the nearest hospital immediately.';
+  static const whatsAppCopiedEn = 'Could not open WhatsApp. The number was copied.';
 
   static const medicalDisclaimerEn =
       'Axon is for treatment management and communication only. It is not a diagnostic tool '

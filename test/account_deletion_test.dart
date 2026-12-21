@@ -202,15 +202,14 @@ void main() {
 
     await tester.tap(find.text('من نحن'));
     await tester.pumpAndSettle();
-    expect(find.text('Axon'), findsOneWidget);
-    expect(find.textContaining('Developed by Tera'), findsOneWidget);
-    expect(find.text('tera-software1.com'), findsOneWidget);
+    expect(find.text('عن Axon'), findsOneWidget);
+    expect(find.text('فريق العمل'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('التواصل والدعم'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('للدعم والاستفسارات'), findsOneWidget);
+    expect(find.textContaining('للأسئلة الطبية: راسل طبيبك المعالج'), findsOneWidget);
   });
 
   testWidgets('settings: log out signs out', (tester) async {

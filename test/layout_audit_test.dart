@@ -327,6 +327,9 @@ void main() {
     testWidgets('about us', (t) => _audit(t, 'patient about us',
         const AboutUsScreen(title: 'من نحن', direction: TextDirection.rtl), _common(UserRole.patient, migraine),
         arabic: true));
+    testWidgets('contact', (t) => _audit(t, 'patient contact',
+        const ContactScreen(title: 'التواصل والدعم', direction: TextDirection.rtl), _common(UserRole.patient, migraine),
+        arabic: true));
   });
 
   group('doctor', () {
@@ -419,6 +422,11 @@ void main() {
         interact: _tapOpen));
     testWidgets('settings', (t) => _audit(t, 'engineer settings',
         SettingsScreen(strings: SettingsStrings.en), _common(UserRole.engineer, migraine)));
+    testWidgets('about us', (t) => _audit(t, 'engineer about us',
+        const AboutUsScreen(title: 'About us', direction: TextDirection.ltr), _common(UserRole.engineer, migraine)));
+    testWidgets('contact', (t) => _audit(t, 'engineer contact',
+        const ContactScreen(title: 'Contact & support', direction: TextDirection.ltr),
+        _common(UserRole.engineer, migraine)));
     testWidgets('privacy policy', (t) => _audit(t, 'engineer privacy policy',
         const PrivacyPolicyScreen(title: 'Privacy policy', direction: TextDirection.ltr),
         _common(UserRole.engineer, migraine), arabic: true));

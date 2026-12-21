@@ -8,7 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
-import '../../../core/widgets/session_calendar.dart';
+import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../chat/logic/engineer_inbox_notifier.dart';
@@ -146,12 +146,14 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                       padding: const EdgeInsets.all(14),
                       child: Text('Failed to load sessions: $e', style: AppText.error),
                     ),
-                    data: (sessions) => sessions.isEmpty
-                        ? const GlassContainer(
-                            padding: EdgeInsets.all(14),
-                            child: Text('No sessions logged yet for this case.', style: _Txt.sectionSubtitle),
-                          )
-                        : SessionCalendar(sessions: sessions, strings: SessionCalendarStrings.en, showCurrent: true),
+                    data: (sessions) => StaffSessionCalendar(
+                      caseId: c.id,
+                      sessions: sessions,
+                      empty: const GlassContainer(
+                        padding: EdgeInsets.all(14),
+                        child: Text('No sessions logged yet for this case.', style: _Txt.sectionSubtitle),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 28),
                   const _SectionHeader(

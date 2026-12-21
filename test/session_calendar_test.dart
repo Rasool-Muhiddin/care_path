@@ -1,7 +1,12 @@
+import 'package:axon/core/attacks/attack_models.dart';
+import 'package:axon/core/attacks/attack_repository.dart';
+import 'package:axon/core/theme/app_theme.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/core/widgets/session_calendar.dart';
+import 'package:axon/core/widgets/staff_session_calendar.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 SessionModel _session(int id, DateTime utc, {int? minutes}) => SessionModel(
@@ -144,7 +149,7 @@ void main() {
     await tester.tap(find.text('4'));
     await tester.pump();
     expect(find.text('Stimulation current: 12.25 µA'), findsOneWidget);
-    expect(find.text('Under the day: current (µA)'), findsOneWidget);
+    expect(find.text('Bottom number: stimulation current (µA)'), findsOneWidget);
     await tester.tap(find.text('5'));
     await tester.pump();
     expect(find.text('Stimulation current: —'), findsOneWidget);
@@ -166,6 +171,161 @@ void main() {
     await tester.tap(find.text('3'));
     await tester.pump();
     expect(find.text('تيار التحفيز: 1.5 µA'), findsOneWidget);
-    expect(find.text('تحت اليوم: التيار (µA)'), findsNothing);
+    expect(find.text(SessionCalendarStrings.ar.legendCurrent), findsNothing);
+  });
+
+  group('attacks in the doctor/engineer calendar', () {
+    AttackEventModel attack(int id, DateTime utc, {int seconds = 8400, bool approx = false, DateTime? loggedAt}) =>
+        AttackEventModel(
+          id: id,
+          caseId: 1,
+          occurredAt: utc,
+          timeIsApproximate: approx,
+          durationSeconds: seconds,
+          tookMedication: false,
+          createdAt: loggedAt ?? utc,
+        );
+    DateTime utc(int day, [int hour = 9]) => DateTime.utc(today.year, today.month, day, hour);
+    SessionModel session(int id, int day, double? current) => SessionModel(
+          id: id,
+          caseId: 1,
+          performedByName: '',
+          sessionDate: utc(day),
+          deviceParameters: const {},
+          doctorNotes: '',
+          stimulationCurrent: current,
+          createdAt: utc(day),
+        );
+
+    Future<void> pump(WidgetTester tester, List<SessionModel> sessions, List<AttackEventModel>? attacks,
+        {bool staff = true}) {
+      tester.view.physicalSize = const Size(360, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      return tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SessionCalendar(
+              sessions: sessions,
+              attacks: attacks,
+              strings: SessionCalendarStrings.en,
+              showCurrent: staff,
+            ),
+          ),
+        ),
+      ));
+    }
+
+    final redText = find.byWidgetPredicate(
+        (w) => w is Text && w.style?.color == AppAccent.unlinked && int.tryParse(w.data ?? '') != null);
+
+    // The day's cell: the decorated Container around the day number
+    Finder cellOf(String day) => find.ancestor(of: find.text(day), matching: find.byType(Container)).first;
+    Color? fillOf(WidgetTester tester, String day) =>
+        (tester.widget<Container>(cellOf(day)).decoration as BoxDecoration).color;
+
+    testWidgets('red count above the day, current below, same font size', (tester) async {
+      // 100 attacks on the 20th: a count no day number can be confused with
+      await pump(tester, [session(1, 20, 2100)], [for (var i = 0; i < 100; i++) attack(i, utc(20))]);
+      expect(tester.takeException(), isNull);
+      final count = find.text('100');
+      final current = find.text('2100');
+      expect(redText, findsOneWidget);
+      expect(tester.getCenter(count).dy, lessThan(tester.getCenter(find.text('20')).dy));
+      expect(tester.getCenter(current).dy, greaterThan(tester.getCenter(find.text('20')).dy));
+      final countStyle = tester.widget<Text>(count).style!;
+      final currentStyle = tester.widget<Text>(current).style!;
+      expect(countStyle.color, AppAccent.unlinked);
+      expect(countStyle.fontSize, currentStyle.fontSize);
+      final cell = tester.getRect(cellOf('20'));
+      for (final f in [count, current]) {
+        final r = tester.getRect(f);
+        expect(r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5, isTrue);
+      }
+      expect(find.text('Red number: attacks that day'), findsOneWidget);
+    });
+
+    testWidgets('counted on the Baghdad day it happened, not the day it was logged', (tester) async {
+      await pump(tester, const [], [
+        // 22:30 UTC on the 10th = 01:30 on the 11th in Baghdad, logged on the 14th
+        attack(1, lateNightUtc, approx: true, loggedAt: utc(14)),
+      ]);
+      expect(redText, findsOneWidget);
+      expect(find.descendant(of: cellOf('11'), matching: redText), findsOneWidget);
+      // Attacks only: no session highlight, and no "—" for the current
+      expect(fillOf(tester, '11'), isNull);
+      expect(find.text('—'), findsNothing);
+
+      await tester.tap(find.text('11'));
+      await tester.pump();
+      expect(find.text('No session on this day'), findsOneWidget);
+      expect(find.text('Attacks: 1'), findsOneWidget);
+      expect(find.text('~01:30 · 2 h 20 min'), findsOneWidget);
+      await tester.tap(find.text('14'));
+      await tester.pump();
+      expect(find.text('Attacks: 1'), findsOneWidget); // the 14th isn't tappable
+    });
+
+    testWidgets('a session day without attacks has no count; details list both', (tester) async {
+      await pump(tester, [session(1, 20, 2100), session(2, 22, null)], [
+        attack(2, utc(22, 15), seconds: 90),
+        attack(1, utc(22, 5)),
+      ]);
+      expect(find.descendant(of: cellOf('20'), matching: redText), findsNothing);
+      expect(find.text('0'), findsNothing);
+      expect(fillOf(tester, '22'), isNotNull);
+
+      await tester.tap(find.text('22'));
+      await tester.pump();
+      expect(find.text('Stimulation current: —'), findsOneWidget);
+      expect(find.text('Attacks: 2'), findsOneWidget);
+      // Oldest first
+      expect(tester.getTopLeft(find.text('08:00 · 2 h 20 min')).dy,
+          lessThan(tester.getTopLeft(find.text('18:00 · 1 min 30 s')).dy));
+
+      await tester.tap(find.text('20'));
+      await tester.pump();
+      expect(find.text('Attacks: 0'), findsOneWidget);
+    });
+
+    testWidgets('not shown without the staff cells (patient calendar)', (tester) async {
+      await pump(tester, [session(1, 20, 2100)], [attack(1, utc(20)), attack(2, utc(22))], staff: false);
+      expect(redText, findsNothing);
+      expect(tester.getSize(cellOf('20')).height, 36);
+      await tester.tap(find.text('20'));
+      await tester.pump();
+      expect(find.textContaining('Attacks'), findsNothing);
+    });
+
+    Future<void> pumpStaff(WidgetTester tester, Future<List<AttackEventModel>> Function() load) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [caseAttacksProvider.overrideWith((ref, id) => load())],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: StaffSessionCalendar(caseId: 1, sessions: [], empty: Text('EMPTY')),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a case with attacks but no sessions still gets the calendar', (tester) async {
+      await pumpStaff(tester, () async => [attack(1, utc(20))]);
+      expect(redText, findsOneWidget);
+      expect(find.text('EMPTY'), findsNothing);
+    });
+
+    testWidgets('no sessions and no attacks: empty state', (tester) async {
+      await pumpStaff(tester, () async => const []);
+      expect(find.text('EMPTY'), findsOneWidget);
+    });
+
+    testWidgets('failed attack load is stated, not shown as zero attacks', (tester) async {
+      await pumpStaff(tester, () async => throw Exception('offline'));
+      expect(find.textContaining('Attacks could not be loaded'), findsOneWidget);
+    });
   });
 }

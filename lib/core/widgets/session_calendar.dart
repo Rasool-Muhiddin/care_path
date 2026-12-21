@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../features/patient/models/session_model.dart';
+import '../attacks/attack_models.dart';
+import '../attacks/attack_stats.dart';
 import '../theme/app_theme.dart';
 import '../time/baghdad_time.dart';
 import 'glass_container.dart';
@@ -27,6 +29,10 @@ class SessionCalendarStrings {
     required this.timeLabel,
     required this.currentLabel,
     required this.legendCurrent,
+    required this.legendAttacks,
+    required this.attacksOnDay,
+    required this.attackDuration,
+    required this.noSessionOnDay,
     required this.today,
   });
 
@@ -41,8 +47,14 @@ class SessionCalendarStrings {
   /// Stimulation current of the session ("—" when not recorded)
   final String currentLabel;
 
-  /// Legend line explaining the number under the day (cells have no room for the unit)
+  /// Legend lines explaining the numbers in the staff cells (no room for units there)
   final String legendCurrent;
+  final String legendAttacks;
+
+  /// Day details: attack count, one attack's duration, and a day with attacks only
+  final String Function(int count) attacksOnDay;
+  final String Function(int seconds) attackDuration;
+  final String noSessionOnDay;
   final String today;
 
   static final en = SessionCalendarStrings(
@@ -57,7 +69,11 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'Duration: $m min',
     timeLabel: 'Time',
     currentLabel: 'Stimulation current',
-    legendCurrent: 'Under the day: current (µA)',
+    legendCurrent: 'Bottom number: stimulation current (µA)',
+    legendAttacks: 'Red number: attacks that day',
+    attacksOnDay: (n) => 'Attacks: $n',
+    attackDuration: formatAttackDuration,
+    noSessionOnDay: 'No session on this day',
     today: 'Today',
   );
 
@@ -73,7 +89,11 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'المدة: $m دقيقة',
     timeLabel: 'الوقت',
     currentLabel: 'تيار التحفيز',
-    legendCurrent: 'تحت اليوم: التيار (µA)',
+    legendCurrent: 'الرقم السفلي: تيار التحفيز (µA)',
+    legendAttacks: 'الرقم الأحمر: نوبات ذلك اليوم',
+    attacksOnDay: (n) => 'عدد النوبات: $n',
+    attackDuration: (s) => formatAttackDuration(s, arabic: true),
+    noSessionOnDay: 'لا توجد جلسة في هذا اليوم',
     today: 'اليوم',
   );
 }
@@ -83,7 +103,7 @@ class SessionCalendarStrings {
 /// (Arabic, RTL). Layout direction follows the ambient [Directionality].
 ///
 /// Session days are highlighted; tapping one shows that day's session(s)
-/// below the grid. Tapping the month title opens a month/year picker.
+/// (and, for staff, its attacks) below the grid. Tapping the month title opens a month/year picker.
 class SessionCalendar extends StatefulWidget {
   const SessionCalendar({
     super.key,
@@ -91,16 +111,21 @@ class SessionCalendar extends StatefulWidget {
     required this.strings,
     this.accent = AppAccent.patient,
     this.showCurrent = false,
+    this.attacks,
   });
 
   final List<SessionModel> sessions;
   final SessionCalendarStrings strings;
   final Color accent;
 
-  /// Doctor and engineer: taller day cells with the day's stimulation current
-  /// under the day number ("—" for a session without one). The patient's
-  /// calendar keeps the compact cells.
+  /// Doctor and engineer: taller day cells with the day's attack count above
+  /// the day number and its stimulation current below it ("—" for a session
+  /// without one). The patient's calendar keeps the compact cells.
   final bool showCurrent;
+
+  /// Counted on the Baghdad day they happened (not the day they were logged)
+  /// and shown only with [showCurrent]. Null = unknown (not loaded).
+  final List<AttackEventModel>? attacks;
 
   @override
   State<SessionCalendar> createState() => _SessionCalendarState();
@@ -113,6 +138,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
   bool _picking = false;
   late int _pickerYear;
   late Map<int, List<SessionModel>> _byDay;
+  late Map<int, List<AttackEventModel>> _attacksByDay;
 
   @override
   void initState() {
@@ -122,15 +148,29 @@ class _SessionCalendarState extends State<SessionCalendar> {
     _month = today.month;
     _pickerYear = _year;
     _byDay = _group(widget.sessions);
+    _attacksByDay = _groupAttacks();
   }
 
   @override
   void didUpdateWidget(SessionCalendar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.sessions, widget.sessions)) {
-      _byDay = _group(widget.sessions);
-      if (_selectedKey != null && !_byDay.containsKey(_selectedKey)) _selectedKey = null;
+    if (!identical(oldWidget.sessions, widget.sessions)) _byDay = _group(widget.sessions);
+    if (!identical(oldWidget.attacks, widget.attacks) || oldWidget.showCurrent != widget.showCurrent) {
+      _attacksByDay = _groupAttacks();
     }
+    if (!_byDay.containsKey(_selectedKey) && !_attacksByDay.containsKey(_selectedKey)) _selectedKey = null;
+  }
+
+  Map<int, List<AttackEventModel>> _groupAttacks() {
+    final map = <int, List<AttackEventModel>>{};
+    if (!widget.showCurrent) return map;
+    for (final a in widget.attacks ?? const <AttackEventModel>[]) {
+      (map[_dayKey(toBaghdad(a.occurredAt))] ??= []).add(a);
+    }
+    for (final list in map.values) {
+      list.sort((a, b) => a.occurredAt.compareTo(b.occurredAt));
+    }
+    return map;
   }
 
   static Map<int, List<SessionModel>> _group(List<SessionModel> sessions) {
@@ -174,7 +214,6 @@ class _SessionCalendarState extends State<SessionCalendar> {
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    final selected = _selectedKey != null ? _byDay[_selectedKey] : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -192,9 +231,15 @@ class _SessionCalendarState extends State<SessionCalendar> {
             ],
           ),
         ),
-        if (selected != null) ...[
+        if (_selectedKey != null) ...[
           const SizedBox(height: 10),
-          _DayDetails(dayKey: _selectedKey!, sessions: selected, strings: s, accent: widget.accent),
+          _DayDetails(
+            dayKey: _selectedKey!,
+            sessions: _byDay[_selectedKey] ?? const [],
+            attacks: widget.showCurrent && widget.attacks != null ? _attacksByDay[_selectedKey] ?? const [] : null,
+            strings: s,
+            accent: widget.accent,
+          ),
         ],
       ],
     );
@@ -318,21 +363,32 @@ class _SessionCalendarState extends State<SessionCalendar> {
   }
 
   Widget _cell(int day, int daysInMonth, int todayKey) {
-    final cellHeight = widget.showCurrent ? 46.0 : 36.0;
+    final cellHeight = widget.showCurrent ? 68.0 : 36.0;
     if (day < 1 || day > daysInMonth) return SizedBox(height: cellHeight + 4);
     final key = _year * 10000 + _month * 100 + day;
     final daySessions = _byDay[key];
     final count = daySessions?.length ?? 0;
     final hasSession = count > 0;
+    final attackCount = _attacksByDay[key]?.length ?? 0;
     final isSelected = key == _selectedKey;
     final isToday = key == todayKey;
     final accent = widget.accent;
+    final dayText = Text(
+      '$day',
+      style: TextStyle(
+        color: hasSession ? Colors.white : Colors.white70,
+        fontWeight: hasSession || isToday ? FontWeight.w700 : FontWeight.normal,
+        fontSize: 13,
+      ),
+    );
 
     return Padding(
       padding: const EdgeInsets.all(2),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: hasSession ? () => setState(() => _selectedKey = isSelected ? null : key) : null,
+        onTap: hasSession || attackCount > 0
+            ? () => setState(() => _selectedKey = isSelected ? null : key)
+            : null,
         child: Container(
           height: cellHeight,
           decoration: BoxDecoration(
@@ -347,50 +403,68 @@ class _SessionCalendarState extends State<SessionCalendar> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '$day',
-                    style: TextStyle(
-                      color: hasSession ? Colors.white : Colors.white70,
-                      fontWeight: hasSession || isToday ? FontWeight.w700 : FontWeight.normal,
-                      fontSize: 13,
-                    ),
-                  ),
-                  if (widget.showCurrent && hasSession)
-                    // Latest session of the day; scales down rather than
-                    // overflow on narrow phones ("12.25" in a ~40 px cell)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          daySessions!.last.stimulationCurrentLabel,
-                          maxLines: 1,
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            height: 1.2,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              if (widget.showCurrent)
+                _staffCellContent(
+                  dayText,
+                  attackCount: attackCount,
+                  // Latest session of the day
+                  current: hasSession ? daySessions!.last.stimulationCurrentLabel : null,
+                )
+              else
+                dayText,
               // Backend allows one session per day; if older data has more,
               // flag the count instead of hiding it.
               if (count > 1)
                 PositionedDirectional(
-                  top: 1,
+                  // Staff cells: beside the day number, clear of the attack count
+                  top: widget.showCurrent ? 27 : 1,
                   end: 3,
                   child: Text('$count', style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
                 ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Three fixed lines, so day numbers line up across a row: attack count
+  /// (red, blank when there are none), day number, current ([current] null =
+  /// no session). Each line shrinks to fit the ~40 px cell of a narrow phone.
+  Widget _staffCellContent(Widget dayText, {required int attackCount, required String? current}) {
+    const valueStyle = TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700, height: 1.2);
+    Widget line(Widget? child) => Expanded(
+          child: Center(
+            child: child == null ? null : FittedBox(fit: BoxFit.scaleDown, child: child),
+          ),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 3),
+      child: Column(
+        children: [
+          line(attackCount == 0
+              ? null
+              // Dark backing: red on the green session highlight is hard to read
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: AppGlassColors.baseDark.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: Text(
+                      '$attackCount',
+                      maxLines: 1,
+                      style: valueStyle.copyWith(color: AppAccent.unlinked),
+                    ),
+                  ),
+                )),
+          line(dayText),
+          line(current == null
+              ? null
+              : Text(current, maxLines: 1, textDirection: TextDirection.ltr, style: valueStyle)),
+        ],
       ),
     );
   }
@@ -423,6 +497,18 @@ class _SessionCalendarState extends State<SessionCalendar> {
           const SizedBox(width: 6),
           Text(s.legendNoSession, style: legendText),
         ]),
+        if (widget.showCurrent)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: AppGlassColors.baseDark.withValues(alpha: 0.8),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Icon(Icons.bolt_outlined, size: 14, color: AppAccent.unlinked),
+            ),
+            const SizedBox(width: 6),
+            Flexible(child: Text(s.legendAttacks, style: legendText)),
+          ]),
         if (widget.showCurrent)
           Row(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.electric_bolt_outlined, size: 14, color: Colors.white70),
@@ -483,19 +569,31 @@ class _PickerCell extends StatelessWidget {
 }
 
 /// Details for the session(s) on the selected day: date, time, stimulation
-/// current ("—" for old sessions) and duration (only when recorded).
+/// current ("—" for old sessions) and duration (only when recorded). For
+/// staff also the day's attacks: count, then time and duration of each.
 class _DayDetails extends StatelessWidget {
   const _DayDetails({
     required this.dayKey,
     required this.sessions,
+    required this.attacks,
     required this.strings,
     required this.accent,
   });
 
   final int dayKey;
   final List<SessionModel> sessions;
+
+  /// Null = not shown (patient calendar, or attacks not loaded)
+  final List<AttackEventModel>? attacks;
   final SessionCalendarStrings strings;
   final Color accent;
+
+  /// "~08:30 · 2 h 20 min" ("~" = the patient marked the time as approximate)
+  String _attackLine(AttackEventModel a) {
+    final t = toBaghdad(a.occurredAt);
+    return '${a.timeIsApproximate ? '~' : ''}${_two(t.hour)}:${_two(t.minute)}'
+        ' · ${strings.attackDuration(a.durationSeconds)}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -509,11 +607,19 @@ class _DayDetails extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.event_available, color: accent, size: 18),
+              Icon(
+                sessions.isEmpty ? Icons.event_busy : Icons.event_available,
+                color: sessions.isEmpty ? Colors.white60 : accent,
+                size: 18,
+              ),
               const SizedBox(width: 8),
               Text(dateLabel, style: AppText.tileTitle),
             ],
           ),
+          if (sessions.isEmpty) ...[
+            const SizedBox(height: 8),
+            Text(strings.noSessionOnDay, style: hint),
+          ],
           for (final session in sessions) ...[
             const SizedBox(height: 8),
             Builder(builder: (_) {
@@ -531,6 +637,16 @@ class _DayDetails extends StatelessWidget {
                 ],
               );
             }),
+          ],
+          if (attacks != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              strings.attacksOnDay(attacks!.length),
+              style: attacks!.isEmpty
+                  ? hint
+                  : hint.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
+            ),
+            for (final attack in attacks!) Text(_attackLine(attack), style: hint),
           ],
         ],
       ),

@@ -7,7 +7,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
-import '../../../core/widgets/session_calendar.dart';
+import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../chat/logic/chat_notifier.dart';
@@ -233,20 +233,15 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                     isError: true,
                     onRetry: () => ref.invalidate(caseSessionsProvider(c.id)),
                   ),
-                  data: (sessions) {
-                    if (sessions.isEmpty) {
-                      return const _InlineStatePanel(
-                        icon: Icons.event_busy_outlined,
-                        color: AppAccent.patient,
-                        message: 'No sessions logged yet for this case.',
-                      );
-                    }
-                    return SessionCalendar(
-                      sessions: sessions,
-                      strings: SessionCalendarStrings.en,
-                      showCurrent: true,
-                    );
-                  },
+                  data: (sessions) => StaffSessionCalendar(
+                    caseId: c.id,
+                    sessions: sessions,
+                    empty: const _InlineStatePanel(
+                      icon: Icons.event_busy_outlined,
+                      color: AppAccent.patient,
+                      message: 'No sessions logged yet for this case.',
+                    ),
+                  ),
                 ),
 
                 const SizedBox(height: 28),

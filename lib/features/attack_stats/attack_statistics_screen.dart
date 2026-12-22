@@ -292,7 +292,8 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
   }
 }
 
-/// Last / average / min / max stimulation current in the selected period.
+/// Last / average / min / max stimulation current in the selected period, on
+/// one compact row.
 class _CurrentSummary extends StatelessWidget {
   const _CurrentSummary({required this.series});
   final CurrentSeries series;
@@ -301,10 +302,10 @@ class _CurrentSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     const color = StimulationCurrentChart.lineColor;
     final figures = [
-      _Figure('Last', formatStimulationCurrentWithUnit(series.last), color: color),
-      _Figure('Average', formatStimulationCurrentWithUnit(series.average)),
-      _Figure('Min', formatStimulationCurrentWithUnit(series.min)),
-      _Figure('Max', formatStimulationCurrentWithUnit(series.max)),
+      _Figure('Last', formatStimulationCurrentWithUnit(series.last), color: color, small: true),
+      _Figure('Average', formatStimulationCurrentWithUnit(series.average), small: true),
+      _Figure('Min', formatStimulationCurrentWithUnit(series.min), small: true),
+      _Figure('Max', formatStimulationCurrentWithUnit(series.max), small: true),
     ];
     return Row(
       children: [
@@ -512,20 +513,21 @@ class AttackSummaryCard extends ConsumerWidget {
 }
 
 class _Figure extends StatelessWidget {
-  const _Figure(this.label, this.value, {this.color});
+  const _Figure(this.label, this.value, {this.color, this.small = false});
   final String label;
   final String value;
   final Color? color;
+  final bool small;
 
   @override
   Widget build(BuildContext context) => Column(
         children: [
           Text(
             value,
-            style: TextStyle(color: color ?? Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+            style: TextStyle(color: color ?? Colors.white, fontSize: small ? 13 : 22, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 2),
-          Text(label, style: _Txt.hint, textAlign: TextAlign.center),
+          SizedBox(height: small ? 0 : 2),
+          Text(label, style: small ? _Txt.hint.copyWith(fontSize: 11) : _Txt.hint, textAlign: TextAlign.center),
         ],
       );
 }

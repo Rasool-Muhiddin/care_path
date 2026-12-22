@@ -522,7 +522,9 @@ def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     bars.title = f"Sessions vs attacks per {label}"
     bars.y_axis.title = "Count"
     bars.x_axis.title = f"{label.capitalize()} starting"
-    bars.add_data(Reference(ws, min_col=3, max_col=4, min_row=header, max_row=last_row), titles_from_data=True)
+    bars.add_data(Reference(ws, min_col=3, max_col=5, min_row=header, max_row=last_row), titles_from_data=True)
+    for series, color in zip(bars.series, ("9CA3AF", "DC2626", "22C55E")):  # sessions, attacks, milder
+        series.graphicalProperties.solidFill = color
     bars.set_categories(categories)
     bars.x_axis.number_format = DATE_FMT
     bars.height, bars.width = 8, 18

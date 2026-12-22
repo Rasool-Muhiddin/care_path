@@ -280,10 +280,10 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         first_week = rows[2]
         self.assertEqual(first_week[0].weekday(), 5)
         self.assertEqual(len(ws._charts), 2)
-        # The charts plot sessions / attacks and avg / min / max current
+        # The charts plot sessions / attacks / milder attacks and avg / min / max current
         refs = [[str(s.val.numRef.f) for s in chart.series] for chart in ws._charts]
         columns = [[ref.split("$")[1] for ref in chart] for chart in refs]
-        self.assertEqual(columns, [["C", "D"], ["F", "G", "H"]])
+        self.assertEqual(columns, [["C", "D", "E"], ["F", "G", "H"]])
 
     def test_no_chat_messages_in_export(self):
         wb = self.workbook()

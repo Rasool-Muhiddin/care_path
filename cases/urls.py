@@ -5,6 +5,7 @@ from .views import (
     AttackEventViewSet,
     AttackLogConfirmationViewSet,
     CaseExportView,
+    CasePdfExportView,
     CaseViewSet,
     CaseVisitViewSet,
 )
@@ -20,7 +21,8 @@ router.register(
 router.register("case-visits", CaseVisitViewSet, basename="case-visit")
 
 urlpatterns = [
-    # Before the router: Excel export of one case (doctor / engineer)
+    # Before the router: exports of one case (doctor / engineer)
     path("cases/<int:pk>/export.xlsx", CaseExportView.as_view(), name="case-export"),
+    path("cases/<int:pk>/export.pdf", CasePdfExportView.as_view(), name="case-export-pdf"),
     *router.urls,
 ]

@@ -355,4 +355,8 @@ LOGGING = {
         'handlers': ['console'],
         'level': os.environ.get('LOG_LEVEL', 'INFO'),
     },
+    'loggers': {
+        # Some 40 INFO lines per PDF export (font subsetting)
+        'fontTools': {'level': 'WARNING'},
+    },
 }

@@ -25,6 +25,7 @@ from .models import (
     Case,
     CaseVisit,
 )
+from .pdf_export import build_case_pdf_bytes
 from .scoping import scope_by_case, scoped_cases
 from .serializers import (
     AttackEventSerializer,
@@ -209,19 +210,21 @@ class CaseVisitViewSet(viewsets.ModelViewSet):
         serializer.save()
 
 
-XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+class CaseFileExportView(APIView):
+    """GET /api/cases/<id>/export.<extension>[?from=YYYY-MM-DD&to=YYYY-MM-DD]
 
-
-class CaseExportView(APIView):
-    """GET /api/cases/<id>/export.xlsx[?from=YYYY-MM-DD&to=YYYY-MM-DD]
-
-    The case as an Excel workbook (cases/export.py). Doctor: own cases only;
-    engineer: every case they can see (scoped_cases). Patients get 403, a
-    case outside the user's scope 404. from / to are inclusive Baghdad dates;
-    without them the whole history is exported. No chat messages.
+    One case as a file. Doctor: own cases only; engineer: every case they can
+    see (scoped_cases). Patients get 403, a case outside the user's scope 404.
+    from / to are inclusive Baghdad dates; without them the whole history is
+    exported. No chat messages.
     """
 
     permission_classes = [permissions.IsAuthenticated, IsDoctorOrEngineer]
+    extension: str
+    content_type: str
+
+    def build(self, case, date_from, date_to) -> bytes:
+        raise NotImplementedError
 
     def get(self, request, pk):
         case = (
@@ -240,8 +243,27 @@ class CaseExportView(APIView):
         if date_from and date_to and date_from > date_to:
             raise ValidationError({"detail": "The start date must be on or before the end date."})
 
-        response = HttpResponse(
-            build_case_workbook_bytes(case, date_from, date_to), content_type=XLSX_CONTENT_TYPE
-        )
-        response["Content-Disposition"] = f'attachment; filename="{export_filename(case)}"'
+        response = HttpResponse(self.build(case, date_from, date_to), content_type=self.content_type)
+        filename = export_filename(case, extension=self.extension)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
+
+
+class CaseExportView(CaseFileExportView):
+    """The Excel workbook (cases/export.py)."""
+
+    extension = "xlsx"
+    content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    def build(self, case, date_from, date_to):
+        return build_case_workbook_bytes(case, date_from, date_to)
+
+
+class CasePdfExportView(CaseFileExportView):
+    """The printable report (cases/pdf_export.py)."""
+
+    extension = "pdf"
+    content_type = "application/pdf"
+
+    def build(self, case, date_from, date_to):
+        return build_case_pdf_bytes(case, date_from, date_to)

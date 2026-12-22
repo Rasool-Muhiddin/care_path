@@ -80,11 +80,11 @@ def _next_month(day: date) -> date:
     return date(day.year + (day.month == 12), day.month % 12 + 1, 1)
 
 
-def export_filename(case, today=None) -> str:
-    """axon_<patient-username>_<YYYY-MM-DD>.xlsx, ASCII only."""
+def export_filename(case, today=None, extension="xlsx") -> str:
+    """axon_<patient-username>_<YYYY-MM-DD>.<extension>, ASCII only."""
     today = today or timezone.localdate()
     username = re.sub(r"[^A-Za-z0-9._-]+", "_", case.patient.username).strip("._-")
-    return f"axon_{username or f'case{case.pk}'}_{today:%Y-%m-%d}.xlsx"
+    return f"axon_{username or f'case{case.pk}'}_{today:%Y-%m-%d}.{extension}"
 
 
 def _header_row(ws, row, headers):
@@ -142,6 +142,46 @@ def _filtered(queryset, field, start, end):
     return queryset
 
 
+def case_records(case, date_from=None, date_to=None):
+    """(sessions, attacks, visits) of [case], oldest first, limited to the
+    inclusive local dates [date_from, date_to] (None = open-ended)."""
+    start, end = _range_bounds(date_from, date_to)
+    sessions = _filtered(case.sessions.all(), "session_date", start, end).order_by("session_date", "id")
+    attacks = _filtered(case.attack_events.all(), "occurred_at", start, end).order_by("occurred_at", "id")
+    visits = case.visits.select_related("created_by").order_by("visit_date", "visit_number")
+    if date_from:
+        visits = visits.filter(visit_date__gte=date_from)
+    if date_to:
+        visits = visits.filter(visit_date__lte=date_to)
+    return list(sessions), list(attacks), list(visits)
+
+
+def report_bounds(case, sessions, attacks, date_from=None, date_to=None):
+    """First and last local day the weekly / monthly tables cover."""
+    today = timezone.localdate()
+    first = date_from or timezone.localdate(case.created_at)
+    dates = [timezone.localdate(s.session_date) for s in sessions] + [
+        timezone.localdate(a.occurred_at) for a in attacks
+    ]
+    if dates and not date_from:
+        first = min([first, *dates])
+    if date_to:
+        last = date_to
+    elif case.status == CaseStatus.CLOSED and dates:
+        last = max(dates)  # a closed case: stop at its last activity
+    else:
+        last = max([today, *dates])
+    return first, max(first, last)
+
+
+def weekly_and_monthly_rows(first, last, sessions, attacks):
+    """_comparison_rows for the weeks (from Saturday) and the months that
+    overlap [first, last]."""
+    weeks = _periods(first, last, _saturday_week_start, lambda d: d + timedelta(days=7))
+    months = _periods(first, last, _month_start, _next_month)
+    return _comparison_rows(weeks, sessions, attacks), _comparison_rows(months, sessions, attacks)
+
+
 def _periods(first_day, last_day, start_of, next_of):
     periods = []
     p = start_of(first_day)
@@ -189,18 +229,7 @@ def _comparison_rows(periods, sessions, attacks):
 def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     """The workbook for [case], with sessions, attacks and visits limited to the
     inclusive local dates [date_from, date_to] (None = open-ended)."""
-    start, end = _range_bounds(date_from, date_to)
-    sessions = list(
-        _filtered(case.sessions.all(), "session_date", start, end).order_by("session_date", "id")
-    )
-    attacks = list(
-        _filtered(case.attack_events.all(), "occurred_at", start, end).order_by("occurred_at", "id")
-    )
-    visits = case.visits.select_related("created_by").order_by("visit_date", "visit_number")
-    if date_from:
-        visits = visits.filter(visit_date__gte=date_from)
-    if date_to:
-        visits = visits.filter(visit_date__lte=date_to)
+    sessions, attacks, visits = case_records(case, date_from, date_to)
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
 
     wb = Workbook()
@@ -460,26 +489,8 @@ _COMPARISON_FORMATS = {
 def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     ws = wb.create_sheet("Comparison")
     _widths(ws, [14, 14, 10, 10, 16, 16, 16, 16, 22, 18])
-    today = timezone.localdate()
-    first = date_from or timezone.localdate(case.created_at)
-    dates = [timezone.localdate(s.session_date) for s in sessions] + [
-        timezone.localdate(a.occurred_at) for a in attacks
-    ]
-    if dates and not date_from:
-        first = min([first, *dates])
-    if date_to:
-        last = date_to
-    elif case.status == CaseStatus.CLOSED and dates:
-        last = max(dates)  # a closed case: stop at its last activity
-    else:
-        last = max([today, *dates])
-    if last < first:
-        last = first
-
-    weekly = _comparison_rows(
-        _periods(first, last, _saturday_week_start, lambda d: d + timedelta(days=7)), sessions, attacks
-    )
-    monthly = _comparison_rows(_periods(first, last, _month_start, _next_month), sessions, attacks)
+    first, last = report_bounds(case, sessions, attacks, date_from, date_to)
+    weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks)
 
     def table(top, title, rows):
         ws.cell(row=top, column=1, value=title).font = _SECTION_FONT

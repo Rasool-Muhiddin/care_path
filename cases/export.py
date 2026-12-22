@@ -152,9 +152,14 @@ def _periods(first_day, last_day, start_of, next_of):
     return periods
 
 
+def milder_count(attacks) -> int:
+    """Attacks the patient reported as milder than usual."""
+    return sum(1 for a in attacks if a.is_milder)
+
+
 def _comparison_rows(periods, sessions, attacks):
-    """One row per period: start, end, sessions, attacks, current avg/min/max,
-    average attack duration (min) and average severity."""
+    """One row per period: start, end, sessions, attacks, milder attacks,
+    current avg/min/max, average attack duration (min) and average severity."""
     rows = []
     for p_start, p_end in periods:
         s_in = [s for s in sessions if p_start <= timezone.localdate(s.session_date) <= p_end]
@@ -167,6 +172,7 @@ def _comparison_rows(periods, sessions, attacks):
             p_end,
             len(s_in),
             len(a_in),
+            milder_count(a_in),
             _avg(currents),
             min(currents) if currents else None,
             max(currents) if currents else None,
@@ -373,8 +379,8 @@ def _attacks_sheet(wb, attacks, is_migraine):
     if is_migraine:
         headers.append("Severity (1–10)")
         widths.append(16)
-    headers += ["Medication taken", "Logged late (>24 h)", "Logged at"]
-    widths += [18, 20, 18]
+    headers += ["Medication taken", "Logged late (>24 h)", "Logged at", "Milder than usual", "Patient note"]
+    widths += [18, 20, 18, 18, 50]
     rows = []
     for a in attacks:
         values = [
@@ -389,12 +395,15 @@ def _attacks_sheet(wb, attacks, is_migraine):
             "Yes" if a.took_medication else "No",
             "Yes" if a.created_at - a.occurred_at > LATE_LOG_THRESHOLD else "No",
             _local(a.created_at),
+            {True: "Yes", False: "No", None: "—"}[a.is_milder],  # — = not asked
+            a.milder_note or None,
         ]
         rows.append(values)
-    formats = {1: DATETIME_FMT, 3: "0.00", 4: "[h]:mm:ss", len(headers): DATETIME_FMT}
+    note_column = len(headers)
+    formats = {1: DATETIME_FMT, 3: "0.00", 4: "[h]:mm:ss", note_column - 2: DATETIME_FMT}
     if is_migraine:
         formats[5] = "0"
-    _table_sheet(wb, "Attacks", headers, widths, rows, formats)
+    _table_sheet(wb, "Attacks", headers, widths, rows, formats, wrap=(note_column,))
 
 
 def _daily_summary_sheet(wb, sessions, attacks):
@@ -403,6 +412,7 @@ def _daily_summary_sheet(wb, sessions, attacks):
     in the app's calendar."""
     session_by_day = {timezone.localdate(s.session_date): s for s in sessions}  # sorted: latest wins
     attack_counts = Counter(timezone.localdate(a.occurred_at) for a in attacks)
+    milder_counts = Counter(timezone.localdate(a.occurred_at) for a in attacks if a.is_milder)
     rows = []
     for day in sorted(session_by_day.keys() | attack_counts.keys()):
         session = session_by_day.get(day)
@@ -411,13 +421,14 @@ def _daily_summary_sheet(wb, sessions, attacks):
             "Yes" if session else "No",
             _current(session.stimulation_current) if session else None,
             attack_counts[day],
+            milder_counts[day],
         ])
     _table_sheet(
         wb, "Daily Summary",
-        ["Date", "Session", "Stimulation current (µA)", "Number of attacks"],
-        [14, 10, 26, 20],
+        ["Date", "Session", "Stimulation current (µA)", "Number of attacks", "Milder attacks"],
+        [14, 10, 26, 20, 16],
         rows,
-        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0"},
+        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0", 5: "0"},
     )
 
 
@@ -436,19 +447,19 @@ def _visits_sheet(wb, visits):
 
 
 _COMPARISON_HEADERS = [
-    "Period start", "Period end", "Sessions", "Attacks",
+    "Period start", "Period end", "Sessions", "Attacks", "Milder attacks",
     "Avg current (µA)", "Min current (µA)", "Max current (µA)",
     "Avg attack duration (min)", "Avg severity (1–10)",
 ]
 _COMPARISON_FORMATS = {
-    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0",
-    5: CURRENT_FMT, 6: CURRENT_FMT, 7: CURRENT_FMT, 8: ONE_DECIMAL_FMT, 9: ONE_DECIMAL_FMT,
+    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0", 5: "0",
+    6: CURRENT_FMT, 7: CURRENT_FMT, 8: CURRENT_FMT, 9: ONE_DECIMAL_FMT, 10: ONE_DECIMAL_FMT,
 }
 
 
 def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     ws = wb.create_sheet("Comparison")
-    _widths(ws, [14, 14, 10, 10, 16, 16, 16, 22, 18])
+    _widths(ws, [14, 14, 10, 10, 16, 16, 16, 16, 22, 18])
     today = timezone.localdate()
     first = date_from or timezone.localdate(case.created_at)
     dates = [timezone.localdate(s.session_date) for s in sessions] + [
@@ -504,17 +515,17 @@ def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     bars.set_categories(categories)
     bars.x_axis.number_format = DATE_FMT
     bars.height, bars.width = 8, 18
-    ws.add_chart(bars, "K2")
+    ws.add_chart(bars, "L2")
 
     line = LineChart()
     line.title = f"Stimulation current per {label} (µA)"
     line.y_axis.title = "µA"
     line.x_axis.title = f"{label.capitalize()} starting"
-    line.add_data(Reference(ws, min_col=5, max_col=7, min_row=header, max_row=last_row), titles_from_data=True)
+    line.add_data(Reference(ws, min_col=6, max_col=8, min_row=header, max_row=last_row), titles_from_data=True)
     line.set_categories(categories)
     line.x_axis.number_format = DATE_FMT
     line.height, line.width = 8, 18
-    ws.add_chart(line, "K20")
+    ws.add_chart(line, "L20")
 
 
 def parse_export_date(raw):

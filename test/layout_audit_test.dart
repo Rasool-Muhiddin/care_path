@@ -35,6 +35,7 @@ import 'package:axon/features/engineer/screens/new_message_screen.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:axon/features/patient/patient_providers.dart';
 import 'package:axon/features/patient/screens/log_attack_dialog.dart';
+import 'package:axon/features/patient/screens/milder_attack_dialog.dart';
 import 'package:axon/features/patient/screens/patient_home_screen.dart';
 import 'package:axon/features/settings/info_pages.dart';
 import 'package:axon/features/settings/settings_screen.dart';
@@ -322,6 +323,16 @@ void main() {
     testWidgets('log attack — epilepsy', (t) => _audit(t, 'log attack epilepsy',
         _opener((context, ref) => showLogAttackDialog(context, epilepsy)), _common(UserRole.patient, epilepsy),
         interact: _tapOpen, arabic: true));
+    testWidgets('milder attack question', (t) => _audit(t, 'milder question',
+        _opener((context, ref) => askIfMilderAttack(context)), _common(UserRole.patient, migraine),
+        interact: _tapOpen, arabic: true));
+    testWidgets('milder attack note', (t) => _audit(t, 'milder note',
+        _opener((context, ref) => askIfMilderAttack(context)), _common(UserRole.patient, migraine),
+        interact: (t) async {
+          await _tapOpen(t);
+          await t.pumpAndSettle();
+          await t.tap(find.text('لا، هذه النوبة أخف'));
+        }, arabic: true));
     testWidgets('settings', (t) => _audit(t, 'patient settings',
         SettingsScreen(strings: SettingsStrings.ar), _common(UserRole.patient, migraine), arabic: true));
     testWidgets('about us', (t) => _audit(t, 'patient about us',

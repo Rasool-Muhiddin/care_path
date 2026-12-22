@@ -9,6 +9,7 @@ import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../doctor/models/case_model.dart' show CaseModel, DiagnosisType;
+import 'milder_attack_dialog.dart';
 
 /// أقدم يوم يمكن تسجيل نوبة فيه = اليوم - 7 (نفس حد السيرفر ATTACK_MAX_DAYS_BACK)
 const int _maxDaysBack = 7;
@@ -59,6 +60,11 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
   int? _severity;
   bool? _tookMedication;
   bool _isSaving = false;
+
+  /// The answer to "milder than usual?", asked after the form is complete.
+  /// Kept if sending fails, so "حفظ" retries without asking again.
+  MilderAnswer? _milder;
+  bool _isAsking = false;
   String? _error;
   int _loggedCount = 0;
   bool _justSaved = false;
@@ -83,6 +89,7 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
     _part = null;
     _severity = null;
     _tookMedication = null;
+    _milder = null;
     _bigUnit.clear();
     _smallUnit.clear();
     _error = null;
@@ -147,11 +154,22 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
     return null;
   }
 
+  /// Validates the form, asks the "milder than usual?" question, then sends
+  /// the attack once with the answer. Until that request nothing is stored,
+  /// so closing the app during the questions leaves no half-saved attack.
   Future<void> _save() async {
+    if (_isAsking || _isSaving) return;
     final error = _validate();
     if (error != null) {
       setState(() => _error = error);
       return;
+    }
+    if (_milder == null) {
+      _isAsking = true;
+      final answer = await askIfMilderAttack(context);
+      _isAsking = false;
+      if (answer == null || !mounted) return;
+      _milder = answer;
     }
     setState(() {
       _isSaving = true;
@@ -166,6 +184,8 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
               durationSeconds: _durationSeconds!,
               severity: _isMigraine ? _severity : null,
               tookMedication: _tookMedication!,
+              isMilder: _milder!.isMilder,
+              milderNote: _milder!.note,
             ),
           );
       ref.invalidate(caseAttacksProvider(widget.myCase.id));

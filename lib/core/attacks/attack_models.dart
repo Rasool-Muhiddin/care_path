@@ -9,6 +9,13 @@ class AttackEventModel {
   final int durationSeconds;
   final int? severity;
   final bool tookMedication;
+
+  /// The patient's answer to "was this attack milder than usual?".
+  /// Null = not asked (attacks logged before the question existed).
+  final bool? isMilder;
+
+  /// Why it was milder, in the patient's words ('' = no note)
+  final String milderNote;
   final DateTime createdAt;
 
   const AttackEventModel({
@@ -19,6 +26,8 @@ class AttackEventModel {
     required this.durationSeconds,
     this.severity,
     required this.tookMedication,
+    this.isMilder,
+    this.milderNote = '',
     required this.createdAt,
   });
 
@@ -35,6 +44,8 @@ class AttackEventModel {
       durationSeconds: json['duration_seconds'] as int,
       severity: json['severity'] as int?,
       tookMedication: json['took_medication'] as bool,
+      isMilder: json['is_milder'] as bool?,
+      milderNote: json['milder_note'] as String? ?? '',
       createdAt: DateTime.parse(json['created_at'] as String),
     );
   }
@@ -49,6 +60,8 @@ class NewAttackEventPayload {
   final int durationSeconds;
   final int? severity;
   final bool tookMedication;
+  final bool isMilder;
+  final String milderNote;
 
   const NewAttackEventPayload({
     required this.caseId,
@@ -57,6 +70,8 @@ class NewAttackEventPayload {
     required this.durationSeconds,
     this.severity,
     required this.tookMedication,
+    required this.isMilder,
+    this.milderNote = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -66,6 +81,8 @@ class NewAttackEventPayload {
         'duration_seconds': durationSeconds,
         if (severity != null) 'severity': severity,
         'took_medication': tookMedication,
+        'is_milder': isMilder,
+        if (milderNote.isNotEmpty) 'milder_note': milderNote,
       };
 }
 

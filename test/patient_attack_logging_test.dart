@@ -1,6 +1,7 @@
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/network/api_client.dart';
+import 'package:axon/core/theme/app_theme.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:axon/features/patient/screens/attack_confirmation_prompt.dart';
@@ -12,9 +13,14 @@ import 'package:flutter_test/flutter_test.dart';
 class _FakeAttackRepository extends AttackRepository {
   _FakeAttackRepository() : super(ApiClient(onSessionExpired: () {}));
   final logged = <NewAttackEventPayload>[];
+  int failures = 0;
 
   @override
   Future<AttackEventModel> logAttack(NewAttackEventPayload payload) async {
+    if (failures > 0) {
+      failures--;
+      throw Exception('offline');
+    }
     logged.add(payload);
     return AttackEventModel(
       id: logged.length,
@@ -132,6 +138,9 @@ void main() {
     await _tapText(tester, 'نعم');
     await _tapText(tester, 'حفظ');
     await tester.pumpAndSettle();
+    expect(repo.logged, isEmpty); // nothing is sent before the answer
+    await tester.tap(find.text(_usual));
+    await tester.pumpAndSettle();
 
     expect(repo.logged, hasLength(1));
     final p = repo.logged.single;
@@ -142,6 +151,8 @@ void main() {
     final yesterday = baghdadToday().subtract(const Duration(days: 1));
     expect(toBaghdad(p.occurredAt), DateTime.utc(yesterday.year, yesterday.month, yesterday.day, 18));
     expect(p.toJson().containsKey('severity'), isTrue);
+    expect(p.toJson()['is_milder'], isFalse);
+    expect(p.toJson().containsKey('milder_note'), isFalse);
 
     // "log another" resets the form for the next missed attack
     expect(find.text('تسجيل نوبة أخرى'), findsOneWidget);
@@ -165,6 +176,8 @@ void main() {
     await _tapText(tester, 'لا');
     await _tapText(tester, 'حفظ');
     await tester.pumpAndSettle();
+    await tester.tap(find.text(_usual));
+    await tester.pumpAndSettle();
 
     final p = repo.logged.single;
     expect(p.durationSeconds, 105);
@@ -184,8 +197,118 @@ void main() {
     await tester.pump();
     expect(repo.logged, isEmpty);
     expect(find.text('أجب: هل أخذت دواء للنوبة؟'), findsOneWidget);
+    expect(find.text(_question), findsNothing);
+  });
+
+  group('milder than usual?', () {
+    Future<_FakeAttackRepository> openQuestion(WidgetTester tester, {int failures = 0}) async {
+      final repo = await _openDialog(tester, _case(DiagnosisType.epilepsy));
+      repo.failures = failures;
+      await _tapText(tester, 'أمس'); // back-dated attacks are asked too
+      await _tapText(tester, 'وقت تقريبي');
+      await tester.pump();
+      await _tapText(tester, 'ظهراً');
+      await tester.enterText(find.widgetWithText(TextField, 'ثوانٍ'), '50');
+      await _tapText(tester, 'لا');
+      await _tapText(tester, 'حفظ');
+      await tester.pumpAndSettle();
+      expect(find.text(_question), findsOneWidget);
+      return repo;
+    }
+
+    testWidgets('cannot be dismissed by tapping outside or going back', (tester) async {
+      final repo = await openQuestion(tester);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text(_question), findsOneWidget);
+
+      await tester.tap(find.text(_milder));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('تخطي'), findsOneWidget);
+      expect(repo.logged, isEmpty);
+    });
+
+    testWidgets('the two options look different', (tester) async {
+      await openQuestion(tester);
+      expect(find.widgetWithText(OutlinedButton, _usual), findsOneWidget);
+      final milder = tester.widget<FilledButton>(find.widgetWithText(FilledButton, _milder));
+      expect(milder.style!.backgroundColor!.resolve({}), AppAccent.patient);
+    });
+
+    testWidgets('milder with a note: one request with both', (tester) async {
+      final repo = await openQuestion(tester);
+      await tester.tap(find.text(_milder));
+      await tester.pumpAndSettle();
+      expect(repo.logged, isEmpty);
+      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), '  كانت أقصر ');
+      await tester.tap(find.text('حفظ').last);
+      await tester.pumpAndSettle();
+      expect(repo.logged.single.toJson()['is_milder'], isTrue);
+      expect(repo.logged.single.toJson()['milder_note'], 'كانت أقصر');
+      expect(find.text('تم تسجيل النوبة'), findsOneWidget);
+    });
+
+    testWidgets('skipping the note still saves the attack as milder', (tester) async {
+      final repo = await openQuestion(tester);
+      await tester.tap(find.text(_milder));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), 'typed then skipped');
+      await tester.tap(find.text('تخطي'));
+      await tester.pumpAndSettle();
+      expect(repo.logged.single.isMilder, isTrue);
+      expect(repo.logged.single.milderNote, '');
+    });
+
+    testWidgets('a failed request keeps the answer: retry sends without asking again', (tester) async {
+      final repo = await openQuestion(tester, failures: 1);
+      await tester.tap(find.text(_milder));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), 'أخف');
+      await tester.tap(find.text('حفظ').last);
+      await tester.pumpAndSettle();
+      expect(repo.logged, isEmpty);
+      expect(find.textContaining('offline'), findsOneWidget);
+      await _tapText(tester, 'حفظ');
+      await tester.pumpAndSettle();
+      expect(find.text(_question), findsNothing);
+      expect(repo.logged.single.milderNote, 'أخف');
+
+      // The next attack is asked again
+      await _tapText(tester, 'تسجيل نوبة أخرى');
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'أمس');
+      await _tapText(tester, 'وقت تقريبي');
+      await tester.pump();
+      await _tapText(tester, 'صباحاً');
+      await tester.enterText(find.widgetWithText(TextField, 'ثوانٍ'), '40');
+      await _tapText(tester, 'نعم');
+      await _tapText(tester, 'حفظ');
+      await tester.pumpAndSettle();
+      expect(find.text(_question), findsOneWidget);
+    });
+  });
+
+  test('older servers and older attacks have no answer', () {
+    final json = {
+      'id': 1, 'case': 7, 'occurred_at': '2026-10-01T09:00:00Z', 'duration_seconds': 60,
+      'took_medication': false, 'created_at': '2026-10-01T10:00:00Z',
+    };
+    expect(AttackEventModel.fromJson(json).isMilder, isNull);
+    expect(AttackEventModel.fromJson(json).milderNote, '');
+    final milder = AttackEventModel.fromJson({...json, 'is_milder': true, 'milder_note': 'x'});
+    expect((milder.isMilder, milder.milderNote), (true, 'x'));
   });
 }
+
+const _question = 'هل شدة هذه النوبة مثل نوباتك المعتادة؟';
+const _usual = 'نعم، نفس النوبات المعتادة';
+const _milder = 'لا، هذه النوبة أخف';
 
 /// Scrolls the dialog to the widget first — chips can sit below the fold
 /// on a phone-size screen.

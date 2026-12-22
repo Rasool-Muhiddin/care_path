@@ -149,7 +149,7 @@ void main() {
     await tester.tap(find.text('4'));
     await tester.pump();
     expect(find.text('Stimulation current: 12.25 µA'), findsOneWidget);
-    expect(find.text('Bottom number: stimulation current (µA)'), findsOneWidget);
+    expect(find.text('Small bottom number: stimulation current (µA)'), findsOneWidget);
     await tester.tap(find.text('5'));
     await tester.pump();
     expect(find.text('Stimulation current: —'), findsOneWidget);
@@ -175,7 +175,7 @@ void main() {
   });
 
   group('attacks in the doctor/engineer calendar', () {
-    AttackEventModel attack(int id, DateTime utc, {int seconds = 8400, bool approx = false, DateTime? loggedAt}) =>
+    AttackEventModel attack(int id, DateTime utc, {int seconds = 8400, bool approx = false, DateTime? loggedAt, bool? milder, String note = ''}) =>
         AttackEventModel(
           id: id,
           caseId: 1,
@@ -183,6 +183,8 @@ void main() {
           timeIsApproximate: approx,
           durationSeconds: seconds,
           tookMedication: false,
+          isMilder: milder,
+          milderNote: note,
           createdAt: loggedAt ?? utc,
         );
     DateTime utc(int day, [int hour = 9]) => DateTime.utc(today.year, today.month, day, hour);
@@ -225,7 +227,7 @@ void main() {
     Color? fillOf(WidgetTester tester, String day) =>
         (tester.widget<Container>(cellOf(day)).decoration as BoxDecoration).color;
 
-    testWidgets('red count above the day, current below, same font size', (tester) async {
+    testWidgets('red count above the day, current below and smaller', (tester) async {
       // 100 attacks on the 20th: a count no day number can be confused with
       await pump(tester, [session(1, 20, 2100)], [for (var i = 0; i < 100; i++) attack(i, utc(20))]);
       expect(tester.takeException(), isNull);
@@ -237,7 +239,8 @@ void main() {
       final countStyle = tester.widget<Text>(count).style!;
       final currentStyle = tester.widget<Text>(current).style!;
       expect(countStyle.color, AppAccent.unlinked);
-      expect(countStyle.fontSize, currentStyle.fontSize);
+      expect(currentStyle.fontSize, lessThan(countStyle.fontSize!));
+      expect(currentStyle.fontSize, greaterThanOrEqualTo(10));
       final cell = tester.getRect(cellOf('20'));
       for (final f in [count, current]) {
         final r = tester.getRect(f);
@@ -289,9 +292,44 @@ void main() {
       expect(find.text('Attacks: 0'), findsOneWidget);
     });
 
+    testWidgets('green dot on days with a milder attack; details show the report and note', (tester) async {
+      await pump(tester, [session(1, 20, 12345.67), session(2, 22, 2100)], [
+        for (var i = 0; i < 12; i++) attack(i, utc(20, 5)),
+        attack(20, utc(20, 9), milder: true, note: 'كانت أخف وأقصر.'),
+        attack(21, utc(22, 5), milder: false),
+        attack(22, utc(24, 5)), // not asked
+        attack(23, utc(26, 5), milder: true),
+      ]);
+      expect(tester.takeException(), isNull);
+      Finder dotIn(String day) => find.descendant(of: cellOf(day), matching: find.byType(MilderDot));
+      expect(dotIn('20'), findsOneWidget);
+      expect(dotIn('26'), findsOneWidget);
+      expect(dotIn('22'), findsNothing);
+      expect(dotIn('24'), findsNothing);
+      final cell = tester.getRect(cellOf('20'));
+      final dot = tester.getRect(dotIn('20'));
+      expect(cell.contains(dot.topLeft) && cell.contains(dot.bottomRight), isTrue);
+      expect(find.text('Green dot: milder attack reported'), findsOneWidget);
+
+      const report = 'Patient reported this attack as milder than usual';
+      await tester.tap(find.text('20'));
+      await tester.pump();
+      expect(find.text('Attacks: 13'), findsOneWidget);
+      expect(find.text(report), findsOneWidget);
+      expect(tester.widget<Text>(find.text('كانت أخف وأقصر.')).textDirection, TextDirection.rtl);
+      await tester.tap(find.text('26'));
+      await tester.pump();
+      expect(find.text(report), findsOneWidget);
+      expect(find.text("Patient's note:"), findsNothing);
+      await tester.tap(find.text('22'));
+      await tester.pump();
+      expect(find.text(report), findsNothing);
+    });
+
     testWidgets('not shown without the staff cells (patient calendar)', (tester) async {
       await pump(tester, [session(1, 20, 2100)], [attack(1, utc(20)), attack(2, utc(22))], staff: false);
       expect(redText, findsNothing);
+      expect(find.byType(MilderDot), findsNothing);
       expect(tester.getSize(cellOf('20')).height, 36);
       await tester.tap(find.text('20'));
       await tester.pump();

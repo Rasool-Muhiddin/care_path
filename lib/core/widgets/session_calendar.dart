@@ -5,6 +5,7 @@ import '../attacks/attack_models.dart';
 import '../attacks/attack_stats.dart';
 import '../theme/app_theme.dart';
 import '../time/baghdad_time.dart';
+import 'auto_direction.dart';
 import 'glass_container.dart';
 
 // Session days are grouped by Baghdad day (core/time/baghdad_time.dart),
@@ -30,8 +31,11 @@ class SessionCalendarStrings {
     required this.currentLabel,
     required this.legendCurrent,
     required this.legendAttacks,
+    required this.legendMilder,
     required this.attacksOnDay,
     required this.attackDuration,
+    required this.milderAttack,
+    required this.patientNote,
     required this.noSessionOnDay,
     required this.today,
   });
@@ -50,10 +54,15 @@ class SessionCalendarStrings {
   /// Legend lines explaining the numbers in the staff cells (no room for units there)
   final String legendCurrent;
   final String legendAttacks;
+  final String legendMilder;
 
   /// Day details: attack count, one attack's duration, and a day with attacks only
   final String Function(int count) attacksOnDay;
   final String Function(int seconds) attackDuration;
+
+  /// Under an attack the patient marked as milder, and the label of their note
+  final String milderAttack;
+  final String patientNote;
   final String noSessionOnDay;
   final String today;
 
@@ -69,10 +78,13 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'Duration: $m min',
     timeLabel: 'Time',
     currentLabel: 'Stimulation current',
-    legendCurrent: 'Bottom number: stimulation current (µA)',
+    legendCurrent: 'Small bottom number: stimulation current (µA)',
     legendAttacks: 'Red number: attacks that day',
+    legendMilder: 'Green dot: milder attack reported',
     attacksOnDay: (n) => 'Attacks: $n',
     attackDuration: formatAttackDuration,
+    milderAttack: 'Patient reported this attack as milder than usual',
+    patientNote: "Patient's note",
     noSessionOnDay: 'No session on this day',
     today: 'Today',
   );
@@ -89,10 +101,13 @@ class SessionCalendarStrings {
     durationLabel: (m) => 'المدة: $m دقيقة',
     timeLabel: 'الوقت',
     currentLabel: 'تيار التحفيز',
-    legendCurrent: 'الرقم السفلي: تيار التحفيز (µA)',
+    legendCurrent: 'الرقم السفلي الصغير: تيار التحفيز (µA)',
     legendAttacks: 'الرقم الأحمر: نوبات ذلك اليوم',
+    legendMilder: 'النقطة الخضراء: نوبة أخف من المعتاد',
     attacksOnDay: (n) => 'عدد النوبات: $n',
     attackDuration: (s) => formatAttackDuration(s, arabic: true),
+    milderAttack: 'ذكر المريض أن هذه النوبة أخف من المعتاد',
+    patientNote: 'ملاحظة المريض',
     noSessionOnDay: 'لا توجد جلسة في هذا اليوم',
     today: 'اليوم',
   );
@@ -119,7 +134,8 @@ class SessionCalendar extends StatefulWidget {
   final Color accent;
 
   /// Doctor and engineer: taller day cells with the day's attack count above
-  /// the day number and its stimulation current below it ("—" for a session
+  /// the day number (with a green dot if the patient reported one of them as
+  /// milder) and its stimulation current, smaller, below it ("—" for a session
   /// without one). The patient's calendar keeps the compact cells.
   final bool showCurrent;
 
@@ -369,7 +385,8 @@ class _SessionCalendarState extends State<SessionCalendar> {
     final daySessions = _byDay[key];
     final count = daySessions?.length ?? 0;
     final hasSession = count > 0;
-    final attackCount = _attacksByDay[key]?.length ?? 0;
+    final dayAttacks = _attacksByDay[key] ?? const <AttackEventModel>[];
+    final attackCount = dayAttacks.length;
     final isSelected = key == _selectedKey;
     final isToday = key == todayKey;
     final accent = widget.accent;
@@ -407,6 +424,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
                 _staffCellContent(
                   dayText,
                   attackCount: attackCount,
+                  hasMilder: dayAttacks.any((a) => a.isMilder == true),
                   // Latest session of the day
                   current: hasSession ? daySessions!.last.stimulationCurrentLabel : null,
                 )
@@ -429,10 +447,17 @@ class _SessionCalendarState extends State<SessionCalendar> {
   }
 
   /// Three fixed lines, so day numbers line up across a row: attack count
-  /// (red, blank when there are none), day number, current ([current] null =
-  /// no session). Each line shrinks to fit the ~40 px cell of a narrow phone.
-  Widget _staffCellContent(Widget dayText, {required int attackCount, required String? current}) {
+  /// (red, blank when there are none) with the milder-attack dot, day number,
+  /// current ([current] null = no session), smaller than the attack count.
+  /// Each line shrinks to fit the ~40 px cell of a narrow phone.
+  Widget _staffCellContent(
+    Widget dayText, {
+    required int attackCount,
+    required bool hasMilder,
+    required String? current,
+  }) {
     const valueStyle = TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700, height: 1.2);
+    const currentStyle = TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600, height: 1.2);
     Widget line(Widget? child) => Expanded(
           child: Center(
             child: child == null ? null : FittedBox(fit: BoxFit.scaleDown, child: child),
@@ -445,7 +470,8 @@ class _SessionCalendarState extends State<SessionCalendar> {
         children: [
           line(attackCount == 0
               ? null
-              // Dark backing: red on the green session highlight is hard to read
+              // Dark backing: red (and the green dot) on the green session
+              // highlight is hard to read
               : DecoratedBox(
                   decoration: BoxDecoration(
                     color: AppGlassColors.baseDark.withValues(alpha: 0.8),
@@ -453,17 +479,23 @@ class _SessionCalendarState extends State<SessionCalendar> {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 5),
-                    child: Text(
-                      '$attackCount',
-                      maxLines: 1,
-                      style: valueStyle.copyWith(color: AppAccent.unlinked),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$attackCount',
+                          maxLines: 1,
+                          style: valueStyle.copyWith(color: AppAccent.unlinked),
+                        ),
+                        if (hasMilder) ...[const SizedBox(width: 4), const MilderDot()],
+                      ],
                     ),
                   ),
                 )),
           line(dayText),
           line(current == null
               ? null
-              : Text(current, maxLines: 1, textDirection: TextDirection.ltr, style: valueStyle)),
+              : Text(current, maxLines: 1, textDirection: TextDirection.ltr, style: currentStyle)),
         ],
       ),
     );
@@ -511,6 +543,12 @@ class _SessionCalendarState extends State<SessionCalendar> {
           ]),
         if (widget.showCurrent)
           Row(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(width: 14, child: Center(child: MilderDot())),
+            const SizedBox(width: 6),
+            Flexible(child: Text(s.legendMilder, style: legendText)),
+          ]),
+        if (widget.showCurrent)
+          Row(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.electric_bolt_outlined, size: 14, color: Colors.white70),
             const SizedBox(width: 6),
             // Flexible: wraps on narrow phones / large fonts instead of overflowing
@@ -524,6 +562,18 @@ class _SessionCalendarState extends State<SessionCalendar> {
       ],
     );
   }
+}
+
+/// Marks an attack the patient reported as milder than usual.
+class MilderDot extends StatelessWidget {
+  const MilderDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 7,
+        height: 7,
+        decoration: const BoxDecoration(color: Color(0xFF4ADE80), shape: BoxShape.circle),
+      );
 }
 
 class _PickerCell extends StatelessWidget {
@@ -570,7 +620,8 @@ class _PickerCell extends StatelessWidget {
 
 /// Details for the session(s) on the selected day: date, time, stimulation
 /// current ("—" for old sessions) and duration (only when recorded). For
-/// staff also the day's attacks: count, then time and duration of each.
+/// staff also the day's attacks: count, then time and duration of each, and
+/// for a milder one the patient's report and note.
 class _DayDetails extends StatelessWidget {
   const _DayDetails({
     required this.dayKey,
@@ -594,6 +645,34 @@ class _DayDetails extends StatelessWidget {
     return '${a.timeIsApproximate ? '~' : ''}${_two(t.hour)}:${_two(t.minute)}'
         ' · ${strings.attackDuration(a.durationSeconds)}';
   }
+
+  Widget _milderReport(AttackEventModel attack, TextStyle style) => Padding(
+        padding: const EdgeInsetsDirectional.only(start: 10, top: 2, bottom: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(padding: EdgeInsets.only(top: 5), child: MilderDot()),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(strings.milderAttack, style: style.copyWith(color: Colors.white)),
+                  if (attack.milderNote.isNotEmpty) ...[
+                    Text('${strings.patientNote}:', style: style),
+                    // Usually Arabic on an English screen: its own direction
+                    Text(
+                      attack.milderNote,
+                      textDirection: directionOf(attack.milderNote),
+                      style: style.copyWith(color: Colors.white),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -646,7 +725,10 @@ class _DayDetails extends StatelessWidget {
                   ? hint
                   : hint.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
             ),
-            for (final attack in attacks!) Text(_attackLine(attack), style: hint),
+            for (final attack in attacks!) ...[
+              Text(_attackLine(attack), style: hint),
+              if (attack.isMilder == true) _milderReport(attack, hint),
+            ],
           ],
         ],
       ),

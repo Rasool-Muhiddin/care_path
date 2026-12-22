@@ -114,6 +114,8 @@ List<AttackEventModel> _attacks(bool migraine) => [
           durationSeconds: migraine ? (2 + i) * 3600 + 20 * 60 : 60 + i * 15,
           severity: migraine ? 3 + i : null,
           tookMedication: i.isOdd,
+          isMilder: i.isEven,
+          milderNote: i.isEven ? 'كانت أخف وأقصر من النوبات السابقة، ولم أحتج إلى النوم بعدها.' : '',
           createdAt: _daysAgo(d - (i == 3 ? 2 : 0), 20),
         ),
     ];

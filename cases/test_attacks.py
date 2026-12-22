@@ -127,6 +127,53 @@ class AttackEventCreateTests(AttackEventTestBase):
         self.assertEqual(AttackEvent.objects.filter(case=self.case_1).count(), 3)
 
 
+class MilderAttackTests(AttackEventTestBase):
+    def test_milder_with_note(self):
+        response = self.post(self.patient_1, is_milder=True, milder_note="  أخف من قبل\x0b ")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        event = AttackEvent.objects.get(pk=response.data["id"])
+        self.assertIs(event.is_milder, True)
+        self.assertEqual(event.milder_note, "أخف من قبل")
+        self.assertIs(response.data["is_milder"], True)
+
+    def test_milder_without_note_and_usual(self):
+        for value in (True, False):
+            occurred = (timezone.now() - timedelta(days=1 + value)).isoformat()
+            response = self.post(self.patient_1, occurred_at=occurred, is_milder=value, milder_note="")
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+            event = AttackEvent.objects.get(pk=response.data["id"])
+            self.assertIs(event.is_milder, value)
+            self.assertEqual(event.milder_note, "")
+
+    def test_older_app_does_not_send_the_answer(self):
+        response = self.post(self.patient_1)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        event = AttackEvent.objects.get(pk=response.data["id"])
+        self.assertIsNone(event.is_milder)
+        self.assertEqual(event.milder_note, "")
+
+    def test_form_encoded_request_without_the_answer_is_not_asked(self):
+        # A plain BooleanField would read a missing form value as False
+        response = self.client_for(self.patient_1).post(ATTACKS, self.payload())
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIsNone(response.data["is_milder"])
+
+    def test_note_is_kept_only_for_a_milder_attack(self):
+        response = self.post(self.patient_1, is_milder=False, milder_note="note")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(AttackEvent.objects.get(pk=response.data["id"]).milder_note, "")
+
+    def test_note_length_limit(self):
+        response = self.post(self.patient_1, is_milder=True, milder_note="x" * 1001)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("milder_note", response.data)
+
+    def test_doctor_reads_the_answer(self):
+        self.post(self.patient_1, is_milder=True, milder_note="less pain")
+        event = results(self.client_for(self.doctor_a).get(ATTACKS))[0]
+        self.assertEqual((event["is_milder"], event["milder_note"]), (True, "less pain"))
+
+
 class AttackEventReadDeleteTests(AttackEventTestBase):
     def setUp(self):
         super().setUp()

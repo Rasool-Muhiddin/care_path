@@ -13,6 +13,7 @@ from .models import (
     ATTACK_FUTURE_TOLERANCE,
     ATTACK_MAX_DAYS_BACK,
     MAX_ATTACK_DURATION_SECONDS,
+    MILDER_NOTE_MAX_LENGTH,
     AttackEvent,
     AttackLogConfirmation,
     Case,
@@ -246,6 +247,8 @@ class AttackEventSerializer(serializers.ModelSerializer):
     - duration_seconds: 1 .. الحد الأقصى حسب التشخيص.
     - severity: إلزامي 1–10 للشقيقة، ومرفوض للصرع.
     - took_medication: إلزامي.
+    - is_milder / milder_note: optional (app versions up to 0.1.13 don't send
+      them). A note without is_milder=true is dropped, not an error.
     - ضغطة مكررة (طلب مطابق خلال 60 ثانية) تُرفض — يُعاد الفحص داخل قفل
       صف الحالة في create() حتى لا يمر طلبان متزامنان.
     """
@@ -260,10 +263,15 @@ class AttackEventSerializer(serializers.ModelSerializer):
             "duration_seconds",
             "severity",
             "took_medication",
+            "is_milder",
+            "milder_note",
             "created_at",
         ]
         read_only_fields = ["id", "created_at"]
-        extra_kwargs = {"took_medication": {"required": True}}
+        extra_kwargs = {
+            "took_medication": {"required": True},
+            "milder_note": {"max_length": MILDER_NOTE_MAX_LENGTH},
+        }
 
     def validate(self, attrs):
         request = self.context["request"]
@@ -299,6 +307,9 @@ class AttackEventSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"severity": "شدة النوبة مطلوبة (من 1 إلى 10)."})
         elif severity is not None:
             raise serializers.ValidationError({"severity": "الشدة تُسجَّل لنوبات الشقيقة فقط."})
+
+        if not attrs.get("is_milder"):
+            attrs["milder_note"] = ""
         return attrs
 
     def create(self, validated_data):

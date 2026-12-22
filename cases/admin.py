@@ -2,12 +2,15 @@ import io
 import zipfile
 from datetime import timedelta
 
+from django import forms
 from django.contrib import admin, messages
+from django.db import models
 from django.db.models import Count, Exists, OuterRef
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
+from django.utils.text import Truncator
 
 from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMixin, confirm_action
 from devices.models import engineers_of_device, engineers_prefetch
@@ -32,10 +35,13 @@ class SessionInline(admin.TabularInline):
 class AttackInline(admin.TabularInline):
     model = AttackEvent
     extra = 0
-    fields = ("occurred_at", "time_is_approximate", "duration_seconds", "severity", "took_medication", "created_at")
+    fields = ("occurred_at", "time_is_approximate", "duration_seconds", "severity", "took_medication",
+              "is_milder", "milder_note", "created_at")
     readonly_fields = ("created_at",)
     ordering = ("-occurred_at", "-id")
     show_change_link = True
+    # The default 10-row text area makes every attack row very tall
+    formfield_overrides = {models.TextField: {"widget": forms.Textarea(attrs={"rows": 2, "cols": 30})}}
 
 
 class ConfirmationInline(admin.TabularInline):
@@ -204,15 +210,21 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
 class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     list_display = (
         "id", "case", "occurred_at", "time_is_approximate", "duration_seconds",
-        "severity", "took_medication", "logged_late", "created_at",
+        "severity", "took_medication", "is_milder", "short_milder_note", "logged_late", "created_at",
     )
-    list_filter = ("took_medication", "time_is_approximate", "case__diagnosis_type")
-    search_fields = ("=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name")
+    list_filter = ("is_milder", "took_medication", "time_is_approximate", "case__diagnosis_type")
+    search_fields = (
+        "=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name", "milder_note",
+    )
     date_hierarchy = "occurred_at"
     ordering = ("-occurred_at", "-id")
     autocomplete_fields = ("case",)
     readonly_fields = ("created_at",)
     list_select_related = ("case__patient",)
+
+    @admin.display(description="milder attack note", ordering="milder_note")
+    def short_milder_note(self, obj):
+        return Truncator(obj.milder_note).chars(60) or "—"
 
     @admin.display(description="logged late (>24 h)", boolean=True)
     def logged_late(self, obj):

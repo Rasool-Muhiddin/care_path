@@ -84,6 +84,8 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
             (Case, "?activity=active"),
             (TreatmentSession, f"?q=patient_1&session_date__year={timezone.now().year}"),
             (AttackEvent, "?q=patient_1"),
+            (AttackEvent, "?is_milder__exact=1"),
+            (AttackEvent, "?is_milder__isnull=True"),
             (User, "?role__exact=doctor&q=doctor"),
             (ChatMessage, "?q=hello"),
             (DiscussionMessage, "?deleted_at__isempty=1"),
@@ -98,6 +100,14 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
         self.assertNotContains(response, "(mA)")
         listing = self.client.get(changelist(TreatmentSession))
         self.assertContains(listing, "\u00b5A")
+
+    def test_milder_attacks_column_and_filter(self):
+        AttackEvent.objects.filter(pk=self.attack.pk).update(is_milder=True, milder_note="felt lighter")
+        listing = self.client.get(changelist(AttackEvent) + "?is_milder__exact=1")
+        self.assertContains(listing, "felt lighter")
+        self.assertNotContains(self.client.get(changelist(AttackEvent) + "?is_milder__exact=0"), "felt lighter")
+        self.assertContains(self.client.get(change(self.attack)), 'name="is_milder"')
+        self.assertContains(self.client.get(change(self.attack)), 'name="milder_note"')
 
     def test_add_pages_load(self):
         for model in (Case, CaseVisit, TreatmentSession, AttackEvent, User, Clinic, DeviceType, type(self.device_1), AppVersion):

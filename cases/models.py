@@ -273,6 +273,16 @@ class Case(models.Model):
         return f"Case #{self.pk} - {self.patient} ({self.get_diagnosis_type_display()})"
 
 
+# Control characters (e.g. the vertical tab Word pastes as a line break) are
+# not allowed in an Excel cell; tab and line breaks are.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def clean_free_text(text) -> str:
+    """Free text as stored: trimmed, without control characters."""
+    return _CONTROL_CHARACTERS.sub(" ", text or "").strip()
+
+
 # ---------------------------------------------------------------------------
 # تسجيل النوبات عند حدوثها (بديل التقرير الأسبوعي الإلزامي)
 # ---------------------------------------------------------------------------
@@ -291,6 +301,8 @@ ATTACK_FUTURE_TOLERANCE = timedelta(minutes=5)
 ATTACK_DELETE_WINDOW = timedelta(hours=24)
 # طلب مطابق تماماً لنوبة حُفظت قبل أقل من هذه المدة = ضغطة مكررة
 ATTACK_DUPLICATE_WINDOW = timedelta(seconds=60)
+# Longest milder_note the API accepts (the app's text field has the same limit)
+MILDER_NOTE_MAX_LENGTH = 1000
 
 
 class AttackEvent(models.Model):
@@ -303,6 +315,9 @@ class AttackEvent(models.Model):
       time_is_approximate=True.
     - severity: 1–10 للشقيقة فقط (إلزامي)، وفارغ دائماً للصرع.
     - التسجيل المتأخر يُحسب من الفرق بين created_at و occurred_at.
+    - is_milder: the patient's answer to "was this attack like your usual
+      ones, or milder?". NULL = not asked (older attacks and app versions).
+    - milder_note: optional, why it was milder; only with is_milder=True.
     """
 
     case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="attack_events")
@@ -315,6 +330,17 @@ class AttackEvent(models.Model):
         null=True, blank=True, help_text="شدة النوبة 1–10 (الشقيقة فقط)"
     )
     took_medication = models.BooleanField(help_text="هل أخذ المريض دواءً للنوبة")
+    is_milder = models.BooleanField(
+        "milder than usual", null=True, blank=True,
+        help_text="The patient's answer: was this attack milder than the usual ones? (Unknown = not asked)",
+    )
+    milder_note = models.TextField(
+        "milder attack note", blank=True,
+        # db_default: code from before this field can still insert attacks
+        # (between migrate and restart, or after a code rollback)
+        default="", db_default="",
+        help_text="Why the attack was milder, in the patient's words (optional)",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -340,8 +366,14 @@ class AttackEvent(models.Model):
         if self.duration_seconds is not None and max_duration is not None:
             if not 1 <= self.duration_seconds <= max_duration:
                 errors["duration_seconds"] = f"Duration must be between 1 and {max_duration} seconds."
+        if (self.milder_note or "").strip() and not self.is_milder:
+            errors["milder_note"] = "A note belongs to a milder attack: set \"milder than usual\" to Yes or clear it."
         if errors:
             raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.milder_note = clean_free_text(self.milder_note)
+        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         if self.occurred_at is None:
@@ -377,11 +409,6 @@ class AttackLogConfirmation(models.Model):
 # ---------------------------------------------------------------------------
 # Clinic visits (the doctor's update after each visit)
 # ---------------------------------------------------------------------------
-
-# Control characters (e.g. the vertical tab Word pastes as a line break) are
-# not allowed in an Excel cell; tab and line breaks are.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-
 
 class CaseVisit(models.Model):
     """
@@ -436,7 +463,7 @@ class CaseVisit(models.Model):
 
     def save(self, *args, **kwargs):
         for field in self.TEXT_FIELDS:
-            setattr(self, field, _CONTROL_CHARACTERS.sub(" ", getattr(self, field) or "").strip())
+            setattr(self, field, clean_free_text(getattr(self, field)))
         if self.visit_number is not None:
             return super().save(*args, **kwargs)
         # One transaction: the counter row stays locked until the visit is

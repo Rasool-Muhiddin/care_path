@@ -57,10 +57,14 @@ class _MilderQuestion extends StatelessWidget {
                 side: BorderSide(color: Colors.white.withValues(alpha: 0.4)),
                 padding: padding,
                 shape: shape,
-                textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w400),
               ),
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('نعم، نفس النوبات المعتادة', textAlign: TextAlign.center),
+              // Styled here, not in styleFrom: a textStyle there drops the app font
+              child: const Text(
+                'نعم، نفس النوبات المعتادة',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400),
+              ),
             ),
             const SizedBox(height: 12),
             FilledButton(
@@ -69,10 +73,13 @@ class _MilderQuestion extends StatelessWidget {
                 foregroundColor: AppGlassColors.baseDark,
                 padding: padding,
                 shape: shape,
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('لا، هذه النوبة أخف', textAlign: TextAlign.center),
+              child: const Text(
+                'لا، هذه النوبة أخف',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
             ),
           ],
         ),

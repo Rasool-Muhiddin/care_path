@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/export/export_excel_button.dart';
+import '../../../core/export/case_export_button.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
@@ -128,7 +128,7 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
           foregroundColor: Colors.white,
           title: const Text('Case Details', style: TextStyle(color: Colors.white)),
           actions: [
-            ExportExcelButton(caseId: c.id, caseCreatedAt: c.createdAt),
+            CaseExportButton(caseId: c.id, caseCreatedAt: c.createdAt),
             IconButton(
               icon: const Icon(Icons.edit_outlined, color: Colors.white),
               tooltip: 'Edit case',

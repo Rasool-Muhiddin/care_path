@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/attacks/attack_repository.dart';
-import '../../../core/export/export_excel_button.dart';
+import '../../../core/export/case_export_button.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/glass_container.dart';
@@ -73,7 +73,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
           foregroundColor: Colors.white,
           title: const Text('Patient Details', style: TextStyle(color: Colors.white)),
           actions: [
-            ExportExcelButton(caseId: c.id, caseCreatedAt: c.createdAt),
+            CaseExportButton(caseId: c.id, caseCreatedAt: c.createdAt),
             if (canMessage)
               IconButton(
                 icon: const Icon(Icons.chat_bubble_outline, color: Colors.white),

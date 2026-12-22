@@ -8,7 +8,7 @@ import 'file_saver.dart' as saver;
 
 typedef SaveExportedFile = Future<void> Function(Uint8List bytes, String filename, String mimeType, {Rect? origin});
 
-/// Repository used by [ExportExcelButton]; overridden in tests.
+/// Repository used by [CaseExportButton]; overridden in tests.
 final caseExportRepositoryProvider = Provider<CaseExportRepository>(
   (ref) => caseExportRepositoryFor(ref.read(apiClientProvider)),
 );
@@ -18,12 +18,14 @@ final saveExportedFileProvider = Provider<SaveExportedFile>((ref) => saver.saveE
 
 enum _Range { all, custom }
 
-/// "Export to Excel" in the AppBar of the doctor's and engineer's case
-/// screens (patients never see it; the server enforces it too). Menu: whole
-/// history, or a date range. Shows a spinner while the workbook downloads
-/// and a clear message when it fails.
-class ExportExcelButton extends ConsumerStatefulWidget {
-  const ExportExcelButton({super.key, required this.caseId, this.caseCreatedAt});
+/// The export menu ("Export to Excel" / "Export PDF") in the AppBar of the
+/// doctor's and engineer's case screens (patients never see it; the server
+/// enforces it too). For each format: whole history, or a date range. One
+/// icon for both: a second one would cut off the screen title on a 360 px
+/// phone. Shows a spinner while the file downloads and a clear message when
+/// it fails.
+class CaseExportButton extends ConsumerStatefulWidget {
+  const CaseExportButton({super.key, required this.caseId, this.caseCreatedAt});
 
   final int caseId;
 
@@ -31,13 +33,13 @@ class ExportExcelButton extends ConsumerStatefulWidget {
   final DateTime? caseCreatedAt;
 
   @override
-  ConsumerState<ExportExcelButton> createState() => _ExportExcelButtonState();
+  ConsumerState<CaseExportButton> createState() => _CaseExportButtonState();
 }
 
-class _ExportExcelButtonState extends ConsumerState<ExportExcelButton> {
+class _CaseExportButtonState extends ConsumerState<CaseExportButton> {
   bool _busy = false;
 
-  Future<void> _export(_Range range) async {
+  Future<void> _export(ExportFormat format, _Range range) async {
     DateTime? from;
     DateTime? to;
     if (range == _Range.custom) {
@@ -69,11 +71,13 @@ class _ExportExcelButtonState extends ConsumerState<ExportExcelButton> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
-      final file = await ref.read(caseExportRepositoryProvider).download(widget.caseId, from: from, to: to);
+      final file = await ref
+          .read(caseExportRepositoryProvider)
+          .download(widget.caseId, format, from: from, to: to);
       await ref.read(saveExportedFileProvider)(
         file.bytes,
         file.filename,
-        CaseExportRepository.xlsxMimeType,
+        format.mimeType,
         origin: origin,
       );
       if (kIsWeb) {
@@ -83,7 +87,7 @@ class _ExportExcelButtonState extends ConsumerState<ExportExcelButton> {
       messenger.showSnackBar(SnackBar(content: Text(e.message), backgroundColor: Colors.red.shade700));
     } catch (_) {
       messenger.showSnackBar(SnackBar(
-        content: const Text('Could not save the Excel file. Please try again.'),
+        content: Text('Could not save the ${format.label} file. Please try again.'),
         backgroundColor: Colors.red.shade700,
       ));
     } finally {
@@ -105,27 +109,26 @@ class _ExportExcelButtonState extends ConsumerState<ExportExcelButton> {
         ),
       );
     }
-    return PopupMenuButton<_Range>(
-      tooltip: 'Export to Excel',
+    return PopupMenuButton<(ExportFormat, _Range)>(
+      tooltip: 'Export (Excel, PDF)',
       icon: const Icon(Icons.file_download_outlined, color: Colors.white),
-      onSelected: _export,
-      itemBuilder: (_) => const [
-        PopupMenuItem(
-          value: _Range.all,
-          child: ListTile(
-            leading: Icon(Icons.table_view_outlined),
-            title: Text('Export to Excel (all time)'),
-            contentPadding: EdgeInsets.zero,
-          ),
-        ),
-        PopupMenuItem(
-          value: _Range.custom,
-          child: ListTile(
-            leading: Icon(Icons.date_range_outlined),
-            title: Text('Export a date range…'),
-            contentPadding: EdgeInsets.zero,
-          ),
-        ),
+      onSelected: (choice) => _export(choice.$1, choice.$2),
+      itemBuilder: (_) => [
+        for (final (format, title, icon) in const [
+          (ExportFormat.excel, 'Export to Excel', Icons.table_view_outlined),
+          (ExportFormat.pdf, 'Export PDF', Icons.picture_as_pdf_outlined),
+        ]) ...[
+          if (format != ExportFormat.excel) const PopupMenuDivider(),
+          for (final (range, label) in const [(_Range.all, 'all time'), (_Range.custom, 'date range…')])
+            PopupMenuItem(
+              value: (format, range),
+              child: ListTile(
+                leading: Icon(icon),
+                title: Text('$title ($label)'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+        ],
       ],
     );
   }

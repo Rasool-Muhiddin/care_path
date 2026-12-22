@@ -1,0 +1,58 @@
+from io import StringIO
+from unittest import mock
+
+from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from accounts.models import User, UserRole
+from treatments.models import TreatmentSession
+
+from .management.commands.seed_local_test import PASSWORD
+from .models import AttackEvent, Case
+
+
+def seed():
+    call_command("seed_local_test", stdout=StringIO())
+
+
+class SeedLocalTestTests(TestCase):
+    # The test runner always sets DEBUG to False
+    def test_refuses_when_debug_is_off(self):
+        with self.assertRaisesMessage(CommandError, "DEBUG is False"):
+            seed()
+        self.assertFalse(User.objects.exists())
+
+    @override_settings(DEBUG=True)
+    def test_refuses_a_remote_database(self):
+        with mock.patch.object(connection, "vendor", "postgresql"), \
+                mock.patch.dict(connection.settings_dict, {"HOST": "db.example.com"}):
+            with self.assertRaisesMessage(CommandError, "not on this computer"):
+                seed()
+        self.assertFalse(User.objects.exists())
+
+    @override_settings(DEBUG=True)
+    def test_seeds_resets_and_keeps_other_data(self):
+        other = User.objects.create_user("someone_else", password="x", role=UserRole.PATIENT)
+        for _ in range(2):
+            seed()
+            AttackEvent.objects.filter(is_milder=None).delete()  # changed while testing; the next run restores it
+        seed()
+        self.assertTrue(User.objects.filter(pk=other.pk).exists())
+        self.assertEqual(User.objects.filter(username__startswith="test_").count(), 5)
+        case = Case.objects.get()
+        case.full_clean()
+        attacks = case.attack_events.all()
+        for attack in attacks:
+            attack.full_clean()
+        self.assertEqual({a.is_milder for a in attacks}, {None, False, True})
+        self.assertTrue(any((a.created_at - a.occurred_at).days >= 2 for a in attacks))  # back-dated
+        self.assertGreater(case.sessions.count(), 20)
+        # Today is free, so the patient can end a session
+        self.assertFalse(TreatmentSession.objects.filter(created_at__date=timezone.localdate()).exists())
+        self.assertEqual(case.device.clinic.engineers()[0].username, "test_engineer")
+        self.assertTrue(User.objects.get(username="test_manager").is_manager)
+
+        response = self.client.post("/api/auth/login/", {"username": "test_patient", "password": PASSWORD})
+        self.assertEqual(response.status_code, 200)

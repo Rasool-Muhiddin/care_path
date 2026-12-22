@@ -45,7 +45,7 @@ final _sessions = [
     ),
 ];
 
-AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication = false}) => AttackEventModel(
+AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication = false, bool? milder}) => AttackEventModel(
       id: id,
       caseId: 7,
       occurredAt: _daysAgo(daysAgo),
@@ -53,6 +53,7 @@ AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication
       durationSeconds: 3 * 3600,
       severity: severity,
       tookMedication: medication,
+      isMilder: milder,
       createdAt: _daysAgo(daysAgo, 15),
     );
 
@@ -63,7 +64,7 @@ Widget _app(Widget child) => ProviderScope(
         caseAttacksProvider(7).overrideWith((ref) async => [
               _attack(1, 120), // outside the default 3-month window
               _attack(2, 2, severity: 4, medication: true),
-              _attack(3, 1, severity: 8),
+              _attack(3, 1, severity: 8, milder: true),
             ]),
         caseAttackConfirmationsProvider(7).overrideWith((ref) async => const <AttackLogConfirmationModel>[]),
       ],
@@ -86,6 +87,8 @@ void main() {
     expect(find.text('Attacks'), findsWidgets);
     expect(find.text('Sessions vs attacks'), findsOneWidget);
     expect(find.text('1 of 2 attacks'), findsOneWidget);
+    expect(find.text('Milder attacks'), findsOneWidget);
+    expect(find.text('1 (50%)'), findsOneWidget);
     expect(find.text('6.0 / 10'), findsOneWidget);
     expect(find.text('Attack log'), findsNothing);
     // Baseline 8 / month, shown per selected period (weekly = 8 × 12 / 52).
@@ -97,6 +100,8 @@ void main() {
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     expect(find.text('1 of 3 attacks'), findsOneWidget);
+    expect(find.text('1 (33%)'), findsOneWidget);
+    expect(find.text('1 milder than usual, of 3 (2 not asked)'), findsOneWidget);
     await tester.tap(find.text('Yearly'));
     await tester.pumpAndSettle();
     expect(find.text('Baseline (before treatment): 96 / year'), findsOneWidget);
@@ -182,6 +187,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('This month'), findsOneWidget);
     expect(find.text('Last month'), findsOneWidget);
+    expect(find.textContaining('Milder attacks:'), findsOneWidget);
 
     await tester.tap(find.text('View detailed statistics'));
     await tester.pumpAndSettle();

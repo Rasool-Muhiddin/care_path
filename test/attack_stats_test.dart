@@ -25,6 +25,7 @@ AttackEventModel attack(
   int seconds = 3600,
   int? severity,
   bool medication = false,
+  bool? milder,
 }) =>
     AttackEventModel(
       id: ++_id,
@@ -34,6 +35,7 @@ AttackEventModel attack(
       durationSeconds: seconds,
       severity: severity,
       tookMedication: medication,
+      isMilder: milder,
       createdAt: when.add(const Duration(hours: 1)),
     );
 
@@ -43,6 +45,28 @@ AttackLogConfirmationModel confirmation(DateTime when) =>
 final tomorrow = today.add(const Duration(days: 1));
 
 void main() {
+  test('milder attacks: count, share of all attacks, and attacks never asked about', () {
+    final a = AttackAnalysis(
+      caseCreatedAt: at(8, 1),
+      sessions: const [],
+      attacks: [
+        attack(at(9, 5)),
+        attack(at(9, 6), milder: false),
+        attack(at(9, 7), milder: true),
+        attack(at(10, 2), milder: true),
+      ],
+      confirmations: const [],
+      today: today,
+    );
+    final september = a.calendarMonth(1);
+    expect((september.milderCount, september.milderNotAskedCount), (1, 1));
+    expect(september.milderShare, closeTo(1 / 3, 0.0001));
+    expect(september.milderLabel, '1 (33%)');
+    expect(a.calendarMonth(0).milderLabel, '1 (100%)');
+    expect(a.calendarMonth(2).milderShare, isNull);
+    expect(a.calendarMonth(2).milderLabel, '0');
+  });
+
   test('range summary counts attacks and sessions of every phase inside the range', () {
     final a = AttackAnalysis(
       caseCreatedAt: at(9, 1),

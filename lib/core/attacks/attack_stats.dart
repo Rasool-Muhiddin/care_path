@@ -87,6 +87,18 @@ class PeriodStats {
 
   int get medicatedCount => attacks.where((a) => a.tookMedication).length;
   double? get medicatedShare => attacks.isEmpty ? null : medicatedCount / attacks.length;
+
+  /// Attacks the patient reported as milder than usual.
+  int get milderCount => attacks.where((a) => a.isMilder == true).length;
+  double? get milderShare => attacks.isEmpty ? null : milderCount / attacks.length;
+
+  /// Attacks logged without the question (before it existed): their share of
+  /// [attackCount] makes [milderShare] look lower than it is.
+  int get milderNotAskedCount => attacks.where((a) => a.isMilder == null).length;
+
+  /// "2 (40%)", or "0" without attacks
+  String get milderLabel =>
+      attacks.isEmpty ? '0' : '$milderCount (${(milderShare! * 100).round()}%)';
 }
 
 class AttackAnalysis {

@@ -355,6 +355,16 @@ class _SummaryGrid extends StatelessWidget {
         value: hasAttacks ? '${(s.medicatedShare! * 100).round()}%' : '—',
         detail: hasAttacks ? '${s.medicatedCount} of ${s.attackCount} attacks' : null,
       ),
+      _SummaryTile(
+        icon: Icons.trending_down,
+        color: AppAccent.patient,
+        label: 'Milder attacks',
+        value: s.milderLabel,
+        detail: hasAttacks
+            ? '${s.milderCount} milder than usual, of ${s.attackCount}'
+                '${s.milderNotAskedCount > 0 ? ' (${s.milderNotAskedCount} not asked)' : ''}'
+            : null,
+      ),
     ];
 
     return LayoutBuilder(
@@ -412,8 +422,8 @@ class _SummaryTile extends StatelessWidget {
 }
 
 /// Compact attack summary for the doctor's/engineer's case screen: attacks
-/// this month vs last month, this month's average duration and severity
-/// (migraine), and a button to the detailed statistics screen.
+/// this month vs last month, how many of them were milder than usual, and a
+/// button to the detailed statistics screen.
 class AttackSummaryCard extends ConsumerWidget {
   const AttackSummaryCard({
     super.key,
@@ -444,16 +454,27 @@ class AttackSummaryCard extends ConsumerWidget {
         final thisMonth = analysis.calendarMonth(0);
         final lastMonth = analysis.calendarMonth(1);
         final diff = thisMonth.attackCount - lastMonth.attackCount;
-        return Row(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _Figure('This month', '${thisMonth.attackCount}')),
-            Expanded(child: _Figure('Last month', '${lastMonth.attackCount}')),
-            Expanded(
-              child: _Figure(
-                'Change',
-                diff == 0 ? '±0' : (diff > 0 ? '+$diff' : '$diff'),
-                color: diff > 0 ? AppAccent.unlinked : (diff < 0 ? AppAccent.patient : null),
-              ),
+            Row(
+              children: [
+                Expanded(child: _Figure('This month', '${thisMonth.attackCount}')),
+                Expanded(child: _Figure('Last month', '${lastMonth.attackCount}')),
+                Expanded(
+                  child: _Figure(
+                    'Change',
+                    diff == 0 ? '±0' : (diff > 0 ? '+$diff' : '$diff'),
+                    color: diff > 0 ? AppAccent.unlinked : (diff < 0 ? AppAccent.patient : null),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Milder attacks: ${thisMonth.milderLabel} this month, ${lastMonth.milderLabel} last month',
+              style: _Txt.hint,
+              textAlign: TextAlign.center,
             ),
           ],
         );

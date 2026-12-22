@@ -1,6 +1,6 @@
 import 'package:axon/core/attacks/attack_stats.dart';
 import 'package:axon/core/attacks/current_stats.dart';
-import 'package:axon/core/widgets/stimulation_current_chart.dart';
+import 'package:axon/core/widgets/current_vs_attacks_chart.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -35,7 +35,8 @@ void main() {
     expect(series.min, 0.75);
     expect(series.max, 2.0);
     expect(series.average, closeTo(1.25, 1e-9));
-    expect(series.xOf(DateTime.utc(2026, 3, 5)), 4);
+    expect(series.averageIn(DateTime.utc(2026, 3, 1), DateTime.utc(2026, 3, 21)), 1.5);
+    expect(series.averageIn(DateTime.utc(2026, 3, 6), DateTime.utc(2026, 3, 20)), isNull);
   });
 
   test('empty range has no summary values', () {
@@ -49,10 +50,10 @@ void main() {
     final from = DateTime.utc(2020, 1, 1);
     final to = DateTime.utc(2026, 12, 1);
     for (final g in StatsGranularity.values) {
-      final labels = StimulationCurrentChart.axisLabels(from, to, g);
+      final labels = CurrentVsAttacksChart.axisLabels(from, to, g);
       expect(labels.length, inInclusiveRange(1, 6), reason: '$g');
       expect(labels.keys.every((x) => x >= 0 && x < to.difference(from).inDays), isTrue);
     }
-    expect(StimulationCurrentChart.axisLabels(from, to, StatsGranularity.yearly).values.first, '2020');
+    expect(CurrentVsAttacksChart.axisLabels(from, to, StatsGranularity.yearly).values.first, '2020');
   });
 }

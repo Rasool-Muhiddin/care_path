@@ -7,10 +7,10 @@ import '../../core/attacks/attack_stats.dart';
 import '../../core/attacks/current_stats.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/current_vs_attacks_chart.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
 import '../../core/widgets/sessions_vs_attacks_chart.dart';
-import '../../core/widgets/stimulation_current_chart.dart';
 import '../doctor/models/case_model.dart';
 import '../patient/models/session_model.dart';
 import '../patient/models/stimulation_current.dart';
@@ -39,10 +39,11 @@ enum StatsPeriod {
 /// Detailed attack statistics for one case — shared by the doctor and the
 /// engineer (English, LTR; the patient doesn't get this screen).
 ///
-/// Top to bottom: period selector, summary cards for that period, and the
-/// sessions-vs-attacks chart grouped weekly/monthly/yearly. Nothing here
-/// grows with the size of the history: the chart is capped at
-/// [maxChartPeriods] bars and there are no per-attack or per-period lists.
+/// Top to bottom: period selector, summary cards for that period, the
+/// sessions-vs-attacks chart grouped weekly/monthly/yearly, and the
+/// stimulation current against the attacks. Nothing here
+/// grows with the size of the history: the first chart is capped at
+/// [maxChartPeriods] bars, the second always fits the width, and there are no per-attack or per-period lists.
 class AttackStatisticsScreen extends ConsumerStatefulWidget {
   const AttackStatisticsScreen({
     super.key,
@@ -268,12 +269,12 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         ),
         const SizedBox(height: 24),
 
-        // --- Stimulation current per session (same period and grouping) ---
+        // --- Stimulation current vs attacks (same period and grouping) ---
         const SectionHeader(
           icon: Icons.electric_bolt_outlined,
           color: AppAccent.doctor,
-          title: 'Stimulation Current (µA)',
-          subtitleText: 'One point per session; sessions without a recorded value are skipped.',
+          title: 'Current vs attacks',
+          subtitleText: 'One point per session with a recorded current. Tap the chart for details.',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -282,8 +283,12 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _CurrentSummary(series: current),
-              const SizedBox(height: 14),
-              StimulationCurrentChart(series: current, granularity: granularity),
+              const SizedBox(height: 12),
+              CurrentVsAttacksChart(
+                series: current,
+                periods: analysis.periods(start, end, CurrentVsAttacksChart.barGranularity(granularity)),
+                granularity: granularity,
+              ),
             ],
           ),
         ),
@@ -300,7 +305,7 @@ class _CurrentSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const color = StimulationCurrentChart.lineColor;
+    const color = CurrentVsAttacksChart.currentColor;
     final figures = [
       _Figure('Last', formatStimulationCurrentWithUnit(series.last), color: color, small: true),
       _Figure('Average', formatStimulationCurrentWithUnit(series.average), small: true),

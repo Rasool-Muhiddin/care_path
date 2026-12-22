@@ -87,7 +87,8 @@ void main() {
     expect(find.text('Attacks'), findsWidgets);
     expect(find.text('Sessions vs attacks'), findsOneWidget);
     expect(find.text('1 of 2 attacks'), findsOneWidget);
-    expect(find.text('Milder attacks'), findsOneWidget);
+    expect(find.text('Milder attacks'), findsNWidgets(3)); // summary card, chart chip and legend
+    expect(find.text('Current vs attacks'), findsOneWidget);
     expect(find.text('1 (50%)'), findsOneWidget);
     expect(find.text('6.0 / 10'), findsOneWidget);
     expect(find.text('Attack log'), findsNothing);

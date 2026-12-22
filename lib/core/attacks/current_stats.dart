@@ -40,6 +40,12 @@ class CurrentSeries {
   double? get average =>
       points.isEmpty ? null : points.fold<double>(0, (s, p) => s + p.value) / points.length;
 
-  /// X position of [day]: whole days since [start].
-  double xOf(DateTime day) => day.difference(start).inDays.toDouble();
+  /// Average over the points of the Baghdad days [from, to); null without any.
+  double? averageIn(DateTime from, DateTime to) {
+    final values = [
+      for (final p in points)
+        if (!p.day.isBefore(from) && p.day.isBefore(to)) p.value,
+    ];
+    return values.isEmpty ? null : values.reduce((a, b) => a + b) / values.length;
+  }
 }

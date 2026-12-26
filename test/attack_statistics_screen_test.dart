@@ -88,9 +88,10 @@ void main() {
     expect(find.text('Attacks'), findsWidgets);
     expect(find.text('Sessions vs attacks'), findsOneWidget);
     expect(find.text('1 of 2 attacks'), findsOneWidget);
-    expect(find.text('Milder attacks'), findsOneWidget);
+    expect(find.text('Attacks by category'), findsOneWidget);
     expect(find.text('Current vs attacks'), findsOneWidget);
-    expect(find.text('1 (50%)'), findsOneWidget);
+    expect(find.text('1 (50%)'), findsNWidgets(2)); // normal, milder
+    expect(find.text('0 (0%)'), findsOneWidget); // short
     expect(find.text('6.0 / 10'), findsOneWidget);
     expect(find.text('Attack log'), findsNothing);
     // Baseline 8 / month, shown per selected period (weekly = 8 × 12 / 52).
@@ -103,7 +104,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 of 3 attacks'), findsOneWidget);
     expect(find.text('1 (33%)'), findsOneWidget);
-    expect(find.text('1 milder than usual, of 3 (2 not asked)'), findsOneWidget);
+    expect(find.text('2 (67%)'), findsOneWidget);
+    expect(find.text('2 of the normal attacks were logged without the milder question.'), findsOneWidget);
     await tester.tap(find.text('Yearly'));
     await tester.pumpAndSettle();
     expect(find.text('Baseline (before treatment): 96 / year'), findsOneWidget);
@@ -169,7 +171,7 @@ void main() {
       await tester.tap(find.text(period));
       await tester.pumpAndSettle();
       for (final view in ['Weekly', 'Monthly', 'Yearly']) {
-        await tester.ensureVisible(find.text(view));
+        await tester.scrollUntilVisible(find.text(view), 200, scrollable: find.byType(Scrollable).first);
         await tester.pumpAndSettle();
         await tester.tap(find.text(view), warnIfMissed: false); // disabled segments ignore the tap
         await tester.pumpAndSettle();

@@ -367,16 +367,6 @@ class _SummaryGrid extends StatelessWidget {
         value: hasAttacks ? '${(s.medicatedShare! * 100).round()}%' : '—',
         detail: hasAttacks ? '${s.medicatedCount} of ${s.attackCount} attacks' : null,
       ),
-      _SummaryTile(
-        icon: Icons.trending_down,
-        color: AppAccent.patient,
-        label: 'Milder attacks',
-        value: s.milderLabel,
-        detail: hasAttacks
-            ? '${s.milderCount} milder than usual, of ${s.attackCount}'
-                '${s.milderNotAskedCount > 0 ? ' (${s.milderNotAskedCount} not asked)' : ''}'
-            : null,
-      ),
     ];
 
     return LayoutBuilder(
@@ -386,9 +376,58 @@ class _SummaryGrid extends StatelessWidget {
         return Wrap(
           spacing: gap,
           runSpacing: gap,
-          children: [for (final t in tiles) SizedBox(width: width, child: t)],
+          children: [
+            for (final t in tiles) SizedBox(width: width, child: t),
+            SizedBox(width: constraints.maxWidth, child: _CategoryTile(stats: s)),
+          ],
         );
       },
+    );
+  }
+}
+
+/// The period's attacks per category: count and share of all attacks.
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile({required this.stats});
+  final PeriodStats stats;
+
+  static String _meaning(AttackCategory c) => switch (c) {
+        AttackCategory.normal => 'All other attacks',
+        AttackCategory.milder => 'Reported as milder, $shortAttackSeconds s or longer',
+        AttackCategory.short => 'Under $shortAttackSeconds s',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final notAsked = stats.normalNotAskedCount;
+    return GlassContainer(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Attacks by category', style: _Txt.label),
+          for (final c in AttackCategory.values)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  AttackCategoryBadge(c, c.label, minWidth: 58),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(_meaning(c), style: _Txt.hint)),
+                  const SizedBox(width: 8),
+                  Text(stats.shareLabel(c), style: _Txt.value.copyWith(fontSize: 16)),
+                ],
+              ),
+            ),
+          if (notAsked > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              '$notAsked of the normal attacks ${notAsked == 1 ? 'was' : 'were'} logged without the milder question.',
+              style: _Txt.hint,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

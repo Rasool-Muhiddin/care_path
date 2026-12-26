@@ -450,10 +450,10 @@ class _Marker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-        dimension: attacks.length > 1 ? 22 : 12,
+        dimension: attacks.length > 1 ? 22 : 13,
         child: FittedBox(
           child: CustomPaint(
-            size: const Size.square(22),
+            size: Size.square(attacks.isEmpty ? 13 : 22),
             painter: _MarkerPainter(CurrentDayPainter(hasCurrent: hasCurrent, attacks: attacks)),
           ),
         ),

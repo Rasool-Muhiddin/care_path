@@ -486,8 +486,8 @@ class _SessionCalendarState extends State<SessionCalendar> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (final (i, (category, count)) in counts.indexed) ...[
-                      if (i > 0) const SizedBox(width: 2),
-                      AttackCategoryBadge(category, '$count', minWidth: 15),
+                      if (i > 0) const SizedBox(width: 1.5),
+                      AttackCategoryBadge(category, '$count', compact: counts.length > 1),
                     ],
                   ],
                 )),

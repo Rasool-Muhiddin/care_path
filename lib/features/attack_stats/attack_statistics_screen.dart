@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/attacks/attack_category.dart';
 import '../../core/attacks/attack_models.dart';
 import '../../core/attacks/attack_repository.dart';
 import '../../core/attacks/attack_stats.dart';
 import '../../core/attacks/current_stats.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/attack_category_badge.dart';
 import '../../core/widgets/current_vs_attacks_chart.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
@@ -432,8 +434,8 @@ class _SummaryTile extends StatelessWidget {
 }
 
 /// Compact attack summary for the doctor's/engineer's case screen: attacks
-/// this month vs last month, how many of them were milder than usual, and a
-/// button to the detailed statistics screen.
+/// this month vs last month, in total and per category, and a button to the
+/// detailed statistics screen.
 class AttackSummaryCard extends ConsumerWidget {
   const AttackSummaryCard({
     super.key,
@@ -468,22 +470,19 @@ class AttackSummaryCard extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _Figure('This month', '${thisMonth.attackCount}')),
-                Expanded(child: _Figure('Last month', '${lastMonth.attackCount}')),
-                Expanded(
-                  child: _Figure(
-                    'Change',
-                    diff == 0 ? '±0' : (diff > 0 ? '+$diff' : '$diff'),
-                    color: diff > 0 ? AppAccent.unlinked : (diff < 0 ? AppAccent.patient : null),
-                  ),
-                ),
+                Expanded(child: _MonthAttacks(title: 'This month', stats: thisMonth)),
+                const SizedBox(width: 10),
+                Expanded(child: _MonthAttacks(title: 'Last month', stats: lastMonth)),
               ],
             ),
             const SizedBox(height: 10),
             Text(
-              'Milder attacks: ${thisMonth.milderLabel} this month, ${lastMonth.milderLabel} last month',
-              style: _Txt.hint,
+              diff == 0
+                  ? 'Same number of attacks as last month'
+                  : '${diff.abs()} ${diff > 0 ? 'more' : 'fewer'} than last month so far',
+              style: _Txt.hint.copyWith(color: diff > 0 ? AppAccent.unlinked : (diff < 0 ? AppAccent.patient : null)),
               textAlign: TextAlign.center,
             ),
           ],
@@ -519,6 +518,39 @@ class AttackSummaryCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// One month of [AttackSummaryCard]: all attacks, then one line per category.
+class _MonthAttacks extends StatelessWidget {
+  const _MonthAttacks({required this.title, required this.stats});
+  final String title;
+  final PeriodStats stats;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Figure(title, '${stats.attackCount}'),
+            const SizedBox(height: 8),
+            for (final c in AttackCategory.values)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(c.label, style: _Txt.label)),
+                    AttackCategoryBadge(c, '${stats.countOf(c)}', fontSize: 13, minWidth: 26),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
 }
 
 class _Figure extends StatelessWidget {

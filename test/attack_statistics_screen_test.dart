@@ -2,6 +2,7 @@ import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_stats.dart';
 import 'package:axon/core/time/baghdad_time.dart';
+import 'package:axon/core/widgets/attack_category_badge.dart';
 import 'package:axon/features/attack_stats/attack_statistics_screen.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:axon/features/patient/models/session_model.dart';
@@ -181,6 +182,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('summary card splits each month into the categories', (tester) async {
+    DateTime monthsAgo(int n) => fromBaghdadWallTime(_today.year, _today.month - n, 1, 0, 1);
+    AttackEventModel attack(int id, DateTime when, {int seconds = 60, bool? milder}) => AttackEventModel(
+          id: id,
+          caseId: 7,
+          occurredAt: when,
+          timeIsApproximate: false,
+          durationSeconds: seconds,
+          tookMedication: false,
+          isMilder: milder,
+          createdAt: when,
+        );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        caseAttacksProvider(7).overrideWith((ref) async => [
+              for (var i = 0; i < 4; i++) attack(i, monthsAgo(0)),
+              for (var i = 0; i < 3; i++) attack(i, monthsAgo(0), milder: true),
+              attack(9, monthsAgo(0), seconds: 9, milder: true),
+              for (var i = 0; i < 5; i++) attack(i, monthsAgo(1), seconds: 3),
+            ]),
+      ],
+      child: MaterialApp(
+        home: Scaffold(body: AttackSummaryCard(caseModel: _case, sessionsProvider: _testSessionsProvider)),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final badges = tester.widgetList<AttackCategoryBadge>(find.byType(AttackCategoryBadge));
+    expect(badges.map((b) => '${b.category.label} ${b.text}'),
+        ['Normal 4', 'Milder 3', 'Short 1', 'Normal 0', 'Milder 0', 'Short 5']);
+    expect(find.text('8'), findsOneWidget); // totals
+    expect(find.text('5'), findsNWidgets(2));
+    expect(find.text('3 more than last month so far'), findsOneWidget);
+  });
+
   testWidgets('summary card shows this month vs last month and opens the screen', (tester) async {
     await tester.pumpWidget(_app(
       SingleChildScrollView(child: AttackSummaryCard(caseModel: _case, sessionsProvider: _testSessionsProvider)),
@@ -188,7 +223,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('This month'), findsOneWidget);
     expect(find.text('Last month'), findsOneWidget);
-    expect(find.textContaining('Milder attacks:'), findsOneWidget);
 
     await tester.tap(find.text('View detailed statistics'));
     await tester.pumpAndSettle();

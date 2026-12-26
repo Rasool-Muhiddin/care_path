@@ -1,0 +1,23 @@
+{
+  "about": "The attack category rule, checked by both cases/test_attack_categories.py and test/attack_category_test.dart so the backend and the app cannot drift apart.",
+  "short_below_seconds": 10,
+  "categories": [
+    {"key": "normal", "label": "Normal", "color": "C62828", "text_color": "FFFFFF"},
+    {"key": "milder", "label": "Milder", "color": "F97316", "text_color": "111827"},
+    {"key": "short", "label": "Short", "color": "FDD835", "text_color": "111827"}
+  ],
+  "cases": [
+    {"is_milder": false, "duration_seconds": 1, "category": "short"},
+    {"is_milder": null, "duration_seconds": 9, "category": "short"},
+    {"is_milder": true, "duration_seconds": 9, "category": "short"},
+    {"is_milder": false, "duration_seconds": 0, "category": "short"},
+    {"is_milder": true, "duration_seconds": 10, "category": "milder"},
+    {"is_milder": true, "duration_seconds": 7200, "category": "milder"},
+    {"is_milder": false, "duration_seconds": 10, "category": "normal"},
+    {"is_milder": null, "duration_seconds": 10, "category": "normal"},
+    {"is_milder": null, "duration_seconds": 7200, "category": "normal"},
+    {"is_milder": true, "duration_seconds": null, "category": "milder"},
+    {"is_milder": false, "duration_seconds": null, "category": "normal"},
+    {"is_milder": null, "duration_seconds": null, "category": "normal"}
+  ]
+}

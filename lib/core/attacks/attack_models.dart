@@ -1,3 +1,5 @@
+import 'attack_category.dart';
+
 /// نوبة واحدة سجّلها المريض — يطابق AttackEventSerializer في
 /// cases/serializers.py. المدة بالثواني دائماً (الشقيقة تُدخَل بالساعات
 /// والدقائق، والصرع بالدقائق والثواني، وكلاهما يُحوَّل لثوانٍ).
@@ -30,6 +32,8 @@ class AttackEventModel {
     this.milderNote = '',
     required this.createdAt,
   });
+
+  AttackCategory get category => AttackCategory.of(isMilder: isMilder, durationSeconds: durationSeconds);
 
   /// سُجّلت بعد أكثر من 24 ساعة من وقت حدوثها — محسوبة، لا يُدخلها المريض.
   static const Duration lateThreshold = Duration(hours: 24);

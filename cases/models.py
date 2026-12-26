@@ -9,6 +9,8 @@ from django.utils import timezone
 
 from devices.models import Device
 
+from .attack_categories import AttackCategory, attack_category
+
 
 class DiagnosisType(models.TextChoices):
     MIGRAINE = "migraine", "Migraine"
@@ -370,6 +372,11 @@ class AttackEvent(models.Model):
             errors["milder_note"] = "A note belongs to a milder attack: set \"milder than usual\" to Yes or clear it."
         if errors:
             raise ValidationError(errors)
+
+    @property
+    def category(self) -> AttackCategory:
+        """Normal, milder or short (cases/attack_categories.py)."""
+        return attack_category(self.is_milder, self.duration_seconds)
 
     def save(self, *args, **kwargs):
         self.milder_note = clean_free_text(self.milder_note)

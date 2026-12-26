@@ -1,5 +1,6 @@
 import '../../features/patient/models/session_model.dart';
 import '../time/baghdad_time.dart';
+import 'attack_category.dart';
 import 'attack_models.dart';
 
 /// Per-period attack statistics, computed on the device from the full
@@ -70,6 +71,8 @@ class PeriodStats {
   final int confirmedDays;
 
   int get attackCount => attacks.length;
+
+  int countOf(AttackCategory category) => attacks.where((a) => a.category == category).length;
 
   int? get minDurationSeconds =>
       attacks.isEmpty ? null : attacks.map((a) => a.durationSeconds).reduce((a, b) => a < b ? a : b);

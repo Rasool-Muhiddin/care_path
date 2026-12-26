@@ -1,5 +1,5 @@
+import 'package:axon/core/attacks/attack_category.dart';
 import 'package:axon/core/attacks/attack_models.dart';
-import 'package:axon/core/attacks/attack_stats.dart';
 import 'package:axon/core/attacks/current_stats.dart';
 import 'package:axon/core/widgets/current_vs_attacks_chart.dart';
 import 'package:axon/features/patient/models/session_model.dart';
@@ -7,211 +7,196 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// 09:00 UTC = 12:00 Baghdad, same calendar day
-SessionModel _session(DateTime day, double current) => SessionModel(
-      id: 1,
+final _end = DateTime.utc(2026, 4, 1); // days 2..31 March
+DateTime _march(int day, [int hour = 9]) => DateTime.utc(2026, 3, day, hour);
+
+SessionModel _session(int day, double? current) => SessionModel(
+      id: day,
       caseId: 1,
       performedByName: '',
-      sessionDate: day.add(const Duration(hours: 9)),
+      sessionDate: _march(day),
       deviceParameters: const {},
       doctorNotes: '',
       stimulationCurrent: current,
-      createdAt: day,
+      createdAt: _march(day),
     );
 
-AttackEventModel _attack(DateTime day, {bool? milder}) => AttackEventModel(
+AttackEventModel _attack(int day, {int seconds = 60, bool? milder}) => AttackEventModel(
       id: 1,
       caseId: 1,
-      occurredAt: day.add(const Duration(hours: 9)),
+      occurredAt: _march(day),
       timeIsApproximate: false,
-      durationSeconds: 60,
+      durationSeconds: seconds,
       tookMedication: false,
       isMilder: milder,
-      createdAt: day,
+      createdAt: _march(day),
     );
 
-/// The chart for [start, end) exactly as the statistics screen builds it.
-Widget _chart(
-  StatsGranularity g, {
-  required DateTime start,
-  required DateTime end,
-  required List<SessionModel> sessions,
-  required List<AttackEventModel> attacks,
-}) {
-  final analysis = AttackAnalysis(
-    caseCreatedAt: start,
-    sessions: sessions,
-    attacks: attacks,
-    confirmations: const [],
-    today: end.subtract(const Duration(days: 1)),
-  );
-  return MaterialApp(
-    home: Scaffold(
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(
-          width: 304, // 360 px phone minus the paddings
-          child: CurrentVsAttacksChart(
-            series: CurrentSeries.of(sessions, start, end),
-            periods: analysis.periods(start, end, CurrentVsAttacksChart.barGranularity(g)),
-            granularity: g,
-          ),
+DailyCurrentSeries _series(List<SessionModel> sessions, [List<AttackEventModel> attacks = const []]) =>
+    DailyCurrentSeries.of(sessions: sessions, attacks: attacks, treatmentStart: DateTime.utc(2025), end: _end);
+
+Widget _host(DailyCurrentSeries series, {double width = 304}) => MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: width, child: CurrentVsAttacksChart(series: series)), // 304: 360 px minus paddings
         ),
       ),
-    ),
-  );
-}
+    );
 
 LineChartData _data(WidgetTester t) => t.widget<LineChart>(find.byType(LineChart)).data;
-
-LineChartBarData? _bars(WidgetTester t, Color color) =>
-    _data(t).lineBarsData.where((b) => b.belowBarData.show && b.belowBarData.color == color).firstOrNull;
-
-/// Bar heights as real attack numbers, read back from the scaled chart.
-List<double> _heights(WidgetTester t, Color color, int axisTop) {
-  final d = _data(t);
-  final spots = _bars(t, color)?.spots.where((s) => !s.isNull()).toList() ?? [];
-  return [
-    for (var i = 0; i < spots.length; i += 2) (spots[i].y - d.minY) / (d.maxY - d.minY) * axisTop,
-  ];
+List<LineChartBarData> _lines(WidgetTester t) => _data(t).lineBarsData.where((b) => !b.dotData.show).toList();
+LineChartBarData _points(WidgetTester t) => _data(t).lineBarsData.singleWhere((b) => b.dotData.show);
+CurrentDayPainter _point(WidgetTester t, int marchDay) {
+  final bar = _points(t);
+  return bar.dotData.getDotPainter(bar.spots[marchDay - 2], 0, bar, marchDay - 2) as CurrentDayPainter;
 }
 
 void main() {
-  const red = CurrentVsAttacksChart.attackColor;
-  const green = CurrentVsAttacksChart.milderColor;
+  final series = _series(
+    [_session(24, 1000), _session(25, 1100), _session(28, 1300), _session(29, 1400), _session(30, null)],
+    [
+      _attack(25), _attack(25, milder: true), _attack(25, seconds: 5), //
+      _attack(26, milder: true),
+    ],
+  );
 
-  // Saturday; two whole weeks
-  final start = DateTime.utc(2026, 3, 7);
-  final end = DateTime.utc(2026, 3, 21);
-  Widget twoWeeks() => _chart(
-        StatsGranularity.weekly,
-        start: start,
-        end: end,
-        sessions: [
-          _session(DateTime.utc(2026, 3, 8), 1000),
-          _session(DateTime.utc(2026, 3, 9), 2000),
-          _session(DateTime.utc(2026, 3, 16), 2500),
-        ],
-        attacks: [
-          _attack(DateTime.utc(2026, 3, 7)),
-          _attack(DateTime.utc(2026, 3, 10), milder: true),
-          _attack(DateTime.utc(2026, 3, 13), milder: false),
-          _attack(DateTime.utc(2026, 3, 14), milder: true),
-        ],
-      );
+  testWidgets('one point per day: at the current, or at 0 without one', (t) async {
+    await t.pumpWidget(_host(series));
+    final spots = _points(t).spots;
+    expect(spots, hasLength(30));
+    double y(int day) => spots[day - 2].y;
+    expect([y(24), y(25), y(26), y(27), y(28), y(30)], [1000, 1100, 0, 0, 1300, 0]);
+    expect(_data(t).minY, 0);
 
-  test('attack axis has whole-number steps, at most 5, and covers the highest bar', () {
-    expect(CurrentVsAttacksChart.attackAxis(0), (top: 1, step: 1));
-    expect(CurrentVsAttacksChart.attackAxis(3), (top: 3, step: 1));
-    expect(CurrentVsAttacksChart.attackAxis(6), (top: 6, step: 2));
-    expect(CurrentVsAttacksChart.attackAxis(23), (top: 25, step: 5));
-    for (var n = 1; n < 2000; n++) {
-      final a = CurrentVsAttacksChart.attackAxis(n);
-      expect(a.top >= n && a.top % a.step == 0 && a.top ~/ a.step <= 5, isTrue, reason: '$n -> $a');
-    }
+    expect(_point(t, 24).hasCurrent, isTrue);
+    expect(_point(t, 24).attacks, isEmpty);
+    expect(_point(t, 25).attacks, AttackCategory.values);
+    expect(_point(t, 26).hasCurrent, isFalse);
+    expect(_point(t, 26).attacks, [AttackCategory.milder]);
+    expect(_point(t, 27).hasCurrent, isFalse);
+    expect(_point(t, 27).attacks, isEmpty);
+    // One axis, no bars
+    expect(_data(t).lineBarsData.any((b) => b.belowBarData.show), isFalse);
+    expect(_data(t).titlesData.rightTitles.sideTitles.showTitles, isFalse);
   });
 
-  test('bars are weekly for Weekly and monthly for Monthly and Yearly', () {
-    expect(StatsGranularity.values.map(CurrentVsAttacksChart.barGranularity),
-        [StatsGranularity.weekly, StatsGranularity.monthly, StatsGranularity.monthly]);
+  testWidgets('the line skips days without a current (dashed) and never drops to 0', (t) async {
+    await t.pumpWidget(_host(series));
+    final lines = _lines(t);
+    expect([for (final l in lines) [for (final s in l.spots) s.y]], [
+      [1000, 1100],
+      [1100, 1300],
+      [1300, 1400],
+    ]);
+    expect([for (final l in lines) l.dashArray != null], [false, true, false]);
   });
 
-  testWidgets('bars are scaled to the right axis, milder attacks inside the same bar', (t) async {
-    await t.pumpWidget(twoWeeks());
-    expect(_heights(t, red, 3), [closeTo(3, 1e-9), closeTo(1, 1e-9)]);
-    expect(_heights(t, green, 3), [closeTo(1, 1e-9), closeTo(1, 1e-9)]);
-    // Same place and width; the green part is painted after the red one
-    final d = _data(t);
-    expect(_bars(t, green)!.spots.first.x, _bars(t, red)!.spots.first.x);
-    expect(d.lineBarsData.indexOf(_bars(t, green)!), greaterThan(d.lineBarsData.indexOf(_bars(t, red)!)));
-    // Real numbers on the right, µA on the left
-    for (final n in ['0', '1', '2', '3']) {
-      expect(find.text(n), findsOneWidget);
-    }
-    expect(d.titlesData.leftTitles.sideTitles.showTitles, isTrue);
-    expect(t.takeException(), isNull);
+  test('line runs: single days, gaps at the edges', () {
+    List<(List<int>, bool)> runs(List<double?> values) => [
+          for (final r in CurrentVsAttacksChart.lineRuns([
+            for (final v in values) CurrentDay(day: _end, hasSession: v != null, current: v, attacks: const []),
+          ]))
+            (r.days, r.dashed),
+        ];
+    String text(List<double?> values) => runs(values).toString();
+    expect(text([null, 1, null]), '[]');
+    expect(text([1, null, 1, null, null, 1]), '[([0, 2], true), ([2, 5], true)]');
+    expect(text([null, 1, 1, 1, null, 1, 1]), '[([1, 2, 3], false), ([3, 5], true), ([5, 6], false)]');
   });
 
-  testWidgets('chips hide a series and the axis nobody uses', (t) async {
-    await t.pumpWidget(twoWeeks());
-    bool leftAxis() => _data(t).titlesData.leftTitles.sideTitles.showTitles;
-    Finder rightAxis() => find.descendant(of: find.byType(RotatedBox), matching: find.text('Attacks'));
-    final chips = find.byType(InkWell);
-    Future<void> tap(int i) async {
-      await t.tap(chips.at(i));
-      await t.pumpAndSettle();
+  testWidgets('phone: about 8 days visible, opens on the latest, scrolls back to day 1', (t) async {
+    await t.pumpWidget(_host(series));
+    final viewport = t.getRect(find.byType(SingleChildScrollView));
+    final dayWidth = t.getSize(find.byType(LineChart)).width / 30;
+    expect(viewport.width / dayWidth, inInclusiveRange(7, 10));
+    bool visible(String day) {
+      final r = t.getRect(find.text(day));
+      return r.left >= viewport.left - 1 && r.right <= viewport.right + 1;
     }
 
-    await tap(1); // attacks off: milder only, on its own scale
-    expect(_bars(t, red), isNull);
-    expect(_heights(t, green, 1), [1, 1]);
-    expect(leftAxis(), isTrue);
-    expect(rightAxis(), findsOneWidget);
-
-    await tap(2); // milder off too: only the current
-    expect(_bars(t, green), isNull);
-    expect(rightAxis(), findsNothing);
-    expect(leftAxis(), isTrue);
-
-    await tap(0); // nothing left
-    expect(find.byType(LineChart), findsNothing);
-    expect(find.text('Nothing to show. Select a series above.'), findsOneWidget);
-
-    await tap(1); // only the attacks
-    expect(_heights(t, red, 3), [3, 1]);
-    expect(leftAxis(), isFalse);
-    expect(rightAxis(), findsOneWidget);
-  });
-
-  testWidgets('a tap anywhere in a period shows its average current and counts', (t) async {
-    await t.pumpWidget(twoWeeks());
-    final d = _data(t);
-    final touch = d.lineTouchData;
-    final hit = d.lineBarsData.last; // one invisible point per day
-    expect(hit.spots, hasLength(14));
-    List<LineTooltipItem?> tooltip(int day) => touch.touchTooltipData.getTooltipItems([
-          for (final (i, b) in d.lineBarsData.indexed) LineBarSpot(b, i, i == d.lineBarsData.length - 1 ? hit.spots[day] : b.spots.first),
-        ]);
-    final first = tooltip(6);
-    expect(first.nonNulls.single.text,
-        '2026/03/07 – 03/13\nAverage current: 1500 \u00B5A\nAttacks: 3\nMilder: 1');
-    expect(tooltip(7).nonNulls.single.text,
-        '2026/03/14 – 03/20\nAverage current: 2500 \u00B5A\nAttacks: 1\nMilder: 1');
-
-    // The real gesture paints it without errors
-    final gesture = await t.startGesture(t.getCenter(find.byType(LineChart)));
-    await t.pump(const Duration(milliseconds: 100));
-    await gesture.up();
+    expect((visible('31'), visible('2\nMar')), (true, false));
+    await t.drag(find.byType(SingleChildScrollView), const Offset(2000, 0));
     await t.pumpAndSettle();
+    expect((visible('31'), visible('2\nMar')), (false, true));
+  });
+
+  testWidgets('a wide screen shows all 30 days without scrolling', (t) async {
+    t.view.physicalSize = const Size(1600, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(_host(series, width: 1500));
+    expect(t.getSize(find.byType(LineChart)).width,
+        closeTo(t.getSize(find.byType(SingleChildScrollView)).width, 0.01));
+  });
+
+  testWidgets('tapping a day shows its date, current and attacks by category', (t) async {
+    await t.pumpWidget(_host(series));
+    final plot = t.getRect(find.byType(LineChart));
+    Future<void> tapDay(int day) async {
+      await t.tapAt(Offset(plot.left + (day - 2 + 0.5) * plot.width / 30, plot.center.dy));
+      await t.pump();
+    }
+
+    final viewport = t.getRect(find.byType(SingleChildScrollView));
+    await tapDay(25);
+    expect(find.text('25 Mar 2026'), findsOneWidget);
+    expect(find.text('Current: 1100 \u00B5A'), findsOneWidget);
+    for (final c in AttackCategory.values) {
+      expect(find.text('${c.label}: 1'), findsOneWidget);
+    }
+    // Near the edge, still fully visible
+    final tooltip = t.getRect(find.ancestor(of: find.text('25 Mar 2026'), matching: find.byType(Container)).first);
+    expect(tooltip.left >= viewport.left && tooltip.right <= viewport.right, isTrue);
+
+    await tapDay(26);
+    expect(find.text('No session'), findsOneWidget);
+    expect(find.text('Milder: 1'), findsOneWidget);
+    expect(find.text('Normal: 1'), findsNothing);
+    await tapDay(27);
+    expect(find.text('No attacks'), findsOneWidget);
+    await tapDay(30);
+    expect(find.text('Session, current not recorded'), findsOneWidget);
+    await tapDay(30); // again: closes
+    expect(find.text('30 Mar 2026'), findsNothing);
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('attacks still show when no current was recorded', (t) async {
-    await t.pumpWidget(_chart(
-      StatsGranularity.weekly,
-      start: start,
-      end: end,
-      sessions: const [],
-      attacks: [_attack(DateTime.utc(2026, 3, 10))],
-    ));
-    expect(find.text('No stimulation current recorded in this period.'), findsOneWidget);
-    expect(_heights(t, red, 1), [1]);
-    expect(_data(t).titlesData.leftTitles.sideTitles.showTitles, isFalse);
+  testWidgets('a period with another end goes back to its latest day', (t) async {
+    await t.pumpWidget(_host(series));
+    await t.drag(find.byType(SingleChildScrollView), const Offset(2000, 0));
+    await t.pumpAndSettle();
+    final earlier = DailyCurrentSeries.of(
+        sessions: const [], attacks: const [], treatmentStart: DateTime.utc(2025), end: _march(20, 0));
+    await t.pumpWidget(_host(earlier));
+    await t.pumpAndSettle();
+    expect(t.getRect(find.text('19').last).right, lessThanOrEqualTo(t.getRect(find.byType(SingleChildScrollView)).right));
+    expect(find.text('No stimulation current recorded in these days.'), findsOneWidget);
   });
 
-  testWidgets('years of data: one bar per month, at most 6 date labels, no overflow', (t) async {
-    final from = DateTime.utc(2020, 1, 1);
-    final to = DateTime.utc(2026, 12, 1);
-    final days = [for (var d = from; d.isBefore(to); d = d.add(const Duration(days: 1))) d];
-    await t.pumpWidget(_chart(
-      StatsGranularity.yearly,
-      start: from,
-      end: to,
-      sessions: [for (final (i, d) in days.indexed) _session(d, 1000.0 + i)],
-      attacks: [for (final (i, d) in days.indexed) if (i % 3 == 0) _attack(d, milder: i.isEven)],
-    ));
-    expect(_bars(t, red)!.spots.where((s) => !s.isNull()).length ~/ 2, 83);
-    expect(find.textContaining(RegExp(r'^20\d\d$')).evaluate().length, inInclusiveRange(2, 6));
-    expect(t.takeException(), isNull);
+  test('Y axis: starts at 0, round steps, room above the highest current', () {
+    expect(CurrentVsAttacksChart.currentAxis(2100), (top: 2500, step: 500));
+    expect(CurrentVsAttacksChart.currentAxis(null), (top: 1, step: 1));
+    for (final v in [0.01, 0.75, 1.0, 9.99, 100.0, 999.0, 1000.0, 12345.67, 99999999.0]) {
+      final a = CurrentVsAttacksChart.currentAxis(v);
+      expect(a.top >= v * 1.07 && a.top / a.step <= 5.0001, isTrue, reason: '$v -> $a');
+    }
+  });
+
+  testWidgets('pie: one segment per attack in its color, white separators', (t) async {
+    // Three attacks: segments of 120° from the top, clockwise
+    const painter = CurrentDayPainter(hasCurrent: true, attacks: AttackCategory.values);
+    void paint(Canvas canvas) => painter.paintAt(canvas, const Offset(20, 20));
+    expect(
+      paint,
+      paints
+        ..circle(radius: CurrentVsAttacksChart.pieRadius + 1.5, color: Colors.white)
+        ..arc(color: AttackCategory.normal.color)
+        ..arc(color: AttackCategory.milder.color)
+        ..arc(color: AttackCategory.short.color)
+        ..line(color: Colors.white)
+        ..line(color: Colors.white)
+        ..line(color: Colors.white),
+    );
   });
 }

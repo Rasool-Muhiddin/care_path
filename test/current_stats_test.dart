@@ -1,59 +1,82 @@
-import 'package:axon/core/attacks/attack_stats.dart';
+import 'package:axon/core/attacks/attack_category.dart';
+import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/current_stats.dart';
-import 'package:axon/core/widgets/current_vs_attacks_chart.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// 09:00 UTC = 12:00 Baghdad, same calendar day
-SessionModel _s(int id, DateTime day, double? current) => SessionModel(
-      id: id,
+SessionModel _session(DateTime utc, double? current) => SessionModel(
+      id: 1,
       caseId: 1,
       performedByName: '',
-      sessionDate: day.add(const Duration(hours: 9)),
+      sessionDate: utc,
       deviceParameters: const {},
       doctorNotes: '',
       stimulationCurrent: current,
-      createdAt: day,
+      createdAt: utc,
+    );
+
+AttackEventModel _attack(DateTime utc, {int seconds = 60, bool? milder}) => AttackEventModel(
+      id: 1,
+      caseId: 1,
+      occurredAt: utc,
+      timeIsApproximate: false,
+      durationSeconds: seconds,
+      tookMedication: false,
+      isMilder: milder,
+      createdAt: utc,
     );
 
 void main() {
-  final start = DateTime.utc(2026, 3, 1);
-  final end = DateTime.utc(2026, 4, 1);
+  final end = DateTime.utc(2026, 4, 1); // last day shown: 31 March
+  final longAgo = DateTime.utc(2025);
 
-  test('one point per session with a value, inside the range, oldest first', () {
-    final series = CurrentSeries.of([
-      _s(1, DateTime.utc(2026, 3, 20), 2.0),
-      _s(2, DateTime.utc(2026, 3, 5), 1.0),
-      _s(3, DateTime.utc(2026, 3, 10), null), // old session: skipped
-      _s(4, DateTime.utc(2026, 2, 27), 9.0), // before the range
-      _s(5, DateTime.utc(2026, 4, 1), 9.0), // end is exclusive
-      _s(6, DateTime.utc(2026, 3, 31), 0.75),
-    ], start, end);
+  DailyCurrentSeries series({
+    List<SessionModel> sessions = const [],
+    List<AttackEventModel> attacks = const [],
+    DateTime? treatmentStart,
+  }) =>
+      DailyCurrentSeries.of(
+          sessions: sessions, attacks: attacks, treatmentStart: treatmentStart ?? longAgo, end: end);
 
-    expect(series.points.map((p) => p.value), [1.0, 2.0, 0.75]);
-    expect(series.last, 0.75);
-    expect(series.min, 0.75);
-    expect(series.max, 2.0);
-    expect(series.average, closeTo(1.25, 1e-9));
-    expect(series.averageIn(DateTime.utc(2026, 3, 1), DateTime.utc(2026, 3, 21)), 1.5);
-    expect(series.averageIn(DateTime.utc(2026, 3, 6), DateTime.utc(2026, 3, 20)), isNull);
+  test('exactly the 30 days before the end, one entry per day', () {
+    final days = series().days;
+    expect(days, hasLength(30));
+    expect((days.first.day, days.last.day), (DateTime.utc(2026, 3, 2), DateTime.utc(2026, 3, 31)));
   });
 
-  test('empty range has no summary values', () {
-    final series = CurrentSeries.of([_s(1, DateTime.utc(2026, 3, 5), null)], start, end);
-    expect(series.isEmpty, isTrue);
-    expect(series.last, isNull);
-    expect(series.average, isNull);
+  test('no days before the treatment started', () {
+    final days = series(treatmentStart: DateTime.utc(2026, 3, 29)).days;
+    expect(days.map((d) => d.day.day), [29, 30, 31]);
   });
 
-  test('axis labels are thinned to at most 6 even for years of data', () {
-    final from = DateTime.utc(2020, 1, 1);
-    final to = DateTime.utc(2026, 12, 1);
-    for (final g in StatsGranularity.values) {
-      final labels = CurrentVsAttacksChart.axisLabels(from, to, g);
-      expect(labels.length, inInclusiveRange(1, 6), reason: '$g');
-      expect(labels.keys.every((x) => x >= 0 && x < to.difference(from).inDays), isTrue);
-    }
-    expect(CurrentVsAttacksChart.axisLabels(from, to, StatsGranularity.yearly).values.first, '2020');
+  test('groups by Baghdad day; the latest session of a day gives the current', () {
+    final s = series(
+      sessions: [
+        _session(DateTime.utc(2026, 3, 20, 15), 1500), // latest of the 20th
+        _session(DateTime.utc(2026, 3, 20, 6), 900),
+        _session(DateTime.utc(2026, 3, 21, 22), 2100), // 01:00 on the 22nd
+        _session(DateTime.utc(2026, 3, 25, 9), null),
+        _session(DateTime.utc(2026, 2, 20, 9), 9999), // outside
+      ],
+      attacks: [
+        _attack(DateTime.utc(2026, 3, 20, 9), seconds: 5),
+        _attack(DateTime.utc(2026, 3, 20, 8), milder: true),
+        _attack(DateTime.utc(2026, 3, 20, 10)),
+        _attack(DateTime.utc(2026, 3, 23, 22)), // 01:00 on the 24th
+      ],
+    );
+    CurrentDay on(int day) => s.days.singleWhere((d) => d.day.day == day);
+    expect(on(20).current, 1500);
+    expect(on(20).attacks, AttackCategory.values);
+    expect((on(21).hasSession, on(21).current), (false, null));
+    expect(on(22).current, 2100);
+    expect((on(23).attacks.length, on(24).attacks.length), (0, 1));
+    expect((on(25).hasSession, on(25).current), (true, null));
+    expect((s.min, s.max), (1500, 2100));
+  });
+
+  test('no recorded current: empty, without min or max', () {
+    final s = series(sessions: [_session(DateTime.utc(2026, 3, 5), null)]);
+    expect((s.isEmpty, s.min, s.max), (true, null, null));
   });
 }

@@ -1,51 +1,69 @@
 import '../../features/patient/models/session_model.dart';
 import '../time/baghdad_time.dart';
+import 'attack_category.dart';
+import 'attack_models.dart';
 
-/// One session with a recorded stimulation current, for the chart.
-class CurrentPoint {
-  const CurrentPoint(this.day, this.time, this.value);
+/// One Baghdad day of the current chart: its session and its attacks.
+class CurrentDay {
+  const CurrentDay({required this.day, required this.hasSession, required this.current, required this.attacks});
 
-  /// Baghdad calendar day of the session (UTC-flagged midnight)
   final DateTime day;
+  final bool hasSession;
 
-  /// The session's actual time (for the tooltip)
-  final DateTime time;
-  final double value;
+  /// Of the day's latest session, as in the calendar. Null = no session, or
+  /// one without a recorded value (older sessions).
+  final double? current;
+
+  /// Categories of the day's attacks, in [AttackCategory] order.
+  final List<AttackCategory> attacks;
+
+  int countOf(AttackCategory c) => attacks.where((a) => a == c).length;
 }
 
-/// Stimulation current over a Baghdad-day range [start, end): one point per
-/// session that has a value (old sessions without one are skipped), oldest
-/// first, plus last / average / min / max for the summary.
-class CurrentSeries {
-  CurrentSeries._(this.start, this.end, this.points);
+/// The stimulation current day by day: the last [maxDays] days before [end],
+/// whatever the length of the selected statistics period, but never days
+/// before the treatment started. Oldest first, one entry per day.
+class DailyCurrentSeries {
+  DailyCurrentSeries._(this.days);
 
-  factory CurrentSeries.of(List<SessionModel> sessions, DateTime start, DateTime end) {
-    final points = <CurrentPoint>[
-      for (final s in sessions)
-        if (s.stimulationCurrent != null)
-          CurrentPoint(baghdadDayOf(s.sessionDate), s.sessionDate, s.stimulationCurrent!),
-    ].where((p) => !p.day.isBefore(start) && p.day.isBefore(end)).toList()
-      ..sort((a, b) => a.time.compareTo(b.time));
-    return CurrentSeries._(start, end, points);
+  static const int maxDays = 30;
+
+  /// [end]: Baghdad day after the last one shown. [treatmentStart]: first
+  /// Baghdad day of the case.
+  factory DailyCurrentSeries.of({
+    required List<SessionModel> sessions,
+    required List<AttackEventModel> attacks,
+    required DateTime treatmentStart,
+    required DateTime end,
+  }) {
+    final limit = end.subtract(const Duration(days: maxDays));
+    final start = treatmentStart.isAfter(limit) && treatmentStart.isBefore(end) ? treatmentStart : limit;
+
+    final latest = <DateTime, SessionModel>{};
+    for (final s in sessions) {
+      final day = baghdadDayOf(s.sessionDate);
+      final other = latest[day];
+      if (other == null || !s.sessionDate.isBefore(other.sessionDate)) latest[day] = s;
+    }
+    final categories = <DateTime, List<AttackCategory>>{};
+    for (final a in attacks) {
+      (categories[baghdadDayOf(a.occurredAt)] ??= []).add(a.category);
+    }
+    return DailyCurrentSeries._([
+      for (var d = start; d.isBefore(end); d = d.add(const Duration(days: 1)))
+        CurrentDay(
+          day: d,
+          hasSession: latest.containsKey(d),
+          current: latest[d]?.stimulationCurrent,
+          attacks: (categories[d] ?? [])..sort((a, b) => a.index.compareTo(b.index)),
+        ),
+    ]);
   }
 
-  final DateTime start;
-  final DateTime end;
-  final List<CurrentPoint> points;
+  final List<CurrentDay> days;
 
-  bool get isEmpty => points.isEmpty;
-  double? get last => points.isEmpty ? null : points.last.value;
-  double? get min => points.isEmpty ? null : points.map((p) => p.value).reduce((a, b) => a < b ? a : b);
-  double? get max => points.isEmpty ? null : points.map((p) => p.value).reduce((a, b) => a > b ? a : b);
-  double? get average =>
-      points.isEmpty ? null : points.fold<double>(0, (s, p) => s + p.value) / points.length;
-
-  /// Average over the points of the Baghdad days [from, to); null without any.
-  double? averageIn(DateTime from, DateTime to) {
-    final values = [
-      for (final p in points)
-        if (!p.day.isBefore(from) && p.day.isBefore(to)) p.value,
-    ];
-    return values.isEmpty ? null : values.reduce((a, b) => a + b) / values.length;
-  }
+  Iterable<double> get _values => days.map((d) => d.current).nonNulls;
+  bool get isEmpty => _values.isEmpty;
+  double? get min => isEmpty ? null : _values.reduce((a, b) => a < b ? a : b);
+  double? get max => isEmpty ? null : _values.reduce((a, b) => a > b ? a : b);
 }

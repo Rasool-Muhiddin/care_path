@@ -40,10 +40,11 @@ enum StatsPeriod {
 /// engineer (English, LTR; the patient doesn't get this screen).
 ///
 /// Top to bottom: period selector, summary cards for that period, the
-/// sessions-vs-attacks chart grouped weekly/monthly/yearly, and the
-/// stimulation current against the attacks. Nothing here
-/// grows with the size of the history: the first chart is capped at
-/// [maxChartPeriods] bars, the second always fits the width, and there are no per-attack or per-period lists.
+/// sessions-vs-attacks chart grouped weekly/monthly/yearly, and the daily
+/// stimulation current with the attacks of each day. Nothing here grows with
+/// the size of the history: the first chart is capped at [maxChartPeriods]
+/// bars, the second at [DailyCurrentSeries.maxDays] days, and there are no
+/// per-attack or per-period lists.
 class AttackStatisticsScreen extends ConsumerStatefulWidget {
   const AttackStatisticsScreen({
     super.key,
@@ -159,7 +160,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         onRefresh: _refresh,
         color: Colors.white,
         backgroundColor: AppGlassColors.baseDark,
-        child: _content(c, analysis, sessions.value!),
+        child: _content(c, analysis, sessions.value!, attacks.value!),
       );
     }
 
@@ -177,7 +178,12 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     );
   }
 
-  Widget _content(CaseModel c, AttackAnalysis analysis, List<SessionModel> sessions) {
+  Widget _content(
+    CaseModel c,
+    AttackAnalysis analysis,
+    List<SessionModel> sessions,
+    List<AttackEventModel> attacks,
+  ) {
     final isMigraine = c.diagnosisType == DiagnosisType.migraine;
     final (start, end) = _rangeFor(analysis);
     final summary = analysis.summarize(start, end);
@@ -188,7 +194,12 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     final requested = _granularity ?? autoGranularity(start, end);
     final granularity = allowed(requested) ? requested : StatsGranularity.yearly;
     final periods = analysis.periods(start, end, granularity);
-    final current = CurrentSeries.of(sessions, start, end);
+    final current = DailyCurrentSeries.of(
+      sessions: sessions,
+      attacks: attacks,
+      treatmentStart: analysis.treatmentStartDay,
+      end: end,
+    );
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -269,12 +280,13 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         ),
         const SizedBox(height: 24),
 
-        // --- Stimulation current vs attacks (same period and grouping) ---
-        const SectionHeader(
+        // --- Daily current: up to 30 days, ending with the selected period ---
+        SectionHeader(
           icon: Icons.electric_bolt_outlined,
           color: AppAccent.doctor,
           title: 'Current vs attacks',
-          subtitleText: 'One point per session with a recorded current. Tap the chart for details.',
+          subtitleText: 'Day by day, ${_date(current.days.first.day)} – ${_date(current.days.last.day)} '
+              '(at most ${DailyCurrentSeries.maxDays} days). Scroll back for earlier days, tap a day for details.',
         ),
         const SizedBox(height: 10),
         GlassContainer(
@@ -284,11 +296,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
             children: [
               _CurrentSummary(series: current),
               const SizedBox(height: 12),
-              CurrentVsAttacksChart(
-                series: current,
-                periods: analysis.periods(start, end, CurrentVsAttacksChart.barGranularity(granularity)),
-                granularity: granularity,
-              ),
+              CurrentVsAttacksChart(series: current),
             ],
           ),
         ),
@@ -297,20 +305,16 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
   }
 }
 
-/// Last / average / min / max stimulation current in the selected period, on
-/// one compact row.
+/// Max and min stimulation current of the days in the chart.
 class _CurrentSummary extends StatelessWidget {
   const _CurrentSummary({required this.series});
-  final CurrentSeries series;
+  final DailyCurrentSeries series;
 
   @override
   Widget build(BuildContext context) {
-    const color = CurrentVsAttacksChart.currentColor;
     final figures = [
-      _Figure('Last', formatStimulationCurrentWithUnit(series.last), color: color, small: true),
-      _Figure('Average', formatStimulationCurrentWithUnit(series.average), small: true),
-      _Figure('Min', formatStimulationCurrentWithUnit(series.min), small: true),
-      _Figure('Max', formatStimulationCurrentWithUnit(series.max), small: true),
+      _Figure('Max current', formatStimulationCurrentWithUnit(series.max), small: true),
+      _Figure('Min current', formatStimulationCurrentWithUnit(series.min), small: true),
     ];
     return Row(
       children: [

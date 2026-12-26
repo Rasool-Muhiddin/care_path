@@ -188,8 +188,13 @@ def weekly_and_monthly_rows(first, last, sessions, attacks):
     """_comparison_rows for the weeks (from Saturday) and the months that
     overlap [first, last]."""
     weeks = _periods(first, last, _saturday_week_start, lambda d: d + timedelta(days=7))
-    months = _periods(first, last, _month_start, _next_month)
+    months = calendar_months(first, last)
     return _comparison_rows(weeks, sessions, attacks), _comparison_rows(months, sessions, attacks)
+
+
+def calendar_months(first, last):
+    """(first day, last day) of every month that overlaps [first, last]."""
+    return _periods(first, last, _month_start, _next_month)
 
 
 def _periods(first_day, last_day, start_of, next_of):

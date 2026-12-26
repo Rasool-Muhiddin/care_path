@@ -1,5 +1,6 @@
 """PDF report of one case for a doctor to read or print: patient & case
-details, statistics tables (summary, per month, per week) and clinic visits.
+details, statistics tables (summary, per month, per week), the session
+calendar and clinic visits.
 English, A4, no charts (they are in the Excel file, cases/export.py) and no
 chat messages. Used by CasePdfExportView.
 
@@ -7,6 +8,8 @@ The figures come from the same helpers as the Excel export, so both files
 always agree. The details mirror the app's case screen
 (lib/features/case_summary/case_summary_section.dart) and the summary its
 statistics screen (lib/features/attack_stats/attack_statistics_screen.dart).
+The calendar mirrors the doctor's and engineer's one
+(lib/core/widgets/session_calendar.dart with showCurrent).
 
 Library: fpdf2 with uharfbuzz. HarfBuzz shapes Arabic (and Kurdish / Persian
 letters) from the font's own tables and fpdf2 applies the Unicode bidi
@@ -16,6 +19,8 @@ reads correctly. Both install with pip alone: no system packages.
 
 import math
 import re
+from calendar import monthrange
+from collections import defaultdict
 from datetime import timedelta
 
 from django.conf import settings
@@ -27,7 +32,7 @@ from fpdf.fonts import FontFace
 from devices.models import engineers_of_device
 
 from .attack_categories import SHORT_ATTACK_SECONDS, AttackCategory, category_counts
-from .export import CATEGORY_LABELS, case_records, report_bounds, weekly_and_monthly_rows
+from .export import CATEGORY_LABELS, calendar_months, case_records, report_bounds, weekly_and_monthly_rows
 from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, SeizureType, clean_free_text
 
 # Shown on every case in the app; mirrors projectManagerName in
@@ -55,6 +60,22 @@ _RLM, _LRM = "\u200f", "\u200e"  # invisible right-to-left / left-to-right marks
 # Explicit direction marks typed or pasted into a note could reorder the text
 # around them; the bidi algorithm does not need them.
 _DIRECTION_MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+# Session days: the app's AppAccent.patient (#34D399) at 45 %, here on white
+_SESSION_FILL = (164, 235, 209)
+_OUTSIDE_FILL = (236, 238, 240)
+_OUTSIDE_TEXT = (165, 170, 176)
+_GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days
+
+# Calendar measures in mm. A month has at most six weeks, and two six-week
+# months never follow each other, so two months and the legend fit on a page.
+_WEEKDAYS = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
+_MONTH_TITLE_HEIGHT = 7
+_WEEKDAY_HEIGHT = 5
+_DAY_HEIGHT = 16
+_TOTALS_HEIGHT = 6
+_MONTH_GAP = 5
+_LEGEND_LINE = 5
 
 # A table row must fit on one page, so longer texts continue in further rows
 _MAX_LINES_PER_ROW = 24
@@ -276,6 +297,143 @@ class _Report(FPDF):
                             align=("R" if is_rtl(text) else "L") if align == "text" else align,
                         )
 
+    # Calendar --------------------------------------------------------------
+
+    def fitted_text(self, x, y, width, height, text, size, style="", color=_TEXT):
+        """One centered line, in a smaller font when it is wider than [width]."""
+        self.text_style(size, style, color)
+        needed = self.get_string_width(text)
+        if needed > width:
+            self.text_style(size * width / needed, style, color)
+        self.set_xy(x, y)
+        # new_x/new_y: stay on the line, whatever the text
+        self.cell(width, height, text, align="C", new_x="LEFT", new_y="TOP")
+
+    def box(self, x, y, width, height, fill=None):
+        """A calendar cell or legend swatch. The colors do not leak: tables
+        written later would use the fill color for their cells."""
+        with self.local_context(fill_color=fill or (255, 255, 255), draw_color=_GRID):
+            self.rect(x, y, width, height, style="DF" if fill else "D")
+
+    def category_box(self, category, x, y, width, height):
+        """The app's badge, with a thin dark outline: yellow stays visible in
+        print, also on the green of a session day and in grayscale."""
+        with self.local_context(fill_color=f"#{category.color}", draw_color=_TEXT, line_width=0.1):
+            self.rect(x, y, width, height, style="DF", round_corners=True, corner_radius=1)
+
+    def attack_counts(self, x, y, width, height, counts):
+        """A badge per category that occurred; together at most [width] wide."""
+        shown = [(c, str(n)) for c, n in zip(AttackCategory, counts) if n]
+        if not shown:
+            return
+        size, padding, gap = 9, 1.1, 0.8
+        self.text_style(size, "B")
+        widths = [max(self.get_string_width(text) + 2 * padding, height) for _, text in shown]
+        total = sum(widths) + gap * (len(shown) - 1)
+        scale = min(width / total, 1)
+        left = x + (width - total * scale) / 2
+        for (category, text), badge in zip(shown, widths):
+            self.category_box(category, left, y, badge * scale, height)
+            self.fitted_text(
+                left, y, badge * scale, height, text, size * scale, "B", bytes.fromhex(category.text_color),
+            )
+            left += (badge + gap) * scale
+
+    def day_cell(self, x, y, width, day, sessions, counts, in_range):
+        """Three lines as in the app: attacks, day number, current."""
+        fill = _OUTSIDE_FILL if not in_range else _SESSION_FILL if sessions else None
+        self.box(x, y, width, _DAY_HEIGHT, fill)
+        if not in_range:
+            self.fitted_text(x, y + 5.7, width, 4.8, str(day), 10, color=_OUTSIDE_TEXT)
+            return
+        self.attack_counts(x + 1, y + 1.1, width - 2, 4.2, counts)
+        self.fitted_text(x, y + 5.7, width, 4.8, str(day), 10.5, "B" if sessions else "")
+        if len(sessions) > 1:  # older data; the app flags it the same way
+            self.fitted_text(x + width - 6, y + 5.7, 5, 4.8, f"×{len(sessions)}", 7, "B")
+        if sessions:  # the latest session of the day
+            self.fitted_text(x + 1, y + 10.9, width - 2, 4, _number(sessions[-1].stimulation_current), 8)
+
+    def month(self, start, first, last, sessions_by_day, attacks_by_day):
+        """The grid of the month from [start], and its totals. Never split:
+        the caller makes sure that month_height fits on the page."""
+        x0, width = self.l_margin, self.epw / 7
+        self.text_style(12, "B", _NAVY)
+        self.cell(0, _MONTH_TITLE_HEIGHT, f"{start:%B %Y}", align="C", new_x="LMARGIN", new_y="NEXT")
+        y = self.get_y()
+        for i, name in enumerate(_WEEKDAYS):
+            self.fitted_text(x0 + i * width, y, width, _WEEKDAY_HEIGHT, name, 8.5, "B", _MUTED)
+        y += _WEEKDAY_HEIGHT
+
+        days = month_days(start)
+        month_sessions, month_attacks = [], []
+        for i, day in enumerate(days, start=leading_blanks(start)):
+            sessions, attacks = sessions_by_day.get(day, []), attacks_by_day.get(day, [])
+            month_sessions += sessions
+            month_attacks += attacks
+            self.day_cell(
+                x0 + i % 7 * width, y + i // 7 * _DAY_HEIGHT, width, day.day,
+                sessions, category_counts(attacks), first <= day <= last,
+            )
+        self.set_xy(x0, y + month_weeks(start) * _DAY_HEIGHT + 0.5)
+        self.text_style(9, "B")
+        by_category = " · ".join(
+            f"{c.label.lower()}: {n}" for c, n in zip(AttackCategory, category_counts(month_attacks))
+        )
+        self.cell(
+            0, _TOTALS_HEIGHT - 0.5,
+            f"Sessions: {len(month_sessions)}   |   Attacks: {len(month_attacks)} ({by_category})",
+            new_x="LMARGIN", new_y="NEXT",
+        )
+
+    def calendar_legend(self, has_outside_days):
+        def fill_swatch(fill):
+            return lambda x, y: self.box(x, y, 3.6, 3.6, fill)
+
+        def category_swatch(category):
+            return lambda x, y: self.category_box(category, x, y, 3.6, 3.6)
+
+        s = SHORT_ATTACK_SECONDS
+        items = [
+            (fill_swatch(_SESSION_FILL), "Session day"),
+            (category_swatch(AttackCategory.NORMAL), "Red: normal attacks"),
+            (category_swatch(AttackCategory.MILDER), f"Orange: milder attacks (≥ {s} s)"),
+            (category_swatch(AttackCategory.SHORT), f"Yellow: short attacks (< {s} s)"),
+            (None, "Small bottom number: stimulation current in µA (— = not recorded)"),
+        ]
+        if has_outside_days:
+            items.append((fill_swatch(_OUTSIDE_FILL), "Outside the report period"))
+        self.ln(1)
+        for draw, text in items:
+            self.text_style(8.5, color=_TEXT)
+            swatch = 5 if draw else 0
+            width = swatch + self.get_string_width(text) + 2 * self.c_margin
+            if self.get_x() + width > self.w - self.r_margin:
+                self.ln(_LEGEND_LINE)
+            x, y = self.get_x(), self.get_y()
+            if draw:
+                draw(x + self.c_margin, y + 0.7)
+            self.set_xy(x + swatch, y)
+            self.cell(width - swatch, _LEGEND_LINE, text)
+            self.set_x(x + width + 2)
+        self.ln(_LEGEND_LINE)
+
+
+def month_days(start):
+    return [start + timedelta(days=i) for i in range(monthrange(start.year, start.month)[1])]
+
+
+def leading_blanks(start) -> int:
+    """Empty cells before the 1st: weeks start on Saturday (weekday 5)."""
+    return (start.weekday() + 2) % 7
+
+
+def month_weeks(start) -> int:
+    return math.ceil((leading_blanks(start) + len(month_days(start))) / 7)
+
+
+def month_height(start) -> float:
+    return _MONTH_TITLE_HEIGHT + _WEEKDAY_HEIGHT + month_weeks(start) * _DAY_HEIGHT + _TOTALS_HEIGHT
+
 
 # ---------------------------------------------------------------------------
 # Content
@@ -313,6 +471,7 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
 
     _details_section(pdf, case)
     _statistics_section(pdf, case, sessions, attacks, first, last)
+    _calendar_section(pdf, sessions, attacks, first, last)
     _visits_section(pdf, visits, bool(date_from or date_to))
     return bytes(pdf.output())
 
@@ -460,6 +619,32 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"))
     pdf.subsection("Per week", "Weeks run from Saturday to Friday")
     table(weekly, "Week", 36, lambda start, end: f"{_date(start)} – {end:%m-%d}")
+
+
+def _by_local_day(records, field):
+    days = defaultdict(list)
+    for record in records:
+        days[timezone.localdate(getattr(record, field))].append(record)
+    return days
+
+
+def _calendar_section(pdf, sessions, attacks, first, last):
+    """One grid per month of [first, last], two on a page."""
+    sessions_by_day = _by_local_day(sessions, "session_date")
+    attacks_by_day = _by_local_day(attacks, "occurred_at")
+    months = calendar_months(first, last)
+    has_outside_days = first != months[0][0] or last != months[-1][1]
+
+    pdf.add_page()  # so that the months pair up
+    pdf.section("Session Calendar")
+    for i, (start, _) in enumerate(months):
+        if i and pdf.will_page_break(_MONTH_GAP + month_height(start)):
+            pdf.add_page()
+        elif i:
+            pdf.ln(_MONTH_GAP)
+        pdf.month(start, first, last, sessions_by_day, attacks_by_day)
+        if i == 0:
+            pdf.calendar_legend(has_outside_days)
 
 
 def _visits_section(pdf, visits, is_range):

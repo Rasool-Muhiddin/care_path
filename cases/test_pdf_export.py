@@ -1,4 +1,7 @@
 import re
+import time
+from datetime import date, timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.conf import settings
@@ -7,10 +10,13 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chat.models import ChatMessage
+from treatments.models import TreatmentSession
 
 from . import pdf_export
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit
-from .pdf_export import build_case_pdf_bytes, directed, is_rtl, split_for_rows
+from .pdf_export import (
+    build_case_pdf_bytes, directed, is_rtl, leading_blanks, month_height, month_weeks, split_for_rows,
+)
 from .test_export import ExportFixtureMixin, aware
 
 
@@ -166,6 +172,125 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         self.case_1.sessions.all().delete()
         details, _ = self.report(self.case_1)
         self.assertEqual((details["Normal attacks"], details["Current: last"]), ("0", "—"))
+
+
+class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
+    def calendar(self, case, *dates):
+        """What the calendar draws: ({(page, month title)}, {date: cell}).
+        A cell is (current of each session, attack counts, in range)."""
+        months, cells = [], {}
+        real_month, real_cell = pdf_export._Report.month, pdf_export._Report.day_cell
+
+        def spy_month(pdf, start, *args):
+            page = pdf.page_no()
+            months.append((page, start))
+            real_month(pdf, start, *args)
+            self.assertEqual(pdf.page_no(), page, f"{start} is split across pages")
+
+        def spy_cell(pdf, x, y, width, day, sessions, counts, in_range):
+            cells[months[-1][1].replace(day=day)] = (
+                [s.stimulation_current for s in sessions], counts, in_range,
+            )
+            real_cell(pdf, x, y, width, day, sessions, counts, in_range)
+
+        with mock.patch.object(pdf_export._Report, "month", spy_month), \
+                mock.patch.object(pdf_export._Report, "day_cell", spy_cell):
+            self.assertTrue(build_case_pdf_bytes(case, *dates).startswith(b"%PDF-"))
+        return months, cells
+
+    def test_cells(self):
+        for seconds, milder in ((60, False), (60, None), (9, True), (10, True)):
+            AttackEvent.objects.create(
+                case=self.case_1, occurred_at=aware(2026, 10, 7), duration_seconds=seconds, is_milder=milder,
+                took_medication=False,
+            )
+        months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
+        self.assertEqual([start for _, start in months], [date(2026, 10, 1), date(2026, 11, 1)])
+        self.assertEqual(months[0][0], months[1][0])  # two months on one page
+        self.assertEqual(len(cells), 31 + 30)
+        self.assertEqual(cells[date(2026, 10, 4)], ([], [0, 0, 0], False))
+        self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [0, 0, 0], True))
+        self.assertEqual(cells[date(2026, 10, 6)], ([], [0, 1, 0], True))
+        self.assertEqual(cells[date(2026, 10, 7)], ([], [2, 1, 1], True))
+        self.assertEqual(cells[date(2026, 11, 3)], ([None], [0, 0, 0], True))
+        self.assertEqual(cells[date(2026, 11, 11)], ([], [0, 0, 0], False))
+
+    def test_days_are_baghdad_days(self):
+        # 23:30 on 31 October in Baghdad is still 31 October, 00:30 is the 1st
+        for month, day, hour in ((10, 31, 23), (11, 1, 0)):
+            AttackEvent.objects.create(
+                case=self.case_1, occurred_at=aware(2026, month, day, hour, 30), duration_seconds=60,
+                took_medication=False,
+            )
+        _, cells = self.calendar(self.case_1, date(2026, 10, 1), date(2026, 11, 30))
+        self.assertEqual(cells[date(2026, 10, 31)][1], [1, 0, 0])
+        self.assertEqual(cells[date(2026, 11, 1)][1], [1, 0, 0])
+
+    def test_weeks_start_on_saturday(self):
+        self.assertEqual(leading_blanks(date(2026, 8, 1)), 0)  # a Saturday
+        self.assertEqual(leading_blanks(date(2026, 5, 1)), 6)  # a Friday
+        self.assertEqual([month_weeks(date(2026, m, 1)) for m in (2, 5, 8)], [4 + 1, 6, 5])
+
+    def test_two_months_always_fit_on_a_page(self):
+        starts = [date(2020 + i // 12, i % 12 + 1, 1) for i in range(12 * 28)]
+        tallest = max(month_height(a) + month_height(b) for a, b in zip(starts, starts[1:]))
+        # First page: 33 mm of page header and section title, 11 mm of legend
+        self.assertLessEqual(33 + tallest + 11 + pdf_export._MONTH_GAP, 297 - 18)
+
+    def test_long_values_shrink_to_fit(self):
+        pdf = pdf_export._Report("t", "g")
+        pdf.add_page()
+        pdf.fitted_text(20, 50, 5, 4, "12345678.90", 8)
+        self.assertLess(pdf.font_size_pt, 8)
+        self.assertLessEqual(pdf.get_string_width("12345678.90"), 5.001)
+        pdf.fitted_text(20, 50, 24, 4, "12345.67", 8)
+        self.assertEqual(pdf.font_size_pt, 8)
+
+    def test_colors_do_not_leak_into_the_visits_tables(self):
+        # fpdf2 tables paint their cells with the current fill color
+        pdf = pdf_export._Report("t", "g")
+        before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
+        pdf_export._calendar_section(
+            pdf, list(self.case_1.sessions.all()), list(self.case_1.attack_events.all()),
+            date(2026, 10, 5), date(2026, 11, 10),
+        )
+        self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
+
+    def test_calendar_colors_match_the_app(self):
+        theme = (settings.BASE_DIR / "lib/core/theme/app_theme.dart").read_text(encoding="utf-8")
+        calendar = (settings.BASE_DIR / "lib/core/widgets/session_calendar.dart").read_text(encoding="utf-8")
+        accent = bytes.fromhex(re.search(r"Color patient = Color\(0xFF(\w{6})\)", theme).group(1))
+        alpha = float(re.search(r"swatch\(widget\.accent\.withValues\(alpha: ([\d.]+)\)", calendar).group(1))
+        on_white = tuple(round(alpha * c + (1 - alpha) * 255) for c in accent)
+        self.assertEqual(pdf_export._SESSION_FILL, on_white)
+
+    def test_endpoint_with_18_months_of_daily_data(self):
+        first = date(2025, 5, 1)
+        days = [first + timedelta(days=i) for i in range(549)]  # to 31 October 2026
+        TreatmentSession.objects.bulk_create(
+            TreatmentSession(
+                case=self.case_1, device=self.device_1, session_date=aware(d.year, d.month, d.day),
+                stimulation_current=Decimal("12345.67"),
+            ) for d in days
+        )
+        AttackEvent.objects.bulk_create(
+            AttackEvent(
+                case=self.case_1, occurred_at=aware(d.year, d.month, d.day, 12), duration_seconds=seconds,
+                is_milder=milder, took_medication=False,
+            ) for d in days for seconds, milder in ((60, False), (60, True), (5, False))
+        )
+        client = self.client_for(self.doctor_a)
+        started = time.perf_counter()
+        response = client.get(pdf_url(self.case_1, f"?from={first}&to={days[-1]}"))
+        elapsed = time.perf_counter() - started
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+        self.assertTrue(response.content.rstrip().endswith(b"%%EOF"))
+        self.assertLess(elapsed, 20)  # about 2 s; the server's limit is 60 s
+        self.assertLess(len(response.content), 1024 * 1024)
+        months, _ = self.calendar(self.case_1, first, days[-1])
+        self.assertEqual(len(months), 18)
+        self.assertEqual(len({page for page, _ in months}), 9)
 
 
 class PdfTextTests(APITestCase):

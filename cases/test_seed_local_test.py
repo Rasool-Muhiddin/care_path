@@ -9,6 +9,7 @@ from django.utils import timezone
 from accounts.models import User, UserRole
 from treatments.models import TreatmentSession
 
+from .attack_categories import AttackCategory
 from .management.commands.seed_local_test import PASSWORD
 from .models import AttackEvent, Case
 
@@ -47,6 +48,7 @@ class SeedLocalTestTests(TestCase):
         for attack in attacks:
             attack.full_clean()
         self.assertEqual({a.is_milder for a in attacks}, {None, False, True})
+        self.assertEqual({a.category for a in attacks}, set(AttackCategory))
         self.assertTrue(any((a.created_at - a.occurred_at).days >= 2 for a in attacks))  # back-dated
         self.assertGreater(case.sessions.count(), 20)
         # Today is free, so the patient can end a session

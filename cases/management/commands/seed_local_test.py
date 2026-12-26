@@ -51,7 +51,10 @@ ACCOUNTS = (
 SKIPPED_DAYS = {0, 4, 9, 10, 17, 23, 30}
 
 # days ago, "hh:mm", approximate time, seconds, took medication,
-# logged after (days), milder (None = logged before the question), note
+# logged after (days), milder (None = logged before the question), note.
+# All three categories (cases/attack_categories.py): 13 days ago has one of
+# each, 6 days ago two normal, a milder and a short one, and 9 and 4 days ago
+# have attacks but no session.
 ATTACKS = (
     (33, "08:15", False, 150, True, 0, None, ""),
     (31, "21:40", False, 120, False, 0, None, ""),
@@ -60,11 +63,19 @@ ATTACKS = (
     (21, "18:00", True, 110, True, 5, None, ""),
     (18, "10:20", False, 125, False, 0, None, ""),
     (13, "09:45", False, 130, True, 0, False, ""),
+    (13, "12:10", False, 40, False, 0, True, ""),
+    (13, "17:30", False, 6, False, 0, False, ""),
     (11, "16:10", False, 70, False, 0, True, "كانت أقصر من المعتاد، ولم أفقد الوعي."),
+    (9, "15:20", False, 8, False, 0, None, ""),
     (8, "22:00", True, 90, False, 2, True, ""),
     (6, "11:30", False, 115, True, 0, False, ""),
+    (6, "13:15", False, 100, False, 0, False, ""),
+    (6, "16:40", False, 5, False, 0, True, "ثوانٍ قليلة فقط."),
     (6, "19:05", False, 45, False, 0, True, "رجفة خفيفة باليد فقط، بدون أخذ Diazepam."),
+    (4, "10:30", False, 85, True, 0, False, ""),
+    (4, "20:00", False, 50, False, 0, True, ""),
     (2, "14:20", False, 60, False, 0, True, "أخف بكثير."),
+    (1, "08:00", False, 7, False, 0, False, ""),
 )
 
 # days ago, then CaseVisit.TEXT_FIELDS

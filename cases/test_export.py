@@ -135,7 +135,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         )
         self.assertEqual(
             [c.value for c in wb["Attacks"][1]],
-            ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
+            ["Date & time", "Category", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
              "Severity (1–10)", "Medication taken", "Logged late (>24 h)", "Logged at",
              "Milder than usual", "Patient note"],
         )
@@ -213,11 +213,18 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
             case=self.case_1, occurred_at=aware(2026, 11, 5), duration_seconds=60,
             severity=4, took_medication=False, is_milder=False,
         )
+        AttackEvent.objects.create(
+            case=self.case_1, occurred_at=aware(2026, 11, 6), duration_seconds=9,
+            severity=1, took_medication=False, is_milder=True,
+        )
         ws = self.workbook()["Attacks"]
-        self.assertEqual(self.column(ws, "Milder than usual"), ["Yes", "—", "No"])
-        self.assertEqual(self.column(ws, "Patient note"), ["=أخف من قبل", None, None])
-        self.assertEqual(ws["J2"].data_type, "s")  # typed text, never a formula
-        self.assertEqual((ws["H2"].number_format, ws["A2"].number_format), ("yyyy-mm-dd hh:mm",) * 2)
+        self.assertEqual(self.column(ws, "Category"), ["Milder", "Normal", "Normal", "Short"])
+        self.assertEqual([ws[f"B{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 5)], ["F97316", "C62828", "FDD835"])
+        self.assertEqual(self.column(ws, "Milder than usual"), ["Yes", "—", "No", "Yes"])
+        self.assertEqual(self.column(ws, "Patient note"), ["=أخف من قبل", None, None, None])
+        self.assertEqual(ws["K2"].data_type, "s")  # typed text, never a formula
+        self.assertEqual((ws["I2"].number_format, ws["A2"].number_format), ("yyyy-mm-dd hh:mm",) * 2)
+        self.assertEqual((ws["D2"].number_format, ws["E2"].number_format, ws["F2"].number_format), ("0.00", "[h]:mm:ss", "0"))
 
     def test_date_range_filters_sessions_and_attacks(self):
         wb = self.workbook("?from=2026-11-01&to=2026-11-30")
@@ -231,34 +238,34 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
     def test_daily_summary(self):
         # Same day as the 12 Oct session: one attack at 00:30 Baghdad time (still
         # the 11th in UTC) and one logged days later
-        for hh, mm in ((0, 30), (23, 30)):
+        for hh, mm, seconds in ((0, 30, 5), (23, 30, 600)):
             AttackEvent.objects.create(
-                case=self.case_1, occurred_at=aware(2026, 10, 12, hh, mm), duration_seconds=600,
+                case=self.case_1, occurred_at=aware(2026, 10, 12, hh, mm), duration_seconds=seconds,
                 severity=5, took_medication=False,
             )
         self.assertEqual(self.daily_rows(), [
-            ("2026-10-05", "Yes", 1.5, 0, 0),
-            ("2026-10-06", "No", None, 1, 1),
-            ("2026-10-12", "Yes", 1000, 2, 0),
-            ("2026-10-20", "Yes", 12345.67, 0, 0),
-            ("2026-11-03", "Yes", None, 0, 0),
-            ("2026-11-04", "No", None, 1, 0),  # logged on the 7th
+            ("2026-10-05", "Yes", 1.5, 0, 0, 0, 0),
+            ("2026-10-06", "No", None, 1, 0, 1, 0),
+            ("2026-10-12", "Yes", 1000, 2, 1, 0, 1),
+            ("2026-10-20", "Yes", 12345.67, 0, 0, 0, 0),
+            ("2026-11-03", "Yes", None, 0, 0, 0, 0),
+            ("2026-11-04", "No", None, 1, 1, 0, 0),  # logged on the 7th
         ])
         ws = self.workbook()["Daily Summary"]
         self.assertEqual(
             [c.value for c in ws[1]],
-            ["Date", "Session", "Stimulation current (µA)", "Number of attacks", "Milder attacks"],
+            ["Date", "Session", "Stimulation current (µA)", "Number of attacks", "Normal", "Milder", "Short"],
         )
         self.assertEqual(
             (ws["A2"].number_format, ws["C2"].number_format, ws["D2"].number_format),
             ("yyyy-mm-dd", "0.00", "0"),
         )
-        self.assertEqual(ws.auto_filter.ref, "A1:E7")
+        self.assertEqual(ws.auto_filter.ref, "A1:G7")
 
     def test_daily_summary_respects_the_date_range(self):
         self.assertEqual(self.daily_rows("?from=2026-10-06&to=2026-10-12"), [
-            ("2026-10-06", "No", None, 1, 1),
-            ("2026-10-12", "Yes", 1000, 0, 0),
+            ("2026-10-06", "No", None, 1, 0, 1, 0),
+            ("2026-10-12", "Yes", 1000, 0, 0, 0, 0),
         ])
         self.assertEqual(self.daily_rows("?from=2026-12-01&to=2026-12-02"), [])
 
@@ -268,22 +275,22 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         monthly_title = next(i for i, r in enumerate(rows) if r[0] == "Monthly")
         october = rows[monthly_title + 2]
         self.assertEqual(october[0].date().isoformat(), "2026-10-01")
-        self.assertEqual(october[2:5], (3, 1, 1))  # sessions, attacks, milder attacks
-        self.assertAlmostEqual(october[5], (1.5 + 1000 + 12345.67) / 3, places=2)
-        self.assertEqual(october[6:8], (1.5, 12345.67))
-        self.assertEqual(october[8], 180)  # average attack duration (min)
-        self.assertEqual(october[9], 7)
+        self.assertEqual(october[2:7], (3, 1, 0, 1, 0))  # sessions, attacks, normal, milder, short
+        self.assertAlmostEqual(october[7], (1.5 + 1000 + 12345.67) / 3, places=2)
+        self.assertEqual(october[8:10], (1.5, 12345.67))
+        self.assertEqual(october[10], 180)  # average attack duration (min)
+        self.assertEqual(october[11], 7)
         november = rows[monthly_title + 3]
-        self.assertEqual(november[2:5], (1, 1, 0))
-        self.assertIsNone(november[5])  # no current recorded
+        self.assertEqual(november[2:7], (1, 1, 1, 0, 0))
+        self.assertIsNone(november[7])  # no current recorded
         # Weekly table: weeks start on Saturday
         first_week = rows[2]
         self.assertEqual(first_week[0].weekday(), 5)
         self.assertEqual(len(ws._charts), 2)
-        # The charts plot sessions / attacks / milder attacks and avg / min / max current
+        # The charts plot sessions / attacks / the categories and avg / min / max current
         refs = [[str(s.val.numRef.f) for s in chart.series] for chart in ws._charts]
         columns = [[ref.split("$")[1] for ref in chart] for chart in refs]
-        self.assertEqual(columns, [["C", "D", "E"], ["F", "G", "H"]])
+        self.assertEqual(columns, [["C", "D", "E", "F", "G"], ["H", "I", "J"]])
 
     def test_no_chat_messages_in_export(self):
         wb = self.workbook()

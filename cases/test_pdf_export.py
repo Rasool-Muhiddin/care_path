@@ -109,16 +109,18 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         AttackLogConfirmation.objects.filter(pk=confirmation.pk).update(confirmed_at=aware(2026, 10, 20))
         details, grids = self.report(self.case_1, *self.range())
         self.assertEqual((details["Sessions"], details["Attacks"]), (4, 2))
-        self.assertEqual(details["Milder attacks"], "1 (50%); 1 logged without this question")
+        self.assertEqual(details["Normal attacks"], "1 (50%); 1 logged without the milder question")
+        self.assertEqual(details["Milder attacks (≥ 10 s)"], "1 (50%)")
+        self.assertEqual(details["Short attacks (< 10 s)"], "0 (0%)")
         self.assertEqual(details["Average attack duration"], "2 h (range 1 h – 3 h)")
         self.assertEqual(details["Average severity"], "5.5 / 10")
         self.assertEqual(details["With medication"], "1 (50%)")
         self.assertEqual(details["Current: last"], "12345.67 µA")
         self.assertEqual(details["Current: min / max"], "1.5 µA / 12345.67 µA")
         monthly_headers, monthly = grids[0]
-        self.assertEqual(monthly_headers[3], "Milder attacks")
-        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, 1, "4449.06", "1.5", "12345.67", "3 h", "7.0"])
-        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, 0, "—", "—", "—", "1 h", "4.0"])
+        self.assertEqual(monthly_headers[2:6], ["Attacks", "Normal", "Milder", "Short"])
+        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, 0, 1, 0, "4449.06", "1.5", "12345.67", "3 h", "7.0"])
+        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, 1, 0, 0, "—", "—", "—", "1 h", "4.0"])
         self.assertEqual(grids[1][1][0][0], "2026-09-26 – 10-02")
 
     def test_confirmed_days(self):
@@ -163,7 +165,7 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         AttackEvent.objects.filter(case=self.case_1).delete()
         self.case_1.sessions.all().delete()
         details, _ = self.report(self.case_1)
-        self.assertEqual((details["Milder attacks"], details["Current: last"]), ("0", "—"))
+        self.assertEqual((details["Normal attacks"], details["Current: last"]), ("0", "—"))
 
 
 class PdfTextTests(APITestCase):

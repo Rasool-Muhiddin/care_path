@@ -13,7 +13,6 @@ when it was entered more than 24 h after it happened, matching the app
 
 import io
 import re
-from collections import Counter
 from datetime import date, datetime, time, timedelta
 
 from django.utils import timezone
@@ -24,6 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from devices.models import engineers_of_device
 
+from .attack_categories import AttackCategory, category_counts
 from .models import CaseStatus, CaseVisit, DiagnosisType, SeizureType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
@@ -39,6 +39,9 @@ _HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
 _SECTION_FONT = Font(bold=True, size=12, color="1F3A5F")
 _TITLE_FONT = Font(bold=True, size=14)
 _WRAP = Alignment(wrap_text=True, vertical="top")
+# {title: AttackCategory}: headers and values shown in the category's color
+_CATEGORY_BY_LABEL = {c.label: c for c in AttackCategory}
+CATEGORY_LABELS = [c.label for c in AttackCategory]
 
 
 # ---------------------------------------------------------------------------
@@ -87,12 +90,19 @@ def export_filename(case, today=None, extension="xlsx") -> str:
     return f"axon_{username or f'case{case.pk}'}_{today:%Y-%m-%d}.{extension}"
 
 
+def _color_as(cell, category):
+    cell.fill = PatternFill("solid", fgColor=category.color)
+    cell.font = Font(bold=True, color=category.text_color)
+
+
 def _header_row(ws, row, headers):
     for col, title in enumerate(headers, start=1):
         cell = ws.cell(row=row, column=col, value=title)
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
         cell.alignment = Alignment(vertical="center", wrap_text=True)
+        if title in _CATEGORY_BY_LABEL:
+            _color_as(cell, _CATEGORY_BY_LABEL[title])
 
 
 def _widths(ws, widths):
@@ -192,14 +202,9 @@ def _periods(first_day, last_day, start_of, next_of):
     return periods
 
 
-def milder_count(attacks) -> int:
-    """Attacks the patient reported as milder than usual."""
-    return sum(1 for a in attacks if a.is_milder)
-
-
 def _comparison_rows(periods, sessions, attacks):
-    """One row per period: start, end, sessions, attacks, milder attacks,
-    current avg/min/max, average attack duration (min) and average severity."""
+    """One row per period: start, end, sessions, attacks, attacks per category
+    (three columns, AttackCategory order), current avg/min/max, average attack duration (min) and average severity."""
     rows = []
     for p_start, p_end in periods:
         s_in = [s for s in sessions if p_start <= timezone.localdate(s.session_date) <= p_end]
@@ -212,7 +217,7 @@ def _comparison_rows(periods, sessions, attacks):
             p_end,
             len(s_in),
             len(a_in),
-            milder_count(a_in),
+            *category_counts(a_in),
             _avg(currents),
             min(currents) if currents else None,
             max(currents) if currents else None,
@@ -403,8 +408,8 @@ def _sessions_sheet(wb, sessions):
 
 
 def _attacks_sheet(wb, attacks, is_migraine):
-    headers = ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
-    widths = [18, 18, 16, 18]
+    headers = ["Date & time", "Category", "Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
+    widths = [18, 12, 18, 16, 18]
     if is_migraine:
         headers.append("Severity (1–10)")
         widths.append(16)
@@ -414,6 +419,7 @@ def _attacks_sheet(wb, attacks, is_migraine):
     for a in attacks:
         values = [
             _local(a.occurred_at),
+            a.category.label,
             "Yes" if a.time_is_approximate else "No",
             round(a.duration_seconds / 60, 2),
             timedelta(seconds=a.duration_seconds),
@@ -429,10 +435,12 @@ def _attacks_sheet(wb, attacks, is_migraine):
         ]
         rows.append(values)
     note_column = len(headers)
-    formats = {1: DATETIME_FMT, 3: "0.00", 4: "[h]:mm:ss", note_column - 2: DATETIME_FMT}
+    formats = {1: DATETIME_FMT, 4: "0.00", 5: "[h]:mm:ss", note_column - 2: DATETIME_FMT}
     if is_migraine:
-        formats[5] = "0"
-    _table_sheet(wb, "Attacks", headers, widths, rows, formats, wrap=(note_column,))
+        formats[6] = "0"
+    ws = _table_sheet(wb, "Attacks", headers, widths, rows, formats, wrap=(note_column,))
+    for row, attack in enumerate(attacks, start=2):
+        _color_as(ws.cell(row=row, column=2), attack.category)
 
 
 def _daily_summary_sheet(wb, sessions, attacks):
@@ -440,24 +448,26 @@ def _daily_summary_sheet(wb, sessions, attacks):
     the day it happened). The current is that of the day's latest session, as
     in the app's calendar."""
     session_by_day = {timezone.localdate(s.session_date): s for s in sessions}  # sorted: latest wins
-    attack_counts = Counter(timezone.localdate(a.occurred_at) for a in attacks)
-    milder_counts = Counter(timezone.localdate(a.occurred_at) for a in attacks if a.is_milder)
+    attacks_by_day = {}
+    for a in attacks:
+        attacks_by_day.setdefault(timezone.localdate(a.occurred_at), []).append(a)
     rows = []
-    for day in sorted(session_by_day.keys() | attack_counts.keys()):
+    for day in sorted(session_by_day.keys() | attacks_by_day.keys()):
+        day_attacks = attacks_by_day.get(day, [])
         session = session_by_day.get(day)
         rows.append([
             day,
             "Yes" if session else "No",
             _current(session.stimulation_current) if session else None,
-            attack_counts[day],
-            milder_counts[day],
+            len(day_attacks),
+            *category_counts(day_attacks),
         ])
     _table_sheet(
         wb, "Daily Summary",
-        ["Date", "Session", "Stimulation current (µA)", "Number of attacks", "Milder attacks"],
-        [14, 10, 26, 20, 16],
+        ["Date", "Session", "Stimulation current (µA)", "Number of attacks", *CATEGORY_LABELS],
+        [14, 10, 26, 20, 10, 10, 10],
         rows,
-        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0", 5: "0"},
+        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0", 5: "0", 6: "0", 7: "0"},
     )
 
 
@@ -476,19 +486,19 @@ def _visits_sheet(wb, visits):
 
 
 _COMPARISON_HEADERS = [
-    "Period start", "Period end", "Sessions", "Attacks", "Milder attacks",
+    "Period start", "Period end", "Sessions", "Attacks", *CATEGORY_LABELS,
     "Avg current (µA)", "Min current (µA)", "Max current (µA)",
     "Avg attack duration (min)", "Avg severity (1–10)",
 ]
 _COMPARISON_FORMATS = {
-    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0", 5: "0",
-    6: CURRENT_FMT, 7: CURRENT_FMT, 8: CURRENT_FMT, 9: ONE_DECIMAL_FMT, 10: ONE_DECIMAL_FMT,
+    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0", 5: "0", 6: "0", 7: "0",
+    8: CURRENT_FMT, 9: CURRENT_FMT, 10: CURRENT_FMT, 11: ONE_DECIMAL_FMT, 12: ONE_DECIMAL_FMT,
 }
 
 
 def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     ws = wb.create_sheet("Comparison")
-    _widths(ws, [14, 14, 10, 10, 16, 16, 16, 16, 22, 18])
+    _widths(ws, [14, 14, 10, 10, 10, 10, 10, 16, 16, 16, 22, 18])
     first, last = report_bounds(case, sessions, attacks, date_from, date_to)
     weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks)
 
@@ -522,23 +532,24 @@ def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
     bars.title = f"Sessions vs attacks per {label}"
     bars.y_axis.title = "Count"
     bars.x_axis.title = f"{label.capitalize()} starting"
-    bars.add_data(Reference(ws, min_col=3, max_col=5, min_row=header, max_row=last_row), titles_from_data=True)
-    for series, color in zip(bars.series, ("9CA3AF", "DC2626", "22C55E")):  # sessions, attacks, milder
+    bars.add_data(Reference(ws, min_col=3, max_col=7, min_row=header, max_row=last_row), titles_from_data=True)
+    # Sessions, all attacks, then one bar per category
+    for series, color in zip(bars.series, ("9CA3AF", "1F3A5F", *(c.color for c in AttackCategory))):
         series.graphicalProperties.solidFill = color
     bars.set_categories(categories)
     bars.x_axis.number_format = DATE_FMT
     bars.height, bars.width = 8, 18
-    ws.add_chart(bars, "L2")
+    ws.add_chart(bars, "N2")
 
     line = LineChart()
     line.title = f"Stimulation current per {label} (µA)"
     line.y_axis.title = "µA"
     line.x_axis.title = f"{label.capitalize()} starting"
-    line.add_data(Reference(ws, min_col=6, max_col=8, min_row=header, max_row=last_row), titles_from_data=True)
+    line.add_data(Reference(ws, min_col=8, max_col=10, min_row=header, max_row=last_row), titles_from_data=True)
     line.set_categories(categories)
     line.x_axis.number_format = DATE_FMT
     line.height, line.width = 8, 18
-    ws.add_chart(line, "L20")
+    ws.add_chart(line, "N20")
 
 
 def parse_export_date(raw):

@@ -26,7 +26,8 @@ from fpdf.fonts import FontFace
 
 from devices.models import engineers_of_device
 
-from .export import case_records, milder_count, report_bounds, weekly_and_monthly_rows
+from .attack_categories import SHORT_ATTACK_SECONDS, AttackCategory, category_counts
+from .export import CATEGORY_LABELS, case_records, report_bounds, weekly_and_monthly_rows
 from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, SeizureType, clean_free_text
 
 # Shown on every case in the app; mirrors projectManagerName in
@@ -248,9 +249,10 @@ class _Report(FPDF):
                     row.cell(label if i == 0 else f"{label} (continued)", style=label_style, align="L")
                     row.cell(directed(piece), align=align)
 
-    def grid(self, headers, rows, widths, align="C", size=8.5):
+    def grid(self, headers, rows, widths, align="C", size=8.5, header_styles=None):
         """Table with a header row repeated on every page. [align]: "C" for
-        figures; "text" for free text (each cell by its own direction)."""
+        figures; "text" for free text (each cell by its own direction).
+        [header_styles]: {title: FontFace} for headers that differ."""
         self.text_style(size)
         scale = self.epw / sum(widths)
         widths = [w * scale for w in widths]
@@ -262,7 +264,7 @@ class _Report(FPDF):
         ) as table:
             heading = table.row()
             for title in headers:
-                heading.cell(title, align="L" if align == "text" else "C")
+                heading.cell(title, align="L" if align == "text" else "C", style=(header_styles or {}).get(title))
             for values in rows:
                 texts = [_or_dash(v) for v in values]
                 columns = [split_for_rows(t, w) for t, w in zip(texts, widths)]
@@ -393,7 +395,7 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks)
     durations = [a.duration_seconds for a in attacks]
     currents = [float(s.stimulation_current) for s in sessions if s.stimulation_current is not None]
-    not_asked = sum(1 for a in attacks if a.is_milder is None)
+    not_asked = sum(1 for a in attacks if a.is_milder is None and a.category is AttackCategory.NORMAL)
     # Per month over the days so far, as in the Excel export
     days = max((min(last, timezone.localdate()) - first).days + 1, 1)
     per_month = _number(len(attacks) / (days / 30.44), 1)
@@ -404,9 +406,9 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     def microamps(value):
         return f"{_number(value)} µA" if value is not None else "—"
 
-    milder = _share(milder_count(attacks), len(attacks))
+    normal, milder, short = (_share(n, len(attacks)) for n in category_counts(attacks))
     if not_asked:
-        milder += f"; {not_asked} logged without this question"
+        normal += f"; {not_asked} logged without the milder question"
     duration = _duration(_average(durations))
     if durations:
         duration += f" (range {_duration(min(durations))} – {_duration(max(durations))})"
@@ -417,7 +419,9 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
         ("Sessions", len(sessions)),
         ("Attacks", len(attacks)),
         ("Average attacks / month", per_month),
-        ("Milder attacks", milder),
+        ("Normal attacks", normal),
+        (f"Milder attacks (≥ {SHORT_ATTACK_SECONDS} s)", milder),
+        (f"Short attacks (< {SHORT_ATTACK_SECONDS} s)", short),
         ("Average attack duration", duration),
     ]
     if is_migraine:
@@ -432,21 +436,25 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     ]
     pdf.details(rows)
 
+    category_styles = {
+        c.label: FontFace(emphasis="BOLD", color=f"#{c.text_color}", fill_color=f"#{c.color}") for c in AttackCategory
+    }
+
     def table(rows, first_title, first_width, label):
-        headers = [first_title, "Sessions", "Attacks", "Milder attacks", "Avg current (µA)", "Min current (µA)",
+        headers = [first_title, "Sessions", "Attacks", *CATEGORY_LABELS, "Avg current (µA)", "Min current (µA)",
                    "Max current (µA)", "Avg attack duration"]
-        widths = [first_width, 17, 16, 16, 21, 21, 21, 25]
+        widths = [first_width, 18, 16, 16, 15, 14, 19, 19, 19, 22]
         if is_migraine:
             headers.append("Avg severity (1–10)")
             widths.append(18)
         body = []
-        for start, end, n_sessions, n_attacks, n_milder, avg, low, high, minutes, severity in rows:
-            row = [label(start, end), n_sessions, n_attacks, n_milder, _number(avg), _number(low), _number(high),
-                   _duration(minutes * 60 if minutes is not None else None)]
+        for start, end, n_sessions, n_attacks, n_normal, n_milder, n_short, avg, low, high, minutes, severity in rows:
+            row = [label(start, end), n_sessions, n_attacks, n_normal, n_milder, n_short,
+                   _number(avg), _number(low), _number(high), _duration(minutes * 60 if minutes is not None else None)]
             if is_migraine:
                 row.append(f"{severity:.1f}" if severity is not None else "")
             body.append(row)
-        pdf.grid(headers, body, widths)
+        pdf.grid(headers, body, widths, header_styles=category_styles)
 
     pdf.subsection("Per month")
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"))

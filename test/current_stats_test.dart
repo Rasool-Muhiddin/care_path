@@ -1,6 +1,7 @@
-import 'package:axon/core/attacks/attack_category.dart';
 import 'package:axon/core/attacks/attack_models.dart';
+import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/attacks/current_stats.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,16 +16,18 @@ SessionModel _session(DateTime utc, double? current) => SessionModel(
       createdAt: utc,
     );
 
-AttackEventModel _attack(DateTime utc, {int seconds = 60, bool? milder}) => AttackEventModel(
+AttackEventModel _attack(DateTime utc, [SeizureType? type]) => AttackEventModel(
       id: 1,
       caseId: 1,
       occurredAt: utc,
       timeIsApproximate: false,
-      durationSeconds: seconds,
+      durationSeconds: 60,
       tookMedication: false,
-      isMilder: milder,
+      seizureType: type?.apiValue,
       createdAt: utc,
     );
+
+final _types = AttackTypes.ranked(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]);
 
 void main() {
   final end = DateTime.utc(2026, 4, 1); // last day shown: 31 March
@@ -36,7 +39,7 @@ void main() {
     DateTime? treatmentStart,
   }) =>
       DailyCurrentSeries.of(
-          sessions: sessions, attacks: attacks, treatmentStart: treatmentStart ?? longAgo, end: end);
+          sessions: sessions, attacks: attacks, types: _types, treatmentStart: treatmentStart ?? longAgo, end: end);
 
   test('exactly the 30 days before the end, one entry per day', () {
     final days = series().days;
@@ -59,15 +62,16 @@ void main() {
         _session(DateTime.utc(2026, 2, 20, 9), 9999), // outside
       ],
       attacks: [
-        _attack(DateTime.utc(2026, 3, 20, 9), seconds: 5),
-        _attack(DateTime.utc(2026, 3, 20, 8), milder: true),
-        _attack(DateTime.utc(2026, 3, 20, 10)),
+        _attack(DateTime.utc(2026, 3, 20, 7)),
+        _attack(DateTime.utc(2026, 3, 20, 9), SeizureType.typicalAbsence),
+        _attack(DateTime.utc(2026, 3, 20, 8), SeizureType.focalImpaired), // not a type of the case
+        _attack(DateTime.utc(2026, 3, 20, 10), SeizureType.generalizedTc),
         _attack(DateTime.utc(2026, 3, 23, 22)), // 01:00 on the 24th
       ],
     );
     CurrentDay on(int day) => s.days.singleWhere((d) => d.day.day == day);
     expect(on(20).current, 1500);
-    expect(on(20).attacks, AttackCategory.values);
+    expect(on(20).attacks, [..._types.ranked, AttackTypes.removed, _types.unclassified]);
     expect((on(21).hasSession, on(21).current), (false, null));
     expect(on(22).current, 2100);
     expect((on(23).attacks.length, on(24).attacks.length), (0, 1));

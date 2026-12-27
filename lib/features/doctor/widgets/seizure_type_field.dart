@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/attacks/attack_type.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/attack_type_badge.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../models/seizure_type.dart';
 
-/// "Seizure Type" field (epilepsy cases only): shows the selected types as
-/// chips; tapping it opens [showSeizureTypeDialog]. Used in New Case and
-/// Edit Case.
+/// "Seizure Type" field (epilepsy cases only), used in New Case and Edit Case:
+/// [showSeizureTypeDialog] selects the types, then the doctor orders them with
+/// the arrows, most severe first. The rank gives each type its fixed color,
+/// which is what the patient sees when logging an attack.
 class SeizureTypeField extends StatelessWidget {
   const SeizureTypeField({
     super.key,
@@ -15,6 +18,7 @@ class SeizureTypeField extends StatelessWidget {
     this.enabled = true,
   });
 
+  /// Most severe first
   final List<SeizureType> selected;
   final ValueChanged<List<SeizureType>> onChanged;
   final bool enabled;
@@ -24,65 +28,71 @@ class SeizureTypeField extends StatelessWidget {
     if (result != null) onChanged(result);
   }
 
+  void _move(int from, int to) {
+    final types = [...selected];
+    types.insert(to, types.removeAt(from));
+    onChanged(types);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    const hint = TextStyle(color: Colors.white60, fontSize: 12);
+    final ranked = AttackTypes.ranked(selected).ranked;
+
+    Widget arrow(IconData icon, String tooltip, int from, int to) => IconButton(
+          tooltip: tooltip,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon),
+          color: Colors.white,
+          disabledColor: Colors.white24,
+          onPressed: enabled && to >= 0 && to < selected.length ? () => _move(from, to) : null,
+        );
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(12),
-        onTap: enabled ? () => _open(context) : null,
-        child: InputDecorator(
-          isEmpty: selected.isEmpty,
-          decoration: InputDecoration(
-            hintText: 'Select seizure types (optional)',
-            hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
-            filled: true,
-            fillColor: Colors.white.withValues(alpha: 0.06),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            suffixIcon: const Icon(Icons.arrow_drop_down, color: Colors.white70),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+        border: Border.all(color: Colors.white.withValues(alpha: enabled ? 0.2 : 0.1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (ranked.isNotEmpty) ...[
+            const Text(
+              'Order them with the arrows: 1 = most severe. The patient sees only the colors.',
+              style: hint,
             ),
-            disabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+            const SizedBox(height: 4),
+            for (final (i, t) in ranked.indexed)
+              AttackTypeRow(
+                t,
+                key: ValueKey(selected[i]),
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                trailing: [
+                  arrow(Icons.arrow_upward, 'More severe', i, i - 1),
+                  arrow(Icons.arrow_downward, 'Less severe', i, i + 1),
+                ],
+              ),
+          ],
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: enabled ? () => _open(context) : null,
+              style: TextButton.styleFrom(foregroundColor: Colors.white, padding: EdgeInsets.zero),
+              icon: Icon(selected.isEmpty ? Icons.add : Icons.edit_outlined, size: 18),
+              label: Text(selected.isEmpty ? 'Select seizure types (optional)' : 'Change types'),
             ),
           ),
-          child: selected.isEmpty
-              ? null
-              : Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [for (final t in selected) SeizureTypeChip(label: t.label)],
-                ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// A read-only chip for one seizure type (field and case details).
-class SeizureTypeChip extends StatelessWidget {
-  const SeizureTypeChip({super.key, required this.label});
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppAccent.caseC.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppAccent.caseC.withValues(alpha: 0.45)),
-      ),
-      child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
-    );
-  }
-}
-
-/// Multi-select dialog with every [SeizureType] (backend order). Resolves to
-/// the new selection on OK, or null on Cancel / dismiss (no change).
+/// Multi-select dialog with every [SeizureType], at most [maxSeizureTypes].
+/// Resolves on OK to the types that were already ranked, in their order, then
+/// the newly ticked ones; null on Cancel / dismiss (no change).
 Future<List<SeizureType>?> showSeizureTypeDialog(BuildContext context, List<SeizureType> current) {
   return showDialog<List<SeizureType>>(
     context: context,
@@ -99,7 +109,10 @@ class _SeizureTypeDialog extends StatefulWidget {
 }
 
 class _SeizureTypeDialogState extends State<_SeizureTypeDialog> {
+  // Keeps the insertion order = the ranking so far
   late final Set<SeizureType> _checked = {...widget.initial};
+
+  bool get _full => _checked.length >= maxSeizureTypes;
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +126,7 @@ class _SeizureTypeDialogState extends State<_SeizureTypeDialog> {
           const Expanded(
             child: Text('Seizure Type', style: TextStyle(color: Colors.white, fontSize: 17)),
           ),
-          Text('${_checked.length} selected', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          Text('${_checked.length} of $maxSeizureTypes', style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ],
       ),
       // Scrolls inside the dialog; the dialog itself never exceeds the screen
@@ -130,8 +143,16 @@ class _SeizureTypeDialogState extends State<_SeizureTypeDialog> {
                 activeColor: AppAccent.caseC,
                 checkColor: Colors.black,
                 side: const BorderSide(color: Colors.white54),
-                title: Text(type.label, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-                onChanged: (on) => setState(() => on == true ? _checked.add(type) : _checked.remove(type)),
+                title: Text(
+                  type.label,
+                  style: TextStyle(
+                    color: _full && !_checked.contains(type) ? Colors.white38 : Colors.white,
+                    fontSize: 13.5,
+                  ),
+                ),
+                onChanged: _full && !_checked.contains(type)
+                    ? null
+                    : (on) => setState(() => on == true ? _checked.add(type) : _checked.remove(type)),
               ),
           ],
         ),
@@ -143,8 +164,7 @@ class _SeizureTypeDialogState extends State<_SeizureTypeDialog> {
         ),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.18)),
-          // Backend order, whatever order they were ticked in
-          onPressed: () => Navigator.of(context).pop(SeizureType.values.where(_checked.contains).toList()),
+          onPressed: _checked.length > maxSeizureTypes ? null : () => Navigator.of(context).pop(_checked.toList()),
           child: const Text('OK'),
         ),
       ],

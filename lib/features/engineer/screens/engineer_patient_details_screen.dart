@@ -147,7 +147,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                       child: Text('Failed to load sessions: $e', style: AppText.error),
                     ),
                     data: (sessions) => StaffSessionCalendar(
-                      caseId: c.id,
+                      caseModel: c,
                       sessions: sessions,
                       empty: const GlassContainer(
                         padding: EdgeInsets.all(14),

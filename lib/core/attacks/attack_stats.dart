@@ -1,6 +1,5 @@
 import '../../features/patient/models/session_model.dart';
 import '../time/baghdad_time.dart';
-import 'attack_category.dart';
 import 'attack_models.dart';
 
 /// Per-period attack statistics, computed on the device from the full
@@ -72,8 +71,6 @@ class PeriodStats {
 
   int get attackCount => attacks.length;
 
-  int countOf(AttackCategory category) => attacks.where((a) => a.category == category).length;
-
   int? get minDurationSeconds =>
       attacks.isEmpty ? null : attacks.map((a) => a.durationSeconds).reduce((a, b) => a < b ? a : b);
   int? get maxDurationSeconds =>
@@ -92,16 +89,7 @@ class PeriodStats {
   double? get medicatedShare => attacks.isEmpty ? null : medicatedCount / attacks.length;
 
   /// "2 (40%)" of all attacks, or "0" without attacks
-  String shareLabel(AttackCategory category) {
-    if (attacks.isEmpty) return '0';
-    final n = countOf(category);
-    return '$n (${(100 * n / attackCount).round()}%)';
-  }
-
-  /// Normal attacks logged without the milder question (before it existed):
-  /// some of them may have been milder.
-  int get normalNotAskedCount =>
-      attacks.where((a) => a.category == AttackCategory.normal && a.isMilder == null).length;
+  String shareLabel(int count) => attacks.isEmpty ? '0' : '$count (${(100 * count / attackCount).round()}%)';
 }
 
 class AttackAnalysis {

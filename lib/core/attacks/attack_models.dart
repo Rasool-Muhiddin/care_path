@@ -1,5 +1,3 @@
-import 'attack_category.dart';
-
 /// نوبة واحدة سجّلها المريض — يطابق AttackEventSerializer في
 /// cases/serializers.py. المدة بالثواني دائماً (الشقيقة تُدخَل بالساعات
 /// والدقائق، والصرع بالدقائق والثواني، وكلاهما يُحوَّل لثوانٍ).
@@ -12,12 +10,9 @@ class AttackEventModel {
   final int? severity;
   final bool tookMedication;
 
-  /// The patient's answer to "was this attack milder than usual?".
-  /// Null = not asked (attacks logged before the question existed).
-  final bool? isMilder;
-
-  /// Why it was milder, in the patient's words ('' = no note)
-  final String milderNote;
+  /// Code of the seizure type whose color the patient chose (epilepsy).
+  /// Null = none chosen. Shown through AttackTypes (attack_type.dart).
+  final String? seizureType;
   final DateTime createdAt;
 
   const AttackEventModel({
@@ -28,12 +23,9 @@ class AttackEventModel {
     required this.durationSeconds,
     this.severity,
     required this.tookMedication,
-    this.isMilder,
-    this.milderNote = '',
+    this.seizureType,
     required this.createdAt,
   });
-
-  AttackCategory get category => AttackCategory.of(isMilder: isMilder, durationSeconds: durationSeconds);
 
   /// سُجّلت بعد أكثر من 24 ساعة من وقت حدوثها — محسوبة، لا يُدخلها المريض.
   static const Duration lateThreshold = Duration(hours: 24);
@@ -48,8 +40,7 @@ class AttackEventModel {
       durationSeconds: json['duration_seconds'] as int,
       severity: json['severity'] as int?,
       tookMedication: json['took_medication'] as bool,
-      isMilder: json['is_milder'] as bool?,
-      milderNote: json['milder_note'] as String? ?? '',
+      seizureType: json['seizure_type'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
     );
   }
@@ -64,8 +55,9 @@ class NewAttackEventPayload {
   final int durationSeconds;
   final int? severity;
   final bool tookMedication;
-  final bool isMilder;
-  final String milderNote;
+
+  /// Null = the doctor has not set any seizure types (or migraine)
+  final String? seizureType;
 
   const NewAttackEventPayload({
     required this.caseId,
@@ -74,8 +66,7 @@ class NewAttackEventPayload {
     required this.durationSeconds,
     this.severity,
     required this.tookMedication,
-    required this.isMilder,
-    this.milderNote = '',
+    this.seizureType,
   });
 
   Map<String, dynamic> toJson() => {
@@ -85,8 +76,7 @@ class NewAttackEventPayload {
         'duration_seconds': durationSeconds,
         if (severity != null) 'severity': severity,
         'took_medication': tookMedication,
-        'is_milder': isMilder,
-        if (milderNote.isNotEmpty) 'milder_note': milderNote,
+        if (seizureType != null) 'seizure_type': seizureType,
       };
 }
 

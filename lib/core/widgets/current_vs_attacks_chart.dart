@@ -5,14 +5,13 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../features/patient/models/stimulation_current.dart';
-import '../attacks/attack_category.dart';
+import '../attacks/attack_type.dart';
 import '../attacks/current_stats.dart';
-import '../theme/app_theme.dart';
 
 /// Stimulation current day by day, with the attacks of each day on its point.
 ///
-/// - Session without attacks: a blue point at the current.
-/// - Attacks: a pie with one segment per attack in its category color, at the
+/// - Session without attacks: a small light grey point at the current.
+/// - Attacks: a pie with one segment per attack in its type's color, at the
 ///   current, or at 0 on a day without a recorded current.
 /// - Neither: an empty ring at 0.
 ///
@@ -22,11 +21,14 @@ import '../theme/app_theme.dart';
 /// About 8 days are visible on a phone. The chart opens on the latest day
 /// and scrolls back; the Y axis stays in place. Tapping a day shows its details.
 class CurrentVsAttacksChart extends StatefulWidget {
-  const CurrentVsAttacksChart({super.key, required this.series});
+  const CurrentVsAttacksChart({super.key, required this.series, required this.legend});
 
   final DailyCurrentSeries series;
 
-  static const Color currentColor = AppAccent.doctor;
+  /// The colors of the case (AttackTypes.legendFor)
+  final List<AttackType> legend;
+
+  static const Color currentColor = sessionColor;
   static const double pointRadius = 5;
   static const double pieRadius = 9;
 
@@ -129,7 +131,7 @@ class _CurrentVsAttacksChartState extends State<CurrentVsAttacksChart> {
           ),
         ),
         const SizedBox(height: 10),
-        const _Legend(),
+        _Legend(types: widget.legend),
       ],
     );
   }
@@ -274,7 +276,7 @@ class CurrentDayPainter extends FlDotPainter {
   const CurrentDayPainter({required this.hasCurrent, required this.attacks, this.selected = false});
 
   final bool hasCurrent;
-  final List<AttackCategory> attacks;
+  final List<AttackType> attacks;
   final bool selected;
 
   double get radius => attacks.isEmpty ? CurrentVsAttacksChart.pointRadius : CurrentVsAttacksChart.pieRadius;
@@ -306,8 +308,8 @@ class CurrentDayPainter extends FlDotPainter {
     canvas.drawCircle(center, radius + 1.5, white);
     final sweep = 2 * math.pi / attacks.length;
     final circle = Rect.fromCircle(center: center, radius: radius);
-    for (final (i, category) in attacks.indexed) {
-      canvas.drawArc(circle, -math.pi / 2 + i * sweep, sweep, true, Paint()..color = category.color);
+    for (final (i, type) in attacks.indexed) {
+      canvas.drawArc(circle, -math.pi / 2 + i * sweep, sweep, true, Paint()..color = type.color);
     }
     if (attacks.length == 1) return;
     // Thinner with many attacks, so that the colors stay visible
@@ -426,16 +428,15 @@ class _Tooltip extends StatelessWidget {
           if (day.attacks.isEmpty)
             const Text('No attacks', style: text)
           else
-            for (final c in AttackCategory.values)
-              if (day.countOf(c) case final n when n > 0)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _Marker(attacks: [c]),
-                    const SizedBox(width: 6),
-                    Text('${c.label}: $n', style: text),
-                  ],
-                ),
+            for (final t in day.attacks.toSet())
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Marker(attacks: [t]),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text('${t.label}: ${day.countOf(t)}', style: text)),
+                ],
+              ),
         ],
       ),
     );
@@ -446,7 +447,7 @@ class _Tooltip extends StatelessWidget {
 class _Marker extends StatelessWidget {
   const _Marker({this.hasCurrent = false, this.attacks = const []});
   final bool hasCurrent;
-  final List<AttackCategory> attacks;
+  final List<AttackType> attacks;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
@@ -472,7 +473,8 @@ class _MarkerPainter extends CustomPainter {
 }
 
 class _Legend extends StatelessWidget {
-  const _Legend();
+  const _Legend({required this.types});
+  final List<AttackType> types;
 
   @override
   Widget build(BuildContext context) {
@@ -490,8 +492,9 @@ class _Legend extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         item(const _Marker(hasCurrent: true), 'Session, no attacks'),
-        item(const _Marker(attacks: AttackCategory.values), 'Attacks: one part each (at 0: no current)'),
-        for (final c in AttackCategory.values) item(_Marker(attacks: [c]), c.label),
+        if (types.length > 1)
+          item(_Marker(attacks: types), 'Attacks: one part each (at 0: no current)'),
+        for (final t in types) item(_Marker(attacks: [t]), t.label),
         item(const _Marker(), 'No session, no attacks'),
         item(
           Row(mainAxisSize: MainAxisSize.min, children: [

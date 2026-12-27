@@ -1,7 +1,8 @@
-import 'package:axon/core/attacks/attack_category.dart';
 import 'package:axon/core/attacks/attack_models.dart';
+import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/attacks/current_stats.dart';
 import 'package:axon/core/widgets/current_vs_attacks_chart.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -21,25 +22,25 @@ SessionModel _session(int day, double? current) => SessionModel(
       createdAt: _march(day),
     );
 
-AttackEventModel _attack(int day, {int seconds = 60, bool? milder}) => AttackEventModel(
+AttackEventModel _attack(int day, [SeizureType? type]) => AttackEventModel(
       id: 1,
       caseId: 1,
       occurredAt: _march(day),
       timeIsApproximate: false,
-      durationSeconds: seconds,
+      durationSeconds: 60,
       tookMedication: false,
-      isMilder: milder,
+      seizureType: type?.apiValue,
       createdAt: _march(day),
     );
 
 DailyCurrentSeries _series(List<SessionModel> sessions, [List<AttackEventModel> attacks = const []]) =>
-    DailyCurrentSeries.of(sessions: sessions, attacks: attacks, treatmentStart: DateTime.utc(2025), end: _end);
+    DailyCurrentSeries.of(sessions: sessions, attacks: attacks, types: _types, treatmentStart: DateTime.utc(2025), end: _end);
 
 Widget _host(DailyCurrentSeries series, {double width = 304}) => MaterialApp(
       home: Scaffold(
         body: Align(
           alignment: Alignment.topLeft,
-          child: SizedBox(width: width, child: CurrentVsAttacksChart(series: series)), // 304: 360 px minus paddings
+          child: SizedBox(width: width, child: CurrentVsAttacksChart(series: series, legend: _types.legendFor(const []))), // 304: 360 px minus paddings
         ),
       ),
     );
@@ -52,12 +53,22 @@ CurrentDayPainter _point(WidgetTester t, int marchDay) {
   return bar.dotData.getDotPainter(bar.spots[marchDay - 2], 0, bar, marchDay - 2) as CurrentDayPainter;
 }
 
+final _types = AttackTypes.ranked(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]);
+final _all = [..._types.ranked, _types.unclassified];
+
 void main() {
+  test('session points and the line look like no attack type', () {
+    final hsl = HSLColor.fromColor(CurrentVsAttacksChart.currentColor);
+    expect(hsl.saturation, lessThan(0.3)); // neutral, unlike the ranks
+    final grey = HSLColor.fromColor(_types.unclassified.color);
+    expect(hsl.lightness - grey.lightness, greaterThan(0.2));
+  });
+
   final series = _series(
     [_session(24, 1000), _session(25, 1100), _session(28, 1300), _session(29, 1400), _session(30, null)],
     [
-      _attack(25), _attack(25, milder: true), _attack(25, seconds: 5), //
-      _attack(26, milder: true),
+      _attack(25), _attack(25, SeizureType.typicalAbsence), _attack(25, SeizureType.generalizedTc), //
+      _attack(26, SeizureType.typicalAbsence),
     ],
   );
 
@@ -71,9 +82,9 @@ void main() {
 
     expect(_point(t, 24).hasCurrent, isTrue);
     expect(_point(t, 24).attacks, isEmpty);
-    expect(_point(t, 25).attacks, AttackCategory.values);
+    expect(_point(t, 25).attacks, _all);
     expect(_point(t, 26).hasCurrent, isFalse);
-    expect(_point(t, 26).attacks, [AttackCategory.milder]);
+    expect(_point(t, 26).attacks, [_types.ranked[1]]);
     expect(_point(t, 27).hasCurrent, isFalse);
     expect(_point(t, 27).attacks, isEmpty);
     // One axis, no bars
@@ -130,7 +141,7 @@ void main() {
         closeTo(t.getSize(find.byType(SingleChildScrollView)).width, 0.01));
   });
 
-  testWidgets('tapping a day shows its date, current and attacks by category', (t) async {
+  testWidgets('tapping a day shows its date, current and attacks by type', (t) async {
     await t.pumpWidget(_host(series));
     final plot = t.getRect(find.byType(LineChart));
     Future<void> tapDay(int day) async {
@@ -142,8 +153,9 @@ void main() {
     await tapDay(25);
     expect(find.text('25 Mar 2026'), findsOneWidget);
     expect(find.text('Current: 1100 \u00B5A'), findsOneWidget);
-    for (final c in AttackCategory.values) {
-      expect(find.text('${c.label}: 1'), findsOneWidget);
+    for (final type in _all) {
+      expect(find.text('${type.label}: 1'), findsOneWidget);
+      expect(find.text(type.label), findsOneWidget); // legend
     }
     // Near the edge, still fully visible
     final tooltip = t.getRect(find.ancestor(of: find.text('25 Mar 2026'), matching: find.byType(Container)).first);
@@ -151,8 +163,8 @@ void main() {
 
     await tapDay(26);
     expect(find.text('No session'), findsOneWidget);
-    expect(find.text('Milder: 1'), findsOneWidget);
-    expect(find.text('Normal: 1'), findsNothing);
+    expect(find.text('Typical absence seizure: 1'), findsOneWidget);
+    expect(find.text('Unclassified: 1'), findsNothing);
     await tapDay(27);
     expect(find.text('No attacks'), findsOneWidget);
     await tapDay(30);
@@ -167,7 +179,7 @@ void main() {
     await t.drag(find.byType(SingleChildScrollView), const Offset(2000, 0));
     await t.pumpAndSettle();
     final earlier = DailyCurrentSeries.of(
-        sessions: const [], attacks: const [], treatmentStart: DateTime.utc(2025), end: _march(20, 0));
+        sessions: const [], attacks: const [], types: _types, treatmentStart: DateTime.utc(2025), end: _march(20, 0));
     await t.pumpWidget(_host(earlier));
     await t.pumpAndSettle();
     expect(t.getRect(find.text('19').last).right, lessThanOrEqualTo(t.getRect(find.byType(SingleChildScrollView)).right));
@@ -185,15 +197,15 @@ void main() {
 
   testWidgets('pie: one segment per attack in its color, white separators', (t) async {
     // Three attacks: segments of 120° from the top, clockwise
-    const painter = CurrentDayPainter(hasCurrent: true, attacks: AttackCategory.values);
+    final painter = CurrentDayPainter(hasCurrent: true, attacks: _all);
     void paint(Canvas canvas) => painter.paintAt(canvas, const Offset(20, 20));
     expect(
       paint,
       paints
         ..circle(radius: CurrentVsAttacksChart.pieRadius + 1.5, color: Colors.white)
-        ..arc(color: AttackCategory.normal.color)
-        ..arc(color: AttackCategory.milder.color)
-        ..arc(color: AttackCategory.short.color)
+        ..arc(color: SeverityColor.black.color)
+        ..arc(color: SeverityColor.red.color)
+        ..arc(color: _types.unclassified.color)
         ..line(color: Colors.white)
         ..line(color: Colors.white)
         ..line(color: Colors.white),

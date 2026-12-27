@@ -114,7 +114,8 @@ class CaseModel {
   final DiagnosisType diagnosisType;
   final String? diseaseType;
 
-  /// Epilepsy only (empty for migraine and when not known yet)
+  /// Epilepsy only (empty for migraine and when not known yet), ranked by the
+  /// doctor: most severe first. The rank gives the color (AttackTypes).
   final List<SeizureType> seizureTypes;
   final CaseStatus status;
   final int? monthlyEpisodeCount;
@@ -198,6 +199,13 @@ class CaseModel {
   }
 }
 
+/// The flag tells the server that the order is the doctor's ranking: older
+/// app versions send the list in a fixed order.
+Map<String, dynamic> _rankedTypes(List<SeizureType> types) => {
+      'seizure_types': types.map((t) => t.apiValue).toList(),
+      'seizure_types_ranked': true,
+    };
+
 /// Payload for creating a new case — fields sent via POST /api/cases/
 class NewCasePayload {
   final int patientId;
@@ -246,8 +254,7 @@ class NewCasePayload {
         'diagnosis_type': diagnosisType.apiValue,
         if (diseaseType != null) 'disease_type': diseaseType,
         // Epilepsy only (the server rejects seizure types for migraine)
-        if (diagnosisType == DiagnosisType.epilepsy)
-          'seizure_types': seizureTypes.map((t) => t.apiValue).toList(),
+        if (diagnosisType == DiagnosisType.epilepsy) ..._rankedTypes(seizureTypes),
         if (monthlyEpisodeCount != null) 'monthly_episode_count': monthlyEpisodeCount,
         if (episodeDurationMinutes != null) 'episode_duration_minutes': episodeDurationMinutes,
         'symptoms': symptoms,
@@ -290,6 +297,6 @@ class CaseUpdatePayload {
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
         if (age != null) 'age': age,
         if (gender != null) 'gender': gender!.apiValue,
-        if (seizureTypes != null) 'seizure_types': seizureTypes!.map((t) => t.apiValue).toList(),
+        if (seizureTypes != null) ..._rankedTypes(seizureTypes!),
       };
 }

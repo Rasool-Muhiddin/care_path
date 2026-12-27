@@ -1,10 +1,12 @@
-import 'package:axon/core/attacks/attack_category.dart';
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
+import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/time/baghdad_time.dart';
-import 'package:axon/core/widgets/attack_category_badge.dart';
+import 'package:axon/core/widgets/attack_type_badge.dart';
 import 'package:axon/core/widgets/session_calendar.dart';
 import 'package:axon/core/widgets/staff_session_calendar.dart';
+import 'package:axon/features/doctor/models/case_model.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,19 @@ Widget _host(List<SessionModel> sessions, SessionCalendarStrings strings, TextDi
         ),
       ),
     );
+
+final _migraine = CaseModel(
+  id: 1,
+  patientId: 1,
+  patientName: 'p',
+  deviceSetupParameters: const {},
+  diagnosisType: DiagnosisType.migraine,
+  status: CaseStatus.inTreatment,
+  initialEvaluation: '',
+  treatmentPlan: '',
+  createdAt: DateTime.utc(2026),
+  updatedAt: DateTime.utc(2026),
+);
 
 void main() {
   final today = toBaghdad(DateTime.now());
@@ -116,6 +131,7 @@ void main() {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: SessionCalendar(
+              types: AttackTypes.ranked(const []),
               sessions: [
                 withCurrent(1, 3, 0.75),
                 withCurrent(2, 4, 12.25),
@@ -176,7 +192,7 @@ void main() {
   });
 
   group('attacks in the doctor/engineer calendar', () {
-    AttackEventModel attack(int id, DateTime utc, {int seconds = 8400, bool approx = false, DateTime? loggedAt, bool? milder, String note = ''}) =>
+    AttackEventModel attack(int id, DateTime utc, {int seconds = 8400, bool approx = false, DateTime? loggedAt, SeizureType? type}) =>
         AttackEventModel(
           id: id,
           caseId: 1,
@@ -184,10 +200,13 @@ void main() {
           timeIsApproximate: approx,
           durationSeconds: seconds,
           tookMedication: false,
-          isMilder: milder,
-          milderNote: note,
+          seizureType: type?.apiValue,
           createdAt: loggedAt ?? utc,
         );
+    final types = AttackTypes.ranked(const [
+      SeizureType.focalToBilateralTc, SeizureType.focalImpaired, SeizureType.focalPreserved, //
+      SeizureType.unknownBilateralTc, SeizureType.generalizedTonic,
+    ]);
     DateTime utc(int day, [int hour = 9]) => DateTime.utc(today.year, today.month, day, hour);
     SessionModel session(int id, int day, double? current) => SessionModel(
           id: id,
@@ -212,6 +231,7 @@ void main() {
             child: SessionCalendar(
               sessions: sessions,
               attacks: attacks,
+              types: types,
               strings: SessionCalendarStrings.en,
               showCurrent: staff,
             ),
@@ -220,8 +240,8 @@ void main() {
       ));
     }
 
-    Finder badge([AttackCategory? c]) => find.byWidgetPredicate((w) =>
-        w is AttackCategoryBadge && (c == null || w.category == c) && int.tryParse(w.text) != null);
+    Finder badge([AttackType? t]) => find.byWidgetPredicate((w) =>
+        w is AttackTypeBadge && (t == null || w.type == t) && int.tryParse(w.text) != null);
 
     // The day's cell: the decorated Container around the day number
     Finder cellOf(String day) => find.ancestor(of: find.text(day), matching: find.byType(Container)).first;
@@ -239,7 +259,7 @@ void main() {
       expect(tester.getCenter(current).dy, greaterThan(tester.getCenter(find.text('20')).dy));
       final countStyle = tester.widget<Text>(count).style!;
       final currentStyle = tester.widget<Text>(current).style!;
-      expect(tester.widget<AttackCategoryBadge>(badge()).category, AttackCategory.normal);
+      expect(tester.widget<AttackTypeBadge>(badge()).type, types.unclassified);
       expect(currentStyle.fontSize, lessThan(countStyle.fontSize!));
       expect(currentStyle.fontSize, greaterThanOrEqualTo(10));
       final cell = tester.getRect(cellOf('20'));
@@ -247,7 +267,7 @@ void main() {
         final r = tester.getRect(f);
         expect(r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5, isTrue);
       }
-      for (final line in ['Red: normal attacks', 'Orange: milder attacks (≥ 10 s)', 'Yellow: short attacks (< 10 s)']) {
+      for (final line in [for (final t in types.ranked) t.label, 'Unclassified']) {
         expect(find.text(line), findsOneWidget);
       }
     });
@@ -295,49 +315,65 @@ void main() {
       expect(find.text('Attacks: 0'), findsOneWidget);
     });
 
-    testWidgets('one count per category that occurred; details show category and note', (tester) async {
+    testWidgets('one count per type that occurred, by rank; details name each attack', (tester) async {
+      final [black, red, yellow, blue, green] = types.ranked;
       await pump(tester, [session(1, 20, 12345.67), session(2, 22, 2100)], [
-        for (var i = 0; i < 12; i++) attack(i, utc(20, 5)), // not asked = normal
-        attack(20, utc(20, 9), milder: true, note: 'كانت أخف وأقصر.'),
-        attack(21, utc(20, 10), seconds: 9, milder: true),
-        attack(22, utc(22, 5), milder: false),
-        attack(23, utc(22, 6), milder: false),
-        attack(24, utc(26, 5), seconds: 4, milder: false),
+        for (var i = 0; i < 12; i++) attack(i, utc(20, 5)), // logged without a type
+        attack(20, utc(20, 9), type: SeizureType.generalizedTonic),
+        attack(21, utc(20, 10), seconds: 9, type: SeizureType.focalImpaired),
+        attack(22, utc(20, 10), type: SeizureType.focalToBilateralTc),
+        attack(23, utc(20, 11), type: SeizureType.focalPreserved),
+        attack(24, utc(20, 12), type: SeizureType.unknownBilateralTc),
+        attack(25, utc(20, 13), type: SeizureType.typicalAbsence), // not in the case any more
+        attack(26, utc(22, 5), type: SeizureType.focalImpaired),
+        attack(27, utc(22, 6), type: SeizureType.focalImpaired),
       ]);
       expect(tester.takeException(), isNull);
-      List<(AttackCategory, String)> counts(String day) => [
-            for (final b in tester.widgetList<AttackCategoryBadge>(
-                find.descendant(of: cellOf(day), matching: badge())))
-              (b.category, b.text),
+      List<(AttackType, String)> counts(String day) => [
+            for (final b in tester.widgetList<AttackTypeBadge>(find.descendant(of: cellOf(day), matching: badge())))
+              (b.type, b.text),
           ];
-      expect(counts('20'), [
-        (AttackCategory.normal, '12'),
-        (AttackCategory.milder, '1'),
-        (AttackCategory.short, '1'),
-      ]);
-      expect(counts('22'), [(AttackCategory.normal, '2')]);
+      expect(counts('20'),
+          [(black, '1'), (red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (types.unclassified, '13')]);
+      expect(counts('22'), [(red, '2')]);
       expect(counts('24'), isEmpty);
-      expect(counts('26'), [(AttackCategory.short, '1')]);
-      // All three fit the ~45 px cell
+      // All six fit the ~45 px cell
       final cell = tester.getRect(cellOf('20'));
-      for (final c in AttackCategory.values) {
-        final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(c)));
-        expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight), isTrue, reason: c.label);
+      for (final t in [...types.ranked, types.unclassified]) {
+        final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(t)));
+        expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight), isTrue, reason: t.label);
       }
 
+      Finder rows(String label) => find.descendant(of: find.byType(AttackTypeRow), matching: find.text(label));
       await tester.tap(find.text('20'));
       await tester.pump();
-      expect(find.text('Attacks: 14'), findsOneWidget);
-      expect(find.text('Normal'), findsNWidgets(12));
-      expect(find.text('Milder'), findsOneWidget);
-      expect(find.text('Short'), findsOneWidget);
+      expect(find.text('Attacks: 18'), findsOneWidget);
+      expect(rows('Unclassified'), findsNWidgets(12));
+      expect(rows('Removed type'), findsOneWidget);
+      expect(rows(red.label), findsOneWidget);
       expect(find.text('13:00 · 9 s'), findsOneWidget);
-      expect(find.text("Patient's note:"), findsOneWidget);
-      expect(tester.widget<Text>(find.text('كانت أخف وأقصر.')).textDirection, TextDirection.rtl);
-      await tester.tap(find.text('22'));
+      expect(find.text('Unclassified / removed type'), findsOneWidget); // legend
+    });
+
+    testWidgets('a session logged a day late says so instead of a time', (tester) async {
+      await pump(tester, [
+        SessionModel(
+          id: 1,
+          caseId: 1,
+          performedByName: '',
+          sessionDate: utc(20),
+          deviceParameters: const {},
+          doctorNotes: '',
+          stimulationCurrent: 2100,
+          loggedLate: true,
+          createdAt: utc(21, 6),
+        ),
+      ], const []);
+      await tester.tap(find.text('20'));
       await tester.pump();
-      expect(find.text('Normal'), findsNWidgets(2));
-      expect(find.text("Patient's note:"), findsNothing);
+      final d = utc(21);
+      expect(find.text('Logged late, on ${d.year}/${d.month.toString().padLeft(2, '0')}/21 09:00'), findsOneWidget);
+      expect(find.textContaining('Time:'), findsNothing);
     });
 
     testWidgets('not shown without the staff cells (patient calendar)', (tester) async {
@@ -352,10 +388,10 @@ void main() {
     Future<void> pumpStaff(WidgetTester tester, Future<List<AttackEventModel>> Function() load) async {
       await tester.pumpWidget(ProviderScope(
         overrides: [caseAttacksProvider.overrideWith((ref, id) => load())],
-        child: const MaterialApp(
+        child: MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: StaffSessionCalendar(caseId: 1, sessions: [], empty: Text('EMPTY')),
+              child: StaffSessionCalendar(caseModel: _migraine, sessions: const [], empty: const Text('EMPTY')),
             ),
           ),
         ),

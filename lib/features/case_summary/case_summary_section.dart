@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../core/attacks/attack_stats.dart';
+import '../../core/attacks/attack_type.dart';
 import '../../core/models/supervising_engineers.dart';
 import '../../core/settings/project_credits.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/time/baghdad_time.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../../core/widgets/attack_type_badge.dart';
 import '../../core/widgets/auto_direction.dart';
 import '../../core/widgets/glass_container.dart';
 import '../doctor/models/case_model.dart';
@@ -59,10 +61,10 @@ class CaseSummarySection extends StatelessWidget {
             _Row('Diagnosis', c.diagnosisType.label),
             _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
             if (c.diagnosisType == DiagnosisType.epilepsy)
-              _Row(
-                'Seizure types',
-                c.seizureTypes.isEmpty ? '—' : c.seizureTypes.map((t) => '• ${t.label}').join('\n'),
-              ),
+              if (AttackTypes.of(c).ranked case final types when types.isNotEmpty)
+                _TypesRow(types)
+              else
+                const _Row('Seizure types', '—'),
             _Row('Average attacks / month', c.monthlyEpisodeCount?.toString() ?? '—'),
             _Row(
               'Average attack duration',
@@ -141,6 +143,36 @@ class _Part extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The seizure types in the doctor's order, each with its rank and color.
+class _TypesRow extends StatelessWidget {
+  const _TypesRow(this.types);
+  final List<AttackType> types;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(flex: 2, child: Text('Seizure types\n(1 = most severe)', style: _Txt.label)),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 3,
+              child: Column(
+                children: [
+                  for (final t in types)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: AttackTypeRow(t, style: _Txt.value),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 /// Label + value side by side; both wrap (never truncated), the label

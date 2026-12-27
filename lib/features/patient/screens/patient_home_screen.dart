@@ -32,6 +32,7 @@ class PatientHomeScreen extends ConsumerStatefulWidget {
 class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
   bool _confirmationChecked = false;
   bool _isEndingSession = false;
+  bool _isOpeningLog = false;
 
   /// "إنهاء الجلسة": a mandatory dialog for the stimulation current used in
   /// this session (it also confirms the tap, since there is one session per
@@ -89,8 +90,24 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
     }
   }
 
+  /// The doctor may have changed the types (= the patient's colors) since the
+  /// screen was loaded; without a quick answer the loaded ones are used.
+  Future<CaseModel> _withCurrentColors(CaseModel loaded) async {
+    try {
+      final fresh = await ref.read(patientRepositoryProvider).fetchMyCase().timeout(const Duration(seconds: 4));
+      return fresh?.id == loaded.id ? fresh! : loaded;
+    } catch (_) {
+      return loaded;
+    }
+  }
+
   Future<void> _logAttack(CaseModel myCase) async {
-    final logged = await showLogAttackDialog(context, myCase);
+    if (_isOpeningLog) return;
+    _isOpeningLog = true;
+    final current = await _withCurrentColors(myCase);
+    _isOpeningLog = false;
+    if (!mounted) return;
+    final logged = await showLogAttackDialog(context, current);
     if (logged > 0 && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(logged == 1 ? 'تم تسجيل النوبة' : 'تم تسجيل $logged نوبات')),

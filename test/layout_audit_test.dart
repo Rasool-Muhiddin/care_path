@@ -14,10 +14,12 @@ import 'package:axon/features/doctor/doctor_providers.dart' as doctor;
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:axon/features/doctor/models/device_model.dart';
 import 'package:axon/features/doctor/models/patient_model.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/doctor/screens/add_case_screen.dart';
 import 'package:axon/features/doctor/screens/add_patient_dialog.dart';
 import 'package:axon/features/doctor/screens/case_details_screen.dart';
 import 'package:axon/features/doctor/screens/doctor_home_screen.dart';
+import 'package:axon/features/doctor/widgets/seizure_type_field.dart';
 import 'package:axon/features/engineer/engineer_providers.dart' as engineer;
 import 'package:axon/features/engineer/models/case_summary_model.dart';
 import 'package:axon/features/engineer/models/clinic_model.dart';
@@ -35,7 +37,6 @@ import 'package:axon/features/engineer/screens/new_message_screen.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:axon/features/patient/patient_providers.dart';
 import 'package:axon/features/patient/screens/log_attack_dialog.dart';
-import 'package:axon/features/patient/screens/milder_attack_dialog.dart';
 import 'package:axon/features/patient/screens/patient_home_screen.dart';
 import 'package:axon/features/settings/info_pages.dart';
 import 'package:axon/features/settings/settings_screen.dart';
@@ -57,6 +58,9 @@ DateTime _daysAgo(int d, [int hour = 12]) {
   return fromBaghdadWallTime(day.year, day.month, day.day, hour);
 }
 
+/// The five types with the longest names
+final _longTypes = ([...SeizureType.values]..sort((a, b) => b.label.length - a.label.length)).take(5).toList();
+
 CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreatment}) => CaseModel(
       id: 7,
       patientId: 1,
@@ -72,6 +76,7 @@ CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreat
       deviceSetupParameters: const {},
       diagnosisType: diagnosis,
       diseaseType: diagnosis == DiagnosisType.migraine ? 'with_aura' : 'combined',
+      seizureTypes: diagnosis == DiagnosisType.migraine ? const [] : _longTypes,
       status: status,
       monthlyEpisodeCount: 12,
       episodeDurationMinutes: 300,
@@ -114,8 +119,7 @@ List<AttackEventModel> _attacks(bool migraine) => [
           durationSeconds: migraine ? (2 + i) * 3600 + 20 * 60 : 60 + i * 15,
           severity: migraine ? 3 + i : null,
           tookMedication: i.isOdd,
-          isMilder: i.isEven,
-          milderNote: i.isEven ? 'كانت أخف وأقصر من النوبات السابقة، ولم أحتج إلى النوم بعدها.' : '',
+          seizureType: migraine || i == 0 ? null : _longTypes[i - 1].apiValue,
           createdAt: _daysAgo(d - (i == 3 ? 2 : 0), 20),
         ),
     ];
@@ -325,15 +329,14 @@ void main() {
     testWidgets('log attack — epilepsy', (t) => _audit(t, 'log attack epilepsy',
         _opener((context, ref) => showLogAttackDialog(context, epilepsy)), _common(UserRole.patient, epilepsy),
         interact: _tapOpen, arabic: true));
-    testWidgets('milder attack question', (t) => _audit(t, 'milder question',
-        _opener((context, ref) => askIfMilderAttack(context)), _common(UserRole.patient, migraine),
-        interact: _tapOpen, arabic: true));
-    testWidgets('milder attack note', (t) => _audit(t, 'milder note',
-        _opener((context, ref) => askIfMilderAttack(context)), _common(UserRole.patient, migraine),
+    testWidgets('log attack — form after the color', (t) => _audit(t, 'log attack form',
+        _opener((context, ref) => showLogAttackDialog(context, epilepsy)), _common(UserRole.patient, epilepsy),
         interact: (t) async {
           await _tapOpen(t);
           await t.pumpAndSettle();
-          await t.tap(find.text('لا، هذه النوبة أخف'));
+          await t.tap(find.text('أسود'));
+          await t.pump();
+          await t.tap(find.text('التالي'));
         }, arabic: true));
     testWidgets('settings', (t) => _audit(t, 'patient settings',
         SettingsScreen(strings: SettingsStrings.ar), _common(UserRole.patient, migraine), arabic: true));
@@ -360,6 +363,20 @@ void main() {
           await t.pumpAndSettle();
           expect(find.text('September'), findsOneWidget, reason: 'month picker did not open');
         }));
+    final epilepsyData = _common(UserRole.doctor, epilepsy, migraine: false);
+    testWidgets('case details — five seizure types', (t) => _audit(t, 'case details epilepsy',
+        CaseDetailsScreen(caseModel: epilepsy), epilepsyData));
+    testWidgets('attack statistics — five seizure types', (t) => _audit(t, 'attack statistics epilepsy',
+        AttackStatisticsScreen(caseModel: epilepsy, sessionsProvider: doctor.caseSessionsProvider(7)), epilepsyData));
+    testWidgets('edit case sheet — ranking', (t) => _audit(t, 'edit case ranking',
+        CaseDetailsScreen(caseModel: epilepsy), epilepsyData,
+        interact: (t) async {
+          await t.tap(find.byTooltip('Edit case'));
+          await t.pumpAndSettle();
+          await t.ensureVisible(find.byType(SeizureTypeField));
+        }));
+    testWidgets('seizure type dialog', (t) => _audit(t, 'seizure type dialog',
+        _opener((context, ref) => showSeizureTypeDialog(context, _longTypes)), epilepsyData, interact: _tapOpen));
     testWidgets('visits', (t) => _audit(t, 'visits', VisitsScreen(caseModel: migraine, canCreate: true),
         _common(UserRole.doctor, migraine)));
     testWidgets('visits — not found', (t) => _audit(t, 'visits not found',

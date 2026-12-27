@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/attacks/attack_category.dart';
 import '../../core/attacks/attack_models.dart';
 import '../../core/attacks/attack_repository.dart';
 import '../../core/attacks/attack_stats.dart';
+import '../../core/attacks/attack_type.dart';
 import '../../core/attacks/current_stats.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
-import '../../core/widgets/attack_category_badge.dart';
+import '../../core/widgets/attack_type_badge.dart';
 import '../../core/widgets/current_vs_attacks_chart.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
@@ -189,6 +189,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     final isMigraine = c.diagnosisType == DiagnosisType.migraine;
     final (start, end) = _rangeFor(analysis);
     final summary = analysis.summarize(start, end);
+    final types = AttackTypes.of(c);
 
     // Only offer groupings that keep the chart readable for this range.
     bool allowed(StatsGranularity g) =>
@@ -199,6 +200,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     final current = DailyCurrentSeries.of(
       sessions: sessions,
       attacks: attacks,
+      types: types,
       treatmentStart: analysis.treatmentStartDay,
       end: end,
     );
@@ -236,7 +238,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
         const SizedBox(height: 16),
 
         // --- Summary for the selected period ---
-        _SummaryGrid(summary: summary, isMigraine: isMigraine),
+        _SummaryGrid(summary: summary, isMigraine: isMigraine, types: types),
         if (summary.pastDays > 0) ...[
           const SizedBox(height: 8),
           Text(
@@ -298,7 +300,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
             children: [
               _CurrentSummary(series: current),
               const SizedBox(height: 12),
-              CurrentVsAttacksChart(series: current),
+              CurrentVsAttacksChart(series: current, legend: types.legendFor(attacks)),
             ],
           ),
         ),
@@ -328,9 +330,10 @@ class _CurrentSummary extends StatelessWidget {
 
 /// Compact figures for the selected period, two per row.
 class _SummaryGrid extends StatelessWidget {
-  const _SummaryGrid({required this.summary, required this.isMigraine});
+  const _SummaryGrid({required this.summary, required this.isMigraine, required this.types});
   final PeriodStats summary;
   final bool isMigraine;
+  final AttackTypes types;
 
   @override
   Widget build(BuildContext context) {
@@ -378,7 +381,7 @@ class _SummaryGrid extends StatelessWidget {
           runSpacing: gap,
           children: [
             for (final t in tiles) SizedBox(width: width, child: t),
-            SizedBox(width: constraints.maxWidth, child: _CategoryTile(stats: s)),
+            if (types.hasTypes) SizedBox(width: constraints.maxWidth, child: _TypesTile(stats: s, types: types)),
           ],
         );
       },
@@ -386,50 +389,37 @@ class _SummaryGrid extends StatelessWidget {
   }
 }
 
-/// The period's attacks per category: count and share of all attacks.
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({required this.stats});
+/// The period's attacks per seizure type: count and share of all attacks.
+class _TypesTile extends StatelessWidget {
+  const _TypesTile({required this.stats, required this.types});
   final PeriodStats stats;
-
-  static String _meaning(AttackCategory c) => switch (c) {
-        AttackCategory.normal => 'All other attacks',
-        AttackCategory.milder => 'Reported as milder, $shortAttackSeconds s or longer',
-        AttackCategory.short => 'Under $shortAttackSeconds s',
-      };
+  final AttackTypes types;
 
   @override
-  Widget build(BuildContext context) {
-    final notAsked = stats.normalNotAskedCount;
-    return GlassContainer(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Attacks by category', style: _Txt.label),
-          for (final c in AttackCategory.values)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  AttackCategoryBadge(c, c.label, minWidth: 58),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(_meaning(c), style: _Txt.hint)),
-                  const SizedBox(width: 8),
-                  Text(stats.shareLabel(c), style: _Txt.value.copyWith(fontSize: 16)),
-                ],
+  Widget build(BuildContext context) => GlassContainer(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Attacks by seizure type (1 = most severe)', style: _Txt.label),
+            for (final t in types.shownFor(stats.attacks))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: AttackTypeRow(
+                  t,
+                  style: _Txt.hint.copyWith(color: Colors.white),
+                  trailing: [
+                    const SizedBox(width: 8),
+                    Text(
+                      stats.shareLabel(types.countOf(t, stats.attacks)),
+                      style: _Txt.value.copyWith(fontSize: 16),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          if (notAsked > 0) ...[
-            const SizedBox(height: 8),
-            Text(
-              '$notAsked of the normal attacks ${notAsked == 1 ? 'was' : 'were'} logged without the milder question.',
-              style: _Txt.hint,
-            ),
           ],
-        ],
-      ),
-    );
-  }
+        ),
+      );
 }
 
 class _SummaryTile extends StatelessWidget {
@@ -473,7 +463,7 @@ class _SummaryTile extends StatelessWidget {
 }
 
 /// Compact attack summary for the doctor's/engineer's case screen: attacks
-/// this month vs last month, in total and per category, and a button to the
+/// this month vs last month, in total and per seizure type, and a button to the
 /// detailed statistics screen.
 class AttackSummaryCard extends ConsumerWidget {
   const AttackSummaryCard({
@@ -508,14 +498,7 @@ class AttackSummaryCard extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _MonthAttacks(title: 'This month', stats: thisMonth)),
-                const SizedBox(width: 10),
-                Expanded(child: _MonthAttacks(title: 'Last month', stats: lastMonth)),
-              ],
-            ),
+            _MonthsByType(thisMonth: thisMonth, lastMonth: lastMonth, types: AttackTypes.of(c)),
             const SizedBox(height: 10),
             Text(
               diff == 0
@@ -559,44 +542,70 @@ class AttackSummaryCard extends ConsumerWidget {
   }
 }
 
-/// One month of [AttackSummaryCard]: all attacks, then one line per category.
-class _MonthAttacks extends StatelessWidget {
-  const _MonthAttacks({required this.title, required this.stats});
-  final String title;
-  final PeriodStats stats;
+/// This and last month side by side: all attacks, then a line per seizure type.
+class _MonthsByType extends StatelessWidget {
+  const _MonthsByType({required this.thisMonth, required this.lastMonth, required this.types});
+  final PeriodStats thisMonth;
+  final PeriodStats lastMonth;
+  final AttackTypes types;
+
+  static const double _column = 64;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Figure(title, '${stats.attackCount}'),
-            const SizedBox(height: 8),
-            for (final c in AttackCategory.values)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(c.label, style: _Txt.label)),
-                    AttackCategoryBadge(c, '${stats.countOf(c)}', fontSize: 13, minWidth: 26),
-                  ],
-                ),
+  Widget build(BuildContext context) {
+    Widget number(PeriodStats month, AttackType t) => SizedBox(
+          width: _column,
+          child: Text(
+            '${types.countOf(t, month.attacks)}',
+            textAlign: TextAlign.center,
+            style: _Txt.value.copyWith(fontSize: 15),
+          ),
+        );
+    Widget figure(String title, PeriodStats month) => _Figure(title, '${month.attackCount}');
+    final shown = types.shownFor([...thisMonth.attacks, ...lastMonth.attacks]);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (shown.isEmpty)
+            Row(
+              children: [
+                Expanded(child: figure('This month', thisMonth)),
+                Expanded(child: figure('Last month', lastMonth)),
+              ],
+            )
+          else
+            Row(
+              children: [
+                const Expanded(child: Text('All attacks', style: _Txt.label)),
+                SizedBox(width: _column, child: figure('This month', thisMonth)),
+                SizedBox(width: _column, child: figure('Last month', lastMonth)),
+              ],
+            ),
+          for (final t in shown)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: AttackTypeRow(
+                t,
+                style: _Txt.label.copyWith(color: Colors.white),
+                trailing: [number(thisMonth, t), number(lastMonth, t)],
               ),
-          ],
-        ),
-      );
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Figure extends StatelessWidget {
-  const _Figure(this.label, this.value, {this.color, this.small = false});
+  const _Figure(this.label, this.value, {this.small = false});
   final String label;
   final String value;
-  final Color? color;
   final bool small;
 
   @override
@@ -604,7 +613,7 @@ class _Figure extends StatelessWidget {
         children: [
           Text(
             value,
-            style: TextStyle(color: color ?? Colors.white, fontSize: small ? 13 : 22, fontWeight: FontWeight.bold),
+            style: TextStyle(color: Colors.white, fontSize: small ? 13 : 22, fontWeight: FontWeight.bold),
           ),
           SizedBox(height: small ? 0 : 2),
           Text(label, style: small ? _Txt.hint.copyWith(fontSize: 11) : _Txt.hint, textAlign: TextAlign.center),

@@ -2,11 +2,12 @@ import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_stats.dart';
 import 'package:axon/core/time/baghdad_time.dart';
-import 'package:axon/core/widgets/attack_category_badge.dart';
+import 'package:axon/core/widgets/attack_type_badge.dart';
+import 'package:axon/core/widgets/sessions_vs_attacks_chart.dart';
 import 'package:axon/features/attack_stats/attack_statistics_screen.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
-import 'package:axon/core/widgets/sessions_vs_attacks_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,22 @@ final _case = CaseModel(
   updatedAt: _now,
 );
 
+final _epilepsy = CaseModel(
+  id: 7,
+  patientId: 1,
+  patientName: 'Sara',
+  deviceSetupParameters: const {},
+  diagnosisType: DiagnosisType.epilepsy,
+  status: CaseStatus.inTreatment,
+  monthlyEpisodeCount: 8,
+  episodeDurationMinutes: 240,
+  initialEvaluation: '',
+  treatmentPlan: '',
+  createdAt: _daysAgo(150),
+  updatedAt: _now,
+  seizureTypes: const [SeizureType.generalizedTc, SeizureType.typicalAbsence],
+);
+
 final _sessions = [
   for (final d in [40, 39, 38])
     SessionModel(
@@ -46,7 +63,7 @@ final _sessions = [
     ),
 ];
 
-AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication = false, bool? milder}) => AttackEventModel(
+AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication = false}) => AttackEventModel(
       id: id,
       caseId: 7,
       occurredAt: _daysAgo(daysAgo),
@@ -54,7 +71,6 @@ AttackEventModel _attack(int id, int daysAgo, {int severity = 6, bool medication
       durationSeconds: 3 * 3600,
       severity: severity,
       tookMedication: medication,
-      isMilder: milder,
       createdAt: _daysAgo(daysAgo, 15),
     );
 
@@ -65,7 +81,7 @@ Widget _app(Widget child) => ProviderScope(
         caseAttacksProvider(7).overrideWith((ref) async => [
               _attack(1, 120), // outside the default 3-month window
               _attack(2, 2, severity: 4, medication: true),
-              _attack(3, 1, severity: 8, milder: true),
+              _attack(3, 1, severity: 8),
             ]),
         caseAttackConfirmationsProvider(7).overrideWith((ref) async => const <AttackLogConfirmationModel>[]),
       ],
@@ -88,10 +104,9 @@ void main() {
     expect(find.text('Attacks'), findsWidgets);
     expect(find.text('Sessions vs attacks'), findsOneWidget);
     expect(find.text('1 of 2 attacks'), findsOneWidget);
-    expect(find.text('Attacks by category'), findsOneWidget);
+    expect(find.textContaining('Attacks by seizure type'), findsNothing); // migraine
+    expect(find.textContaining('nclassified'), findsNothing);
     expect(find.text('Current vs attacks'), findsOneWidget);
-    expect(find.text('1 (50%)'), findsNWidgets(2)); // normal, milder
-    expect(find.text('0 (0%)'), findsOneWidget); // short
     expect(find.text('6.0 / 10'), findsOneWidget);
     expect(find.text('Attack log'), findsNothing);
     // Baseline 8 / month, shown per selected period (weekly = 8 × 12 / 52).
@@ -103,9 +118,6 @@ void main() {
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     expect(find.text('1 of 3 attacks'), findsOneWidget);
-    expect(find.text('1 (33%)'), findsOneWidget);
-    expect(find.text('2 (67%)'), findsOneWidget);
-    expect(find.text('2 of the normal attacks were logged without the milder question.'), findsOneWidget);
     await tester.tap(find.text('Yearly'));
     await tester.pumpAndSettle();
     expect(find.text('Baseline (before treatment): 96 / year'), findsOneWidget);
@@ -184,38 +196,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('summary card splits each month into the categories', (tester) async {
+  testWidgets('summary card splits each month by seizure type', (tester) async {
     DateTime monthsAgo(int n) => fromBaghdadWallTime(_today.year, _today.month - n, 1, 0, 1);
-    AttackEventModel attack(int id, DateTime when, {int seconds = 60, bool? milder}) => AttackEventModel(
+    AttackEventModel attack(int id, DateTime when, [SeizureType? type]) => AttackEventModel(
           id: id,
           caseId: 7,
           occurredAt: when,
           timeIsApproximate: false,
-          durationSeconds: seconds,
+          durationSeconds: 60,
           tookMedication: false,
-          isMilder: milder,
+          seizureType: type?.apiValue,
           createdAt: when,
         );
     await tester.pumpWidget(ProviderScope(
       overrides: [
         caseAttacksProvider(7).overrideWith((ref) async => [
               for (var i = 0; i < 4; i++) attack(i, monthsAgo(0)),
-              for (var i = 0; i < 3; i++) attack(i, monthsAgo(0), milder: true),
-              attack(9, monthsAgo(0), seconds: 9, milder: true),
-              for (var i = 0; i < 5; i++) attack(i, monthsAgo(1), seconds: 3),
+              for (var i = 0; i < 3; i++) attack(i, monthsAgo(0), SeizureType.typicalAbsence),
+              attack(9, monthsAgo(0), SeizureType.generalizedTonic),
+              for (var i = 0; i < 5; i++) attack(i, monthsAgo(1), SeizureType.generalizedTc),
             ]),
       ],
       child: MaterialApp(
-        home: Scaffold(body: AttackSummaryCard(caseModel: _case, sessionsProvider: _testSessionsProvider)),
+        home: Scaffold(body: AttackSummaryCard(caseModel: _epilepsy, sessionsProvider: _testSessionsProvider)),
       ),
     ));
     await tester.pumpAndSettle();
-    final badges = tester.widgetList<AttackCategoryBadge>(find.byType(AttackCategoryBadge));
-    expect(badges.map((b) => '${b.category.label} ${b.text}'),
-        ['Normal 4', 'Milder 3', 'Short 1', 'Normal 0', 'Milder 0', 'Short 5']);
+    final badges = tester.widgetList<AttackTypeRow>(find.byType(AttackTypeRow));
+    expect([
+      for (final r in badges)
+        (r.type.rankText, r.type.label, [for (final t in r.trailing) ((t as SizedBox).child as Text).data].join('/')),
+    ], [
+      ('1', 'Generalized tonic clonic seizure', '0/5'),
+      ('2', 'Typical absence seizure', '3/0'),
+      ('–', 'Unclassified', '4/0'),
+      ('–', 'Removed type', '1/0'),
+    ]);
     expect(find.text('8'), findsOneWidget); // totals
     expect(find.text('5'), findsNWidgets(2));
     expect(find.text('3 more than last month so far'), findsOneWidget);
+  });
+
+  testWidgets('statistics screen: attacks of the period by seizure type', (tester) async {
+    tester.view.physicalSize = const Size(1080, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(
+      AttackStatisticsScreen(caseModel: _epilepsy, sessionsProvider: _testSessionsProvider),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Attacks by seizure type (1 = most severe)'), findsOneWidget);
+    expect(find.text('0 (0%)'), findsNWidgets(2)); // both ranked types
+    expect(find.text('2 (100%)'), findsOneWidget); // unclassified
   });
 
   testWidgets('summary card shows this month vs last month and opens the screen', (tester) async {

@@ -1,7 +1,7 @@
 import '../../features/patient/models/session_model.dart';
 import '../time/baghdad_time.dart';
-import 'attack_category.dart';
 import 'attack_models.dart';
+import 'attack_type.dart';
 
 /// One Baghdad day of the current chart: its session and its attacks.
 class CurrentDay {
@@ -14,10 +14,10 @@ class CurrentDay {
   /// one without a recorded value (older sessions).
   final double? current;
 
-  /// Categories of the day's attacks, in [AttackCategory] order.
-  final List<AttackCategory> attacks;
+  /// Types of the day's attacks, most severe first, grey ones last.
+  final List<AttackType> attacks;
 
-  int countOf(AttackCategory c) => attacks.where((a) => a == c).length;
+  int countOf(AttackType t) => attacks.where((a) => a == t).length;
 }
 
 /// The stimulation current day by day: the last [maxDays] days before [end],
@@ -33,6 +33,7 @@ class DailyCurrentSeries {
   factory DailyCurrentSeries.of({
     required List<SessionModel> sessions,
     required List<AttackEventModel> attacks,
+    required AttackTypes types,
     required DateTime treatmentStart,
     required DateTime end,
   }) {
@@ -45,17 +46,19 @@ class DailyCurrentSeries {
       final other = latest[day];
       if (other == null || !s.sessionDate.isBefore(other.sessionDate)) latest[day] = s;
     }
-    final categories = <DateTime, List<AttackCategory>>{};
+    final typesOfDay = <DateTime, List<AttackType>>{};
     for (final a in attacks) {
-      (categories[baghdadDayOf(a.occurredAt)] ??= []).add(a.category);
+      (typesOfDay[baghdadDayOf(a.occurredAt)] ??= []).add(types.of(a));
     }
+    // Grey ones after every rank; equal ones side by side
+    String order(AttackType t) => '${t.rank ?? 9}${t.label}';
     return DailyCurrentSeries._([
       for (var d = start; d.isBefore(end); d = d.add(const Duration(days: 1)))
         CurrentDay(
           day: d,
           hasSession: latest.containsKey(d),
           current: latest[d]?.stimulationCurrent,
-          attacks: (categories[d] ?? [])..sort((a, b) => a.index.compareTo(b.index)),
+          attacks: (typesOfDay[d] ?? [])..sort((a, b) => order(a).compareTo(order(b))),
         ),
     ]);
   }

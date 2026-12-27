@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/attacks/attack_models.dart';
 import '../../../core/attacks/attack_repository.dart';
+import '../../../core/attacks/attack_type.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../doctor/models/case_model.dart' show CaseModel, DiagnosisType;
-import 'milder_attack_dialog.dart';
+import '../../doctor/models/seizure_type.dart';
+import 'attack_color_picker.dart';
 
 /// أقدم يوم يمكن تسجيل نوبة فيه = اليوم - 7 (نفس حد السيرفر ATTACK_MAX_DAYS_BACK)
 const int _maxDaysBack = 7;
@@ -61,10 +63,12 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
   bool? _tookMedication;
   bool _isSaving = false;
 
-  /// The answer to "milder than usual?", asked after the form is complete.
-  /// Kept if sending fails, so "حفظ" retries without asking again.
-  MilderAnswer? _milder;
-  bool _isAsking = false;
+  /// Epilepsy with types set by the doctor: the color is chosen first.
+  /// Without types there is no such step and the attack has no type.
+  late final List<SeizureType> _types =
+      _isMigraine ? const [] : widget.myCase.seizureTypes.take(maxSeizureTypes).toList();
+  int? _color; // index in _types
+  late bool _choosingColor;
   String? _error;
   int _loggedCount = 0;
   bool _justSaved = false;
@@ -89,7 +93,8 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
     _part = null;
     _severity = null;
     _tookMedication = null;
-    _milder = null;
+    _color = null;
+    _choosingColor = _types.isNotEmpty;
     _bigUnit.clear();
     _smallUnit.clear();
     _error = null;
@@ -154,22 +159,12 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
     return null;
   }
 
-  /// Validates the form, asks the "milder than usual?" question, then sends
-  /// the attack once with the answer. Until that request nothing is stored,
-  /// so closing the app during the questions leaves no half-saved attack.
   Future<void> _save() async {
-    if (_isAsking || _isSaving) return;
+    if (_isSaving) return;
     final error = _validate();
     if (error != null) {
       setState(() => _error = error);
       return;
-    }
-    if (_milder == null) {
-      _isAsking = true;
-      final answer = await askIfMilderAttack(context);
-      _isAsking = false;
-      if (answer == null || !mounted) return;
-      _milder = answer;
     }
     setState(() {
       _isSaving = true;
@@ -184,8 +179,7 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
               durationSeconds: _durationSeconds!,
               severity: _isMigraine ? _severity : null,
               tookMedication: _tookMedication!,
-              isMilder: _milder!.isMilder,
-              milderNote: _milder!.note,
+              seizureType: _color == null ? null : _types[_color!].apiValue,
             ),
           );
       ref.invalidate(caseAttacksProvider(widget.myCase.id));
@@ -216,7 +210,36 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_isSaving) Navigator.of(context).pop(_loggedCount);
       },
-      child: _justSaved ? _savedView() : _formView(),
+      child: _justSaved
+          ? _savedView()
+          : _choosingColor
+              ? _colorView()
+              : _formView(),
+    );
+  }
+
+  Widget _colorView() {
+    return GlassDialog(
+      title: 'ما نوع النوبة التي تريد تسجيلها؟',
+      content: SingleChildScrollView(
+        child: AttackColorPicker(
+          count: _types.length,
+          selected: _color,
+          onSelected: (i) => setState(() => _color = i),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_loggedCount),
+          style: TextButton.styleFrom(foregroundColor: Colors.white70),
+          child: const Text('إلغاء'),
+        ),
+        const SizedBox(width: 8),
+        _primaryButton(
+          onPressed: _color == null ? null : () => setState(() => _choosingColor = false),
+          child: const Text('التالي'),
+        ),
+      ],
     );
   }
 
@@ -231,6 +254,22 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
             if (_error != null) ...[
               Text(_error!, style: AppText.error),
               const SizedBox(height: 10),
+            ],
+            if (_color case final color?) ...[
+              Row(
+                children: [
+                  const Flexible(child: Text('نوع النوبة:', style: AppText.tileTitle)),
+                  const SizedBox(width: 10),
+                  AttackColorCircle(SeverityColor.values[color], size: 30),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: _isSaving ? null : () => setState(() => _choosingColor = true),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                    child: const Text('تغيير'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
             ],
             const _Question('متى بدأت النوبة؟'),
             Wrap(

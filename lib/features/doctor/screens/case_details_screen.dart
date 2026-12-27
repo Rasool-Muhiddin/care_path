@@ -234,7 +234,7 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                     onRetry: () => ref.invalidate(caseSessionsProvider(c.id)),
                   ),
                   data: (sessions) => StaffSessionCalendar(
-                    caseId: c.id,
+                    caseModel: c,
                     sessions: sessions,
                     empty: const _InlineStatePanel(
                       icon: Icons.event_busy_outlined,

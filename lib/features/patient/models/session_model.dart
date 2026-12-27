@@ -22,6 +22,10 @@ class SessionModel {
 
   /// null for sessions saved before the field existed (shown as "—")
   final double? stimulationCurrent;
+
+  /// Yesterday's session, recorded by the patient a day later: the time of day
+  /// in [sessionDate] is not the real one
+  final bool loggedLate;
   final DateTime createdAt;
 
   const SessionModel({
@@ -35,6 +39,7 @@ class SessionModel {
     required this.deviceParameters,
     required this.doctorNotes,
     this.stimulationCurrent,
+    this.loggedLate = false,
     required this.createdAt,
   });
 
@@ -57,6 +62,7 @@ class SessionModel {
           (json['device_parameters'] as Map<String, dynamic>?) ?? const {},
       doctorNotes: json['doctor_notes'] as String? ?? '',
       stimulationCurrent: parseApiDecimal(json['stimulation_current']),
+      loggedLate: json['logged_late'] as bool? ?? false,
       createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     );
   }
@@ -72,11 +78,15 @@ class NewSessionPayload {
   /// Validated in the End Session dialog (StimulationCurrentInput.apiValue)
   final String stimulationCurrent;
 
-  const NewSessionPayload({required this.caseId, required this.stimulationCurrent});
+  /// Yesterday as the server named it ("2026-12-26"); null = today's session
+  final String? forDate;
+
+  const NewSessionPayload({required this.caseId, required this.stimulationCurrent, this.forDate});
 
   Map<String, dynamic> toJson() => {
         'case': caseId,
         'stimulation_current': stimulationCurrent,
+        if (forDate != null) 'for_date': forDate,
         // UTC صريحاً: بدون إزاحة كان الخادم يفسّر الوقت المحلي على أنه UTC.
         // (للمريض يستبدله الخادم بوقته هو على أي حال)
         'session_date': DateTime.now().toUtc().toIso8601String(),

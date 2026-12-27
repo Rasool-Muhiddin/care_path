@@ -1,9 +1,11 @@
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
+import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/network/api_client.dart';
-import 'package:axon/core/theme/app_theme.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
+import 'package:axon/features/patient/screens/attack_color_picker.dart';
 import 'package:axon/features/patient/screens/attack_confirmation_prompt.dart';
 import 'package:axon/features/patient/screens/log_attack_dialog.dart';
 import 'package:flutter/material.dart';
@@ -38,13 +40,15 @@ class _FakeAttackRepository extends AttackRepository {
   Future<List<AttackEventModel>> fetchAttacks(int caseId) async => const [];
 }
 
-CaseModel _case(DiagnosisType diagnosis, {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment}) =>
+CaseModel _case(DiagnosisType diagnosis,
+        {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment, List<SeizureType> types = const []}) =>
     CaseModel(
       id: 7,
       patientId: 1,
       patientName: 'p',
       deviceSetupParameters: const {},
       diagnosisType: diagnosis,
+      seizureTypes: types,
       status: status,
       initialEvaluation: '',
       treatmentPlan: '',
@@ -138,9 +142,6 @@ void main() {
     await _tapText(tester, 'نعم');
     await _tapText(tester, 'حفظ');
     await tester.pumpAndSettle();
-    expect(repo.logged, isEmpty); // nothing is sent before the answer
-    await tester.tap(find.text(_usual));
-    await tester.pumpAndSettle();
 
     expect(repo.logged, hasLength(1));
     final p = repo.logged.single;
@@ -151,8 +152,8 @@ void main() {
     final yesterday = baghdadToday().subtract(const Duration(days: 1));
     expect(toBaghdad(p.occurredAt), DateTime.utc(yesterday.year, yesterday.month, yesterday.day, 18));
     expect(p.toJson().containsKey('severity'), isTrue);
-    expect(p.toJson()['is_milder'], isFalse);
-    expect(p.toJson().containsKey('milder_note'), isFalse);
+    // No color step for migraine, and nothing about it (or "milder") is sent
+    expect(p.toJson().keys, isNot(anyElement(anyOf('seizure_type', 'is_milder', 'milder_note'))));
 
     // "log another" resets the form for the next missed attack
     expect(find.text('تسجيل نوبة أخرى'), findsOneWidget);
@@ -176,8 +177,6 @@ void main() {
     await _tapText(tester, 'لا');
     await _tapText(tester, 'حفظ');
     await tester.pumpAndSettle();
-    await tester.tap(find.text(_usual));
-    await tester.pumpAndSettle();
 
     final p = repo.logged.single;
     expect(p.durationSeconds, 105);
@@ -197,14 +196,14 @@ void main() {
     await tester.pump();
     expect(repo.logged, isEmpty);
     expect(find.text('أجب: هل أخذت دواء للنوبة؟'), findsOneWidget);
-    expect(find.text(_question), findsNothing);
   });
 
-  group('milder than usual?', () {
-    Future<_FakeAttackRepository> openQuestion(WidgetTester tester, {int failures = 0}) async {
-      final repo = await _openDialog(tester, _case(DiagnosisType.epilepsy));
-      repo.failures = failures;
-      await _tapText(tester, 'أمس'); // back-dated attacks are asked too
+  group('attack type by color', () {
+    const types = [SeizureType.focalToBilateralTc, SeizureType.focalImpaired, SeizureType.typicalAbsence];
+    final next = find.widgetWithText(FilledButton, 'التالي');
+
+    Future<void> fillForm(WidgetTester tester) async {
+      await _tapText(tester, 'أمس');
       await _tapText(tester, 'وقت تقريبي');
       await tester.pump();
       await _tapText(tester, 'ظهراً');
@@ -212,103 +211,70 @@ void main() {
       await _tapText(tester, 'لا');
       await _tapText(tester, 'حفظ');
       await tester.pumpAndSettle();
-      expect(find.text(_question), findsOneWidget);
-      return repo;
     }
 
-    testWidgets('cannot be dismissed by tapping outside or going back', (tester) async {
-      final repo = await openQuestion(tester);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
+    testWidgets('one circle per type by severity, no type names, one must be chosen', (tester) async {
+      await _openDialog(tester, _case(DiagnosisType.epilepsy, types: types));
       expect(find.text(_question), findsOneWidget);
+      final circles = tester.widgetList<AttackColorCircle>(find.byType(AttackColorCircle)).toList();
+      expect(circles.map((c) => c.color), [SeverityColor.black, SeverityColor.red, SeverityColor.yellow]);
+      expect(circles.every((c) => c.size >= 60), isTrue);
+      for (final t in types) {
+        expect(find.textContaining(t.label), findsNothing);
+      }
+      expect(tester.widget<FilledButton>(next).onPressed, isNull);
 
-      await tester.tap(find.text(_milder));
+      for (final color in [SeverityColor.black, SeverityColor.yellow]) {
+        await tester.tap(find.byKey(ValueKey(color)));
+        await tester.pump();
+        expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+        expect(
+          tester.widgetList<AttackColorCircle>(find.byType(AttackColorCircle)).singleWhere((c) => c.selected).color,
+          color,
+        );
+      }
+      await tester.tap(next);
       await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('تخطي'), findsOneWidget);
-      expect(repo.logged, isEmpty);
+      expect(find.text(_question), findsNothing);
+      expect(find.text('متى بدأت النوبة؟'), findsOneWidget);
     });
 
-    testWidgets('the two options look different', (tester) async {
-      await openQuestion(tester);
-      expect(find.widgetWithText(OutlinedButton, _usual), findsOneWidget);
-      final milder = tester.widget<FilledButton>(find.widgetWithText(FilledButton, _milder));
-      expect(milder.style!.backgroundColor!.resolve({}), AppAccent.patient);
-    });
+    testWidgets('sends the code of the color; can be changed; asked again for the next attack', (tester) async {
+      final repo = await _openDialog(tester, _case(DiagnosisType.epilepsy, types: types));
+      await tester.tap(find.byKey(const ValueKey(SeverityColor.black)));
+      await tester.pump();
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      await _tapText(tester, 'تغيير');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(SeverityColor.red)));
+      await tester.pump();
+      await tester.tap(next);
+      await tester.pumpAndSettle();
 
-    testWidgets('milder with a note: one request with both', (tester) async {
-      final repo = await openQuestion(tester);
-      await tester.tap(find.text(_milder));
-      await tester.pumpAndSettle();
-      expect(repo.logged, isEmpty);
-      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), '  كانت أقصر ');
-      await tester.tap(find.text('حفظ').last);
-      await tester.pumpAndSettle();
-      expect(repo.logged.single.toJson()['is_milder'], isTrue);
-      expect(repo.logged.single.toJson()['milder_note'], 'كانت أقصر');
-      expect(find.text('تم تسجيل النوبة'), findsOneWidget);
-    });
-
-    testWidgets('skipping the note still saves the attack as milder', (tester) async {
-      final repo = await openQuestion(tester);
-      await tester.tap(find.text(_milder));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), 'typed then skipped');
-      await tester.tap(find.text('تخطي'));
-      await tester.pumpAndSettle();
-      expect(repo.logged.single.isMilder, isTrue);
-      expect(repo.logged.single.milderNote, '');
-    });
-
-    testWidgets('a failed request keeps the answer: retry sends without asking again', (tester) async {
-      final repo = await openQuestion(tester, failures: 1);
-      await tester.tap(find.text(_milder));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, 'ملاحظتك'), 'أخف');
-      await tester.tap(find.text('حفظ').last);
-      await tester.pumpAndSettle();
-      expect(repo.logged, isEmpty);
+      repo.failures = 1; // a failed request keeps the answers
+      await fillForm(tester);
       expect(find.textContaining('offline'), findsOneWidget);
       await _tapText(tester, 'حفظ');
       await tester.pumpAndSettle();
-      expect(find.text(_question), findsNothing);
-      expect(repo.logged.single.milderNote, 'أخف');
+      expect(repo.logged.single.toJson()['seizure_type'], 'focal_impaired');
 
-      // The next attack is asked again
       await _tapText(tester, 'تسجيل نوبة أخرى');
       await tester.pumpAndSettle();
-      await _tapText(tester, 'أمس');
-      await _tapText(tester, 'وقت تقريبي');
-      await tester.pump();
-      await _tapText(tester, 'صباحاً');
-      await tester.enterText(find.widgetWithText(TextField, 'ثوانٍ'), '40');
-      await _tapText(tester, 'نعم');
-      await _tapText(tester, 'حفظ');
-      await tester.pumpAndSettle();
       expect(find.text(_question), findsOneWidget);
+      expect(tester.widget<FilledButton>(next).onPressed, isNull);
     });
-  });
 
-  test('older servers and older attacks have no answer', () {
-    final json = {
-      'id': 1, 'case': 7, 'occurred_at': '2026-10-01T09:00:00Z', 'duration_seconds': 60,
-      'took_medication': false, 'created_at': '2026-10-01T10:00:00Z',
-    };
-    expect(AttackEventModel.fromJson(json).isMilder, isNull);
-    expect(AttackEventModel.fromJson(json).milderNote, '');
-    final milder = AttackEventModel.fromJson({...json, 'is_milder': true, 'milder_note': 'x'});
-    expect((milder.isMilder, milder.milderNote), (true, 'x'));
+    testWidgets('no types set by the doctor: no color step, saved without a type', (tester) async {
+      final repo = await _openDialog(tester, _case(DiagnosisType.epilepsy));
+      expect(find.text(_question), findsNothing);
+      await fillForm(tester);
+      expect(repo.logged.single.toJson().containsKey('seizure_type'), isFalse);
+    });
   });
 }
 
-const _question = 'هل شدة هذه النوبة مثل نوباتك المعتادة؟';
-const _usual = 'نعم، نفس النوبات المعتادة';
-const _milder = 'لا، هذه النوبة أخف';
+const _question = 'ما نوع النوبة التي تريد تسجيلها؟';
 
 /// Scrolls the dialog to the widget first — chips can sit below the fold
 /// on a phone-size screen.

@@ -1,4 +1,3 @@
-import 'package:axon/core/attacks/attack_category.dart';
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_stats.dart';
 import 'package:axon/core/time/baghdad_time.dart';
@@ -26,7 +25,6 @@ AttackEventModel attack(
   int seconds = 3600,
   int? severity,
   bool medication = false,
-  bool? milder,
 }) =>
     AttackEventModel(
       id: ++_id,
@@ -36,7 +34,6 @@ AttackEventModel attack(
       durationSeconds: seconds,
       severity: severity,
       tookMedication: medication,
-      isMilder: milder,
       createdAt: when.add(const Duration(hours: 1)),
     );
 
@@ -46,28 +43,16 @@ AttackLogConfirmationModel confirmation(DateTime when) =>
 final tomorrow = today.add(const Duration(days: 1));
 
 void main() {
-  test('attacks per category: counts, shares, and normal attacks never asked about', () {
+  test('share of all attacks', () {
     final a = AttackAnalysis(
       caseCreatedAt: at(8, 1),
       sessions: const [],
-      attacks: [
-        attack(at(9, 5)),
-        attack(at(9, 6), milder: false),
-        attack(at(9, 7), milder: true),
-        attack(at(9, 8), milder: true, seconds: 9),
-        attack(at(9, 9), seconds: 9),
-        attack(at(10, 2), milder: true),
-      ],
+      attacks: [for (var d = 5; d < 10; d++) attack(at(9, d))],
       confirmations: const [],
       today: today,
     );
-    List<String> labels(PeriodStats p) => [for (final c in AttackCategory.values) p.shareLabel(c)];
-    final september = a.calendarMonth(1);
-    expect([for (final c in AttackCategory.values) september.countOf(c)], [2, 1, 2]);
-    expect(labels(september), ['2 (40%)', '1 (20%)', '2 (40%)']);
-    expect(september.normalNotAskedCount, 1);
-    expect(labels(a.calendarMonth(0)), ['0 (0%)', '1 (100%)', '0 (0%)']);
-    expect(labels(a.calendarMonth(2)), ['0', '0', '0']);
+    expect(a.calendarMonth(1).shareLabel(2), '2 (40%)');
+    expect(a.calendarMonth(0).shareLabel(0), '0');
   });
 
   test('range summary counts attacks and sessions of every phase inside the range', () {

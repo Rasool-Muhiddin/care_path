@@ -38,10 +38,7 @@ enum SeizureType {
     return null;
   }
 
-  /// Known codes only, in this enum's (= the backend's) order.
-  static List<SeizureType> listFromJson(Object? json) {
-    if (json is! List) return const [];
-    final codes = json.map((e) => '$e').toSet();
-    return SeizureType.values.where((t) => codes.contains(t.apiValue)).toList();
-  }
+  /// A case's ranking as the server sends it: most severe first.
+  static List<SeizureType> listFromJson(Object? json) =>
+      json is List ? json.map((e) => fromApiValue('$e')).nonNulls.toList() : const [];
 }

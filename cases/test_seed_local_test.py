@@ -42,12 +42,13 @@ class SeedLocalTestTests(TestCase):
             AttackEvent.objects.filter(seizure_type=None).delete()  # changed while testing; the next run restores it
         seed()
         self.assertTrue(User.objects.filter(pk=other.pk).exists())
-        self.assertEqual(User.objects.filter(username__startswith="test_").count(), 5)
-        case = Case.objects.get()
-        case.full_clean()
+        self.assertEqual(User.objects.filter(username__startswith="test_").count(), 7)
+        for each in Case.objects.all():
+            each.full_clean()
+            for attack in each.attack_events.all():
+                attack.full_clean()
+        case = Case.objects.get(patient__username="test_patient")
         attacks = case.attack_events.all()
-        for attack in attacks:
-            attack.full_clean()
         types = AttackTypes(case)
         self.assertEqual(len(types.ranked), 4)
         self.assertEqual({types.of(a) for a in attacks}, {*types.ranked, types.unclassified, types.removed})
@@ -59,6 +60,17 @@ class SeedLocalTestTests(TestCase):
         self.assertEqual(TreatmentSession.objects.filter(logged_late=True).count(), 2)
         self.assertEqual(case.device.clinic.engineers()[0].username, "test_engineer")
         self.assertTrue(User.objects.get(username="test_manager").is_manager)
+
+        # Three colors, and a migraine case without any; neither is asked about yesterday
+        three = Case.objects.get(patient__username="test_patient3")
+        migraine = Case.objects.get(patient__username="test_migraine")
+        self.assertEqual({AttackTypes(three).of(a) for a in three.attack_events.all()},
+                         {*AttackTypes(three).ranked, AttackTypes(three).unclassified})
+        self.assertEqual(len(AttackTypes(three).ranked), 3)
+        self.assertEqual((migraine.seizure_types, migraine.attack_events.filter(severity=None).count()), ([], 0))
+        for other_case in (three, migraine):
+            self.assertFalse(ask_about_yesterday(other_case))
+            self.assertEqual(other_case.device.clinic, case.device.clinic)
 
         response = self.client.post("/api/auth/login/", {"username": "test_patient", "password": PASSWORD})
         self.assertEqual(response.status_code, 200)

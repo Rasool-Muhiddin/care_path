@@ -20,8 +20,8 @@ class AppInfoTexts {
   static const privacyPolicyUrl = 'https://axon.tera-software1.com/privacy/';
 
   /// غيّره مع أي تعديل على نص السياسة (هنا وفي صفحة الويب)
-  static const privacyLastUpdatedAr = 'آخر تحديث: 26 كانون الأول 2026';
-  static const privacyLastUpdatedEn = 'Last updated: 26 December 2026';
+  static const privacyLastUpdatedAr = 'آخر تحديث: 27 كانون الأول 2026';
+  static const privacyLastUpdatedEn = 'Last updated: 27 December 2026';
 
   static const privacyIntroAr =
       'توضّح هذه السياسة ما هي البيانات التي يجمعها تطبيق Axon، ولماذا، ومن يستطيع رؤيتها، '
@@ -29,7 +29,7 @@ class AppInfoTexts {
 
   static const privacyPolicyAr = [
     PolicySection('1. البيانات التي نجمعها', '''• بيانات الحساب: الاسم الكامل، اسم المستخدم، رقم الهاتف، نوع الحساب (مريض، طبيب، مهندس)، والتخصص للأطباء. كلمة المرور تُحفظ مشفّرة (hash) ولا يمكن لأحد قراءتها.
-• البيانات الصحية: الحالة المرضية (مثل الصرع أو الشقيقة ونوعها)، عدد النوبات الشهري ومدتها قبل العلاج، الأعراض، الأدوية الحالية، التقييم الأولي وخطة العلاج، إعدادات الجهاز العلاجي، الجلسات العلاجية، وسجلات النوبات (الوقت، المدة، الشدة، هل أُخذ دواء، وإجابتك هل كانت النوبة أخف من المعتاد مع ملاحظتك الاختيارية عنها) وتأكيداتك بعدم وجود نوبات غير مسجّلة.
+• البيانات الصحية: الحالة المرضية (مثل الصرع أو الشقيقة ونوعها)، عدد النوبات الشهري ومدتها قبل العلاج، الأعراض، الأدوية الحالية، التقييم الأولي وخطة العلاج، إعدادات الجهاز العلاجي، الجلسات العلاجية، وسجلات النوبات (الوقت، المدة، الشدة، هل أُخذ دواء، ونوع النوبة الذي تسجّله باختيار لون حدّده طبيبك) وتأكيداتك بعدم وجود نوبات غير مسجّلة أو بعدم إجراء جلسة يوم أمس.
 • سجلات زيارات العيادة: يحفظ التطبيق سجلات الزيارات التي يكتبها الطبيب بعد كل زيارة. يراها الطبيب المعالج والفريق الهندسي، ولا تظهر للمريض.
 • المحادثات: الرسائل النصية والصوتية بينك وبين طبيبك والفريق الفني. لا يُستخدم الميكروفون إلا أثناء تسجيلك رسالة صوتية بنفسك.
 • بيانات الجهاز: رمز الإشعارات الخاص بجهازك ونوع المنصّة (أندرويد، iPhone، متصفح)، ورقم إصدار التطبيق لفحص التحديثات، إضافةً إلى سجلات تقنية عادية لدى الخادم (مثل عنوان IP ووقت الطلب) لأغراض الأمان وحل المشكلات.
@@ -69,7 +69,7 @@ class AppInfoTexts {
 
   static const privacyPolicyEn = [
     PolicySection('1. Data we collect', '''• Account data: full name, username, phone number, account type (patient, doctor, engineer) and, for doctors, specialty. Passwords are stored hashed and cannot be read by anyone.
-• Health data: the medical case (e.g. epilepsy or migraine and its type), the monthly number and duration of attacks before treatment, symptoms, current medications, initial evaluation and treatment plan, treatment device settings, treatment sessions, and attack records (time, duration, severity, whether medication was taken, and the patient's answer whether the attack was milder than usual, with their optional note about it) together with the patient's confirmations that no attacks went unlogged.
+• Health data: the medical case (e.g. epilepsy or migraine and its type), the monthly number and duration of attacks before treatment, symptoms, current medications, initial evaluation and treatment plan, treatment device settings, treatment sessions, and attack records (time, duration, severity, whether medication was taken, and the attack type, which the patient records by choosing a color set by the doctor) together with the patient's confirmations that no attacks went unlogged or that there was no session on the previous day.
 • Clinic visit records: the app stores the visit records written by the doctor. They are visible to the treating doctor and the engineering team, not to the patient.
 • Chat: text and voice messages between the patient, the doctor and the technical team. The microphone is used only while you record a voice message yourself.
 • Device data: your device's notification token and platform (Android, iPhone, browser), the app version for update checks, and standard server logs (such as IP address and request time) for security and troubleshooting.

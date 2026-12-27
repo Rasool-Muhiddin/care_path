@@ -1,6 +1,7 @@
 from datetime import datetime, time, timedelta
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -127,51 +128,69 @@ class AttackEventCreateTests(AttackEventTestBase):
         self.assertEqual(AttackEvent.objects.filter(case=self.case_1).count(), 3)
 
 
-class MilderAttackTests(AttackEventTestBase):
-    def test_milder_with_note(self):
-        response = self.post(self.patient_1, is_milder=True, milder_note="  أخف من قبل\x0b ")
+class SeizureTypeOfAttackTests(AttackEventTestBase):
+    TYPES = ["generalized_tc", "focal_impaired", "typical_absence"]
+
+    def setUp(self):
+        super().setUp()
+        self.epilepsy_case.refresh_from_db()  # created_at
+        self.epilepsy_case.seizure_types = self.TYPES
+        self.epilepsy_case.save()
+
+    def log(self, **extra):
+        data = self.payload(case=self.epilepsy_case, duration_seconds=90, **extra)
+        del data["severity"]
+        return self.client_for(self.patient_3).post(ATTACKS, data, format="json")
+
+    def stored(self, response):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        event = AttackEvent.objects.get(pk=response.data["id"])
-        self.assertIs(event.is_milder, True)
-        self.assertEqual(event.milder_note, "أخف من قبل")
-        self.assertIs(response.data["is_milder"], True)
+        return AttackEvent.objects.get(pk=response.data["id"])
 
-    def test_milder_without_note_and_usual(self):
-        for value in (True, False):
-            occurred = (timezone.now() - timedelta(days=1 + value)).isoformat()
-            response = self.post(self.patient_1, occurred_at=occurred, is_milder=value, milder_note="")
-            self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-            event = AttackEvent.objects.get(pk=response.data["id"])
-            self.assertIs(event.is_milder, value)
-            self.assertEqual(event.milder_note, "")
+    def test_stored_and_read_by_staff(self):
+        self.assertEqual(self.stored(self.log(seizure_type="focal_impaired")).seizure_type, "focal_impaired")
+        event = results(self.client_for(self.engineer).get(ATTACKS))[0]
+        self.assertEqual(event["seizure_type"], "focal_impaired")
 
-    def test_older_app_does_not_send_the_answer(self):
-        response = self.post(self.patient_1)
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        event = AttackEvent.objects.get(pk=response.data["id"])
-        self.assertIsNone(event.is_milder)
-        self.assertEqual(event.milder_note, "")
+    def test_must_be_a_current_type_of_the_case(self):
+        for bad in ("generalized_tonic", "made_up"):
+            response = self.log(seizure_type=bad)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, bad)
+            self.assertIn("seizure_type", response.data)
+        self.assertFalse(AttackEvent.objects.exists())
 
-    def test_form_encoded_request_without_the_answer_is_not_asked(self):
-        # A plain BooleanField would read a missing form value as False
-        response = self.client_for(self.patient_1).post(ATTACKS, self.payload())
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertIsNone(response.data["is_milder"])
-
-    def test_note_is_kept_only_for_a_milder_attack(self):
-        response = self.post(self.patient_1, is_milder=False, milder_note="note")
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(AttackEvent.objects.get(pk=response.data["id"]).milder_note, "")
-
-    def test_note_length_limit(self):
-        response = self.post(self.patient_1, is_milder=True, milder_note="x" * 1001)
+    def test_rejected_for_migraine(self):
+        response = self.post(self.patient_1, seizure_type="focal_impaired")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("milder_note", response.data)
 
-    def test_doctor_reads_the_answer(self):
-        self.post(self.patient_1, is_milder=True, milder_note="less pain")
-        event = results(self.client_for(self.doctor_a).get(ATTACKS))[0]
-        self.assertEqual((event["is_milder"], event["milder_note"]), (True, "less pain"))
+    def test_optional(self):
+        self.assertIsNone(self.stored(self.log()).seizure_type)
+        occurred = (timezone.now() - timedelta(days=1)).isoformat()
+        self.assertIsNone(self.stored(self.log(occurred_at=occurred, seizure_type="")).seizure_type)
+
+    def test_same_attack_with_another_type_is_not_a_duplicate(self):
+        occurred = (timezone.now() - timedelta(hours=1)).isoformat()
+        self.stored(self.log(occurred_at=occurred, seizure_type=self.TYPES[0]))
+        self.assertEqual(self.log(occurred_at=occurred, seizure_type=self.TYPES[0]).status_code, 400)
+        self.stored(self.log(occurred_at=occurred, seizure_type=self.TYPES[1]))
+
+    def test_older_app_with_the_milder_answer(self):
+        """0.1.14 and 0.1.15 send it; it is accepted and ignored."""
+        for extra in ({"is_milder": True, "milder_note": "x" * 3000}, {"is_milder": False}):
+            event = self.stored(self.log(
+                occurred_at=(timezone.now() - timedelta(hours=1 + extra["is_milder"])).isoformat(), **extra
+            ))
+            self.assertEqual((event.is_milder, event.milder_note, event.seizure_type), (None, "", None))
+
+    def test_admin_rules(self):
+        event = self.stored(self.log(seizure_type="focal_impaired"))
+        event.full_clean()
+        self.epilepsy_case.seizure_types = ["generalized_tc"]
+        self.epilepsy_case.save()
+        event.refresh_from_db()
+        event.full_clean()  # its type was removed from the case: still valid
+        event.seizure_type = "typical_absence"
+        with self.assertRaises(ValidationError):
+            event.full_clean()
 
 
 class AttackEventReadDeleteTests(AttackEventTestBase):

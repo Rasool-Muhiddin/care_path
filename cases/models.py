@@ -10,6 +10,7 @@ from django.utils import timezone
 from devices.models import Device
 
 from .attack_categories import AttackCategory, attack_category
+from .attack_types import MAX_SEIZURE_TYPES, ranked_codes
 
 
 class DiagnosisType(models.TextChoices):
@@ -79,6 +80,9 @@ DISEASE_TYPE_CHOICES_BY_DIAGNOSIS = {
     DiagnosisType.EPILEPSY: EpilepsyType.choices,
     DiagnosisType.MIGRAINE: MigraineType.choices,
 }
+
+
+TOO_MANY_SEIZURE_TYPES = f"Select at most {MAX_SEIZURE_TYPES} seizure types (one per color)."
 
 
 def _all_disease_type_choices():
@@ -160,11 +164,16 @@ class Case(models.Model):
         max_length=20, choices=_all_disease_type_choices(), blank=True,
         help_text="نوع/تصنيف فرعي للمرض — يعتمد على diagnosis_type (انظر DISEASE_TYPE_CHOICES_BY_DIAGNOSIS)",
     )
-    # Epilepsy only: list of SeizureType codes, in the order of SeizureType.
-    # Optional (the doctor may not know yet); always [] for migraine.
+    # Epilepsy only: list of SeizureType codes, ordered by the doctor from the
+    # most severe (first) to the least severe; the position gives the color
+    # (cases/attack_types.py). Optional (the doctor may not know yet); always
+    # [] for migraine.
     seizure_types = models.JSONField(
         default=list, blank=True,
-        help_text="Epilepsy only: list of SeizureType codes (cases.models.SeizureType)",
+        help_text=(
+            "Epilepsy only: list of SeizureType codes, MOST severe first, at most 5. "
+            "The order gives the colors: black, red, yellow, blue, green."
+        ),
     )
     status = models.CharField(
         max_length=25, choices=CaseStatus.choices, default=CaseStatus.IN_TREATMENT
@@ -240,6 +249,8 @@ class Case(models.Model):
             errors["seizure_types"] = "Use a list of SeizureType codes."
         elif len(set(types)) != len(types):
             errors["seizure_types"] = "Each seizure type can be selected only once."
+        elif len(types) > MAX_SEIZURE_TYPES:
+            errors["seizure_types"] = TOO_MANY_SEIZURE_TYPES
         elif types and self.diagnosis_type != DiagnosisType.EPILEPSY:
             errors["seizure_types"] = "Seizure types can only be set for epilepsy cases."
 
@@ -303,8 +314,6 @@ ATTACK_FUTURE_TOLERANCE = timedelta(minutes=5)
 ATTACK_DELETE_WINDOW = timedelta(hours=24)
 # طلب مطابق تماماً لنوبة حُفظت قبل أقل من هذه المدة = ضغطة مكررة
 ATTACK_DUPLICATE_WINDOW = timedelta(seconds=60)
-# Longest milder_note the API accepts (the app's text field has the same limit)
-MILDER_NOTE_MAX_LENGTH = 1000
 
 
 class AttackEvent(models.Model):
@@ -317,9 +326,12 @@ class AttackEvent(models.Model):
       time_is_approximate=True.
     - severity: 1–10 للشقيقة فقط (إلزامي)، وفارغ دائماً للصرع.
     - التسجيل المتأخر يُحسب من الفرق بين created_at و occurred_at.
-    - is_milder: the patient's answer to "was this attack like your usual
-      ones, or milder?". NULL = not asked (older attacks and app versions).
-    - milder_note: optional, why it was milder; only with is_milder=True.
+    - seizure_type: epilepsy only, the type whose color the patient picked.
+      NULL = unclassified (older attacks and app versions, or a case without
+      types). Name, rank and color come from the case's current ranking
+      (cases/attack_types.py).
+    - is_milder, milder_note: history only. Answers given in app versions
+      0.1.14 and 0.1.15; nothing writes or uses them any more.
     """
 
     case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="attack_events")
@@ -332,6 +344,10 @@ class AttackEvent(models.Model):
         null=True, blank=True, help_text="شدة النوبة 1–10 (الشقيقة فقط)"
     )
     took_medication = models.BooleanField(help_text="هل أخذ المريض دواءً للنوبة")
+    seizure_type = models.CharField(
+        max_length=40, choices=SeizureType.choices, null=True, blank=True,
+        help_text="Epilepsy only: the type the patient chose by its color (empty = unclassified)",
+    )
     is_milder = models.BooleanField(
         "milder than usual", null=True, blank=True,
         help_text="The patient's answer: was this attack milder than the usual ones? (Unknown = not asked)",
@@ -368,8 +384,12 @@ class AttackEvent(models.Model):
         if self.duration_seconds is not None and max_duration is not None:
             if not 1 <= self.duration_seconds <= max_duration:
                 errors["duration_seconds"] = f"Duration must be between 1 and {max_duration} seconds."
-        if (self.milder_note or "").strip() and not self.is_milder:
-            errors["milder_note"] = "A note belongs to a milder attack: set \"milder than usual\" to Yes or clear it."
+        # A type that was chosen earlier and later removed from the case stays valid
+        self.seizure_type = self.seizure_type or None
+        if self.seizure_type and self.seizure_type not in ranked_codes(self.case):
+            stored = AttackEvent.objects.filter(pk=self.pk, seizure_type=self.seizure_type)
+            if self.pk is None or not stored.exists():
+                errors["seizure_type"] = "Choose one of the seizure types of this case (epilepsy cases only)."
         if errors:
             raise ValidationError(errors)
 
@@ -377,10 +397,6 @@ class AttackEvent(models.Model):
     def category(self) -> AttackCategory:
         """Normal, milder or short (cases/attack_categories.py)."""
         return attack_category(self.is_milder, self.duration_seconds)
-
-    def save(self, *args, **kwargs):
-        self.milder_note = clean_free_text(self.milder_note)
-        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         if self.occurred_at is None:

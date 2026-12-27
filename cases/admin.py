@@ -2,9 +2,7 @@ import io
 import zipfile
 from datetime import timedelta
 
-from django import forms
 from django.contrib import admin, messages
-from django.db import models
 from django.db.models import Count, Exists, OuterRef
 from django.http import HttpResponse
 from django.urls import reverse
@@ -16,6 +14,7 @@ from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMi
 from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
+from .attack_types import AttackTypes
 from .export import build_case_workbook_bytes, export_filename
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter
 
@@ -36,12 +35,10 @@ class AttackInline(admin.TabularInline):
     model = AttackEvent
     extra = 0
     fields = ("occurred_at", "time_is_approximate", "duration_seconds", "severity", "took_medication",
-              "is_milder", "milder_note", "created_at")
-    readonly_fields = ("created_at",)
+              "seizure_type", "is_milder", "milder_note", "created_at")
+    readonly_fields = ("is_milder", "milder_note", "created_at")  # milder: history only
     ordering = ("-occurred_at", "-id")
     show_change_link = True
-    # The default 10-row text area makes every attack row very tall
-    formfield_overrides = {models.TextField: {"widget": forms.Textarea(attrs={"rows": 2, "cols": 30})}}
 
 
 class ConfirmationInline(admin.TabularInline):
@@ -210,17 +207,30 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
 class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     list_display = (
         "id", "case", "occurred_at", "time_is_approximate", "duration_seconds",
-        "severity", "took_medication", "is_milder", "short_milder_note", "logged_late", "created_at",
+        "severity", "took_medication", "seizure_type", "shown_as", "is_milder", "short_milder_note", "logged_late", "created_at",
     )
-    list_filter = ("is_milder", "took_medication", "time_is_approximate", "case__diagnosis_type")
+    list_filter = ("seizure_type", "is_milder", "took_medication", "time_is_approximate", "case__diagnosis_type")
     search_fields = (
         "=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name", "milder_note",
     )
     date_hierarchy = "occurred_at"
     ordering = ("-occurred_at", "-id")
     autocomplete_fields = ("case",)
-    readonly_fields = ("created_at",)
+    # The milder question was dropped after app version 0.1.15: history only
+    readonly_fields = ("is_milder", "milder_note", "created_at")
     list_select_related = ("case__patient",)
+
+    @admin.display(description="color")
+    def shown_as(self, obj):
+        types = AttackTypes(obj.case)
+        if not types.has_types:
+            return "—"
+        shown = types.of(obj)
+        text = f"{shown.rank}. {shown.color_name}" if shown.rank else shown.label
+        return format_html(
+            '<span style="background:#{};color:#{};padding:2px 8px;border-radius:6px;white-space:nowrap">{}</span>',
+            shown.color, shown.text_color, text,
+        )
 
     @admin.display(description="milder attack note", ordering="milder_note")
     def short_milder_note(self, obj):

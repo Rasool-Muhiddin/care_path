@@ -8,12 +8,12 @@ from accounts.models import UserRole
 from devices.models import engineers_of_device
 from devices.serializers import engineer_fields
 
+from .attack_types import MAX_SEIZURE_TYPES, ranked_codes
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
     ATTACK_FUTURE_TOLERANCE,
     ATTACK_MAX_DAYS_BACK,
     MAX_ATTACK_DURATION_SECONDS,
-    MILDER_NOTE_MAX_LENGTH,
     AttackEvent,
     AttackLogConfirmation,
     Case,
@@ -22,6 +22,7 @@ from .models import (
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
     SeizureType,
+    TOO_MANY_SEIZURE_TYPES,
 )
 
 
@@ -45,14 +46,19 @@ class CaseSerializer(serializers.ModelSerializer):
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
     completed_sessions_count = serializers.SerializerMethodField()
     remaining_sessions_count = serializers.SerializerMethodField()
-    # Epilepsy only, optional. Unknown codes are rejected by ChoiceField;
-    # duplicates and the diagnosis rule in validate_seizure_types / validate.
+    # Epilepsy only, optional, ordered from the most to the least severe.
+    # Unknown codes are rejected by ChoiceField; duplicates, the maximum and
+    # the diagnosis rule in validate_seizure_types / validate.
     seizure_types = serializers.ListField(
         child=serializers.ChoiceField(choices=SeizureType.choices),
         allow_empty=True, required=False,
     )
     # Display labels, same order (labels live only in SeizureType)
     seizure_type_labels = serializers.SerializerMethodField()
+    # Sent as true by apps where the doctor orders the types. App versions up
+    # to 0.1.15 re-send the list in the fixed SeizureType order with every
+    # edit of a case, which must not undo a ranking (_keep_ranking).
+    seizure_types_ranked = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = Case
@@ -75,6 +81,7 @@ class CaseSerializer(serializers.ModelSerializer):
             "disease_type",
             "seizure_types",
             "seizure_type_labels",
+            "seizure_types_ranked",
             "status",
             "monthly_episode_count",
             "episode_duration_minutes",
@@ -110,9 +117,15 @@ class CaseSerializer(serializers.ModelSerializer):
     def validate_seizure_types(self, value):
         if len(set(value)) != len(value):
             raise serializers.ValidationError("Each seizure type can be selected only once.")
-        # Stored in the fixed SeizureType order, whatever order was sent
-        order = {code: i for i, code in enumerate(SeizureType.values)}
-        return sorted(value, key=order.__getitem__)
+        if len(value) > MAX_SEIZURE_TYPES:
+            raise serializers.ValidationError(TOO_MANY_SEIZURE_TYPES)
+        return value
+
+    def _keep_ranking(self, sent):
+        """[sent] by an app without ranking, in the case's stored order; types
+        that are new to the case come last."""
+        stored = self.instance.seizure_types or []
+        return [c for c in stored if c in sent] + [c for c in sent if c not in stored]
 
     def get_responsible_engineer_names(self, obj):
         return engineer_fields(engineers_of_device(obj.device))["responsible_engineer_names"]
@@ -156,6 +169,10 @@ class CaseSerializer(serializers.ModelSerializer):
         """
         request = self.context.get("request")
         user = getattr(request, "user", None)
+
+        ranked = attrs.pop("seizure_types_ranked", False)
+        if self.instance is not None and "seizure_types" in attrs and not ranked:
+            attrs["seizure_types"] = self._keep_ranking(attrs["seizure_types"])
 
         if self.instance is not None and "patient" in attrs:
             if attrs["patient"] != self.instance.patient:
@@ -247,8 +264,11 @@ class AttackEventSerializer(serializers.ModelSerializer):
     - duration_seconds: 1 .. الحد الأقصى حسب التشخيص.
     - severity: إلزامي 1–10 للشقيقة، ومرفوض للصرع.
     - took_medication: إلزامي.
-    - is_milder / milder_note: optional (app versions up to 0.1.13 don't send
-      them). A note without is_milder=true is dropped, not an error.
+    - seizure_type: optional code, epilepsy only, one of the case's current
+      types. Not sent by app versions up to 0.1.15 or when the doctor has not
+      set any types: stored as NULL ("Unclassified").
+    - is_milder / milder_note, sent by versions 0.1.14 and 0.1.15, are no
+      longer fields here: accepted and ignored like any unknown key.
     - ضغطة مكررة (طلب مطابق خلال 60 ثانية) تُرفض — يُعاد الفحص داخل قفل
       صف الحالة في create() حتى لا يمر طلبان متزامنان.
     """
@@ -263,14 +283,12 @@ class AttackEventSerializer(serializers.ModelSerializer):
             "duration_seconds",
             "severity",
             "took_medication",
-            "is_milder",
-            "milder_note",
+            "seizure_type",
             "created_at",
         ]
         read_only_fields = ["id", "created_at"]
         extra_kwargs = {
             "took_medication": {"required": True},
-            "milder_note": {"max_length": MILDER_NOTE_MAX_LENGTH},
         }
 
     def validate(self, attrs):
@@ -308,8 +326,11 @@ class AttackEventSerializer(serializers.ModelSerializer):
         elif severity is not None:
             raise serializers.ValidationError({"severity": "الشدة تُسجَّل لنوبات الشقيقة فقط."})
 
-        if not attrs.get("is_milder"):
-            attrs["milder_note"] = ""
+        attrs["seizure_type"] = attrs.get("seizure_type") or None
+        if attrs["seizure_type"] and attrs["seizure_type"] not in ranked_codes(case):
+            raise serializers.ValidationError({"seizure_type": (
+                "لون النوبة لم يعد ضمن الألوان التي حددها طبيبك. أغلق هذه النافذة وسجّل النوبة من جديد."
+            )})
         return attrs
 
     def create(self, validated_data):
@@ -322,6 +343,7 @@ class AttackEventSerializer(serializers.ModelSerializer):
                 duration_seconds=validated_data["duration_seconds"],
                 severity=validated_data.get("severity"),
                 took_medication=validated_data["took_medication"],
+                seizure_type=validated_data["seizure_type"],
                 created_at__gte=timezone.now() - ATTACK_DUPLICATE_WINDOW,
             ).exists()
             if duplicate:

@@ -106,8 +106,20 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
         listing = self.client.get(changelist(AttackEvent) + "?is_milder__exact=1")
         self.assertContains(listing, "felt lighter")
         self.assertNotContains(self.client.get(changelist(AttackEvent) + "?is_milder__exact=0"), "felt lighter")
-        self.assertContains(self.client.get(change(self.attack)), 'name="is_milder"')
-        self.assertContains(self.client.get(change(self.attack)), 'name="milder_note"')
+        # History only: shown on the form, not editable
+        page = self.client.get(change(self.attack))
+        self.assertContains(page, "felt lighter")
+        self.assertNotContains(page, 'name="is_milder"')
+        self.assertNotContains(page, 'name="milder_note"')
+
+    def test_seizure_type_of_an_attack(self):
+        case = self.attack.case
+        Case.objects.filter(pk=case.pk).update(
+            diagnosis_type="epilepsy", seizure_types=["generalized_tc", "typical_absence"],
+        )
+        AttackEvent.objects.filter(pk=self.attack.pk).update(seizure_type="typical_absence")
+        self.assertContains(self.client.get(changelist(AttackEvent) + "?seizure_type__exact=typical_absence"), "2. Red")
+        self.assertContains(self.client.get(change(self.attack)), 'name="seizure_type"')
 
     def test_add_pages_load(self):
         for model in (Case, CaseVisit, TreatmentSession, AttackEvent, User, Clinic, DeviceType, type(self.device_1), AppVersion):

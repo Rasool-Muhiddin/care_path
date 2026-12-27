@@ -10,7 +10,7 @@ from config.testing import CareWorldMixin, make_clinic, make_user, results
 from devices.models import Clinic, Device
 from treatments.models import TreatmentSession
 
-from .models import AttackEvent, Case, CaseStatus
+from .models import AttackEvent, Case, CaseStatus, SeizureType
 from .serializers import CaseSerializer
 
 CASES = "/api/cases/"
@@ -560,7 +560,8 @@ class CaseSearchTests(CareWorldMixin, APITestCase):
 
 
 class SeizureTypeTests(CareWorldMixin, APITestCase):
-    """Case.seizure_types: epilepsy only, allowed codes, no duplicates, optional."""
+    """Case.seizure_types: epilepsy only, allowed codes, no duplicates, at most
+    5, optional, in the doctor's order (most severe first)."""
 
     def create(self, **fields):
         payload = {"patient": self.patient_4.pk, "diagnosis_type": "epilepsy", **fields}
@@ -569,11 +570,42 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
     def test_create_epilepsy_case_with_several_types(self):
         response = self.create(seizure_types=["typical_absence", "focal_preserved", "unclassified"])
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        # Stored in SeizureType order, labels from the same place
-        self.assertEqual(response.data["seizure_types"], ["focal_preserved", "typical_absence", "unclassified"])
+        # Stored in the order sent, labels in the same order
+        self.assertEqual(response.data["seizure_types"], ["typical_absence", "focal_preserved", "unclassified"])
         self.assertEqual(
             response.data["seizure_type_labels"],
-            ["Focal with preserved consciousness", "Typical absence seizure", "Unclassified"],
+            ["Typical absence seizure", "Focal with preserved consciousness", "Unclassified"],
+        )
+        self.assertNotIn("seizure_types_ranked", response.data)
+
+    FIVE = ["generalized_tc", "focal_impaired", "typical_absence", "focal_preserved", "generalized_atonic"]
+
+    def test_at_most_five(self):
+        self.assertEqual(self.create(seizure_types=self.FIVE).data["seizure_types"], self.FIVE)
+        response = self.create(seizure_types=[*self.FIVE, "unclassified"])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("at most 5", str(response.data["seizure_types"]))
+
+    def patch_types(self, case, types, **extra):
+        response = self.client_for(self.doctor_a).patch(
+            case_url(case), {"seizure_types": types, **extra}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["seizure_types"]
+
+    def test_reorder(self):
+        case = Case.objects.get(pk=self.create(seizure_types=self.FIVE).data["id"])
+        self.assertEqual(self.patch_types(case, self.FIVE[::-1], seizure_types_ranked=True), self.FIVE[::-1])
+
+    def test_an_older_app_does_not_undo_the_ranking(self):
+        case = Case.objects.get(pk=self.create(seizure_types=self.FIVE).data["id"])
+        in_list_order = [c for c in SeizureType.values if c in self.FIVE]
+        self.assertNotEqual(in_list_order, self.FIVE)
+        self.assertEqual(self.patch_types(case, in_list_order, treatment_plan="x"), self.FIVE)
+        # It can still remove types and add new ones, which come last
+        self.assertEqual(
+            self.patch_types(case, ["focal_preserved", "generalized_tc", "generalized_tonic"]),
+            ["generalized_tc", "focal_preserved", "generalized_tonic"],
         )
 
     def test_optional(self):
@@ -634,9 +666,10 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
             self.case_1.clean()
         self.case_1.diagnosis_type = "epilepsy"
         self.case_1.clean()
-        self.case_1.seizure_types = ["nope"]
-        with self.assertRaises(ValidationError):
-            self.case_1.clean()
+        for bad in (["nope"], [*self.FIVE, "unclassified"]):
+            self.case_1.seizure_types = bad
+            with self.assertRaises(ValidationError):
+                self.case_1.clean()
 
     def test_flutter_list_matches_backend(self):
         """lib/features/doctor/models/seizure_type.dart mirrors SeizureType:
@@ -645,8 +678,6 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
         from pathlib import Path
 
         from django.conf import settings
-
-        from .models import SeizureType
 
         dart = (Path(settings.BASE_DIR) / "lib/features/doctor/models/seizure_type.dart").read_text("utf-8")
         pairs = re.findall(r"^\s+\w+\('([a-z_]+)', '([^']+)'\)[,;]$", dart, re.M)

@@ -416,6 +416,7 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
         backgroundColor: Colors.white.withValues(alpha: 0.18),
         disabledBackgroundColor: Colors.white.withValues(alpha: 0.06),
         foregroundColor: Colors.white,
+        disabledForegroundColor: Colors.white38,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),

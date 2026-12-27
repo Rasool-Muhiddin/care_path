@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/layout_audit.dart';
+
 SessionModel _session(int id, DateTime utc, {int? minutes}) => SessionModel(
       id: id,
       caseId: 1,
@@ -46,6 +48,7 @@ final _migraine = CaseModel(
 );
 
 void main() {
+  setUpAll(loadAuditFonts); // real glyph widths, for the calendar cells
   final today = toBaghdad(DateTime.now());
   // 10th of the current Baghdad month, 22:30 UTC = 01:30 on the 11th in Baghdad.
   final lateNightUtc = DateTime.utc(today.year, today.month, 10, 22, 30);
@@ -337,11 +340,12 @@ void main() {
           [(black, '1'), (red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (types.unclassified, '13')]);
       expect(counts('22'), [(red, '2')]);
       expect(counts('24'), isEmpty);
-      // All six fit the ~45 px cell
+      // All six fit the ~45 px cell, in two rows of a readable size
       final cell = tester.getRect(cellOf('20'));
       for (final t in [...types.ranked, types.unclassified]) {
         final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(t)));
         expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight), isTrue, reason: t.label);
+        expect(r.height, greaterThanOrEqualTo(11), reason: t.label);
       }
 
       Finder rows(String label) => find.descendant(of: find.byType(AttackTypeRow), matching: find.text(label));

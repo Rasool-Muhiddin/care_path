@@ -377,8 +377,15 @@ class _SessionCalendarState extends State<SessionCalendar> {
   double _fillAlpha({bool selected = false}) =>
       widget.showCurrent ? (selected ? 0.42 : 0.26) : (selected ? 0.85 : 0.45);
 
+  static const int _countsPerRow = 3;
+
+  /// A day of the visible month has more types than fit in one row; all its
+  /// cells are then taller, so that the day numbers still line up.
+  bool get _hasTwoCountRows => _attacksByDay.entries.any((e) =>
+      e.key ~/ 100 == _year * 100 + _month && widget.types!.dayCounts(e.value).length > _countsPerRow);
+
   Widget _cell(int day, int daysInMonth, int todayKey) {
-    final cellHeight = widget.showCurrent ? 68.0 : 36.0;
+    final cellHeight = !widget.showCurrent ? 36.0 : (_hasTwoCountRows ? 88.0 : 68.0);
     if (day < 1 || day > daysInMonth) return SizedBox(height: cellHeight + 4);
     final key = _year * 10000 + _month * 100 + day;
     final daySessions = _byDay[key];
@@ -432,7 +439,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
               if (count > 1)
                 PositionedDirectional(
                   // Staff cells: beside the day number, clear of the attack count
-                  top: widget.showCurrent ? 27 : 1,
+                  top: !widget.showCurrent ? 1 : (_hasTwoCountRows ? 47 : 27),
                   end: 3,
                   child: Text('$count', style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
                 ),
@@ -454,7 +461,8 @@ class _SessionCalendarState extends State<SessionCalendar> {
   }) {
     const currentStyle = TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600, height: 1.2);
     final counts = widget.types!.dayCounts(attacks);
-    Widget line(Widget? child) => Expanded(
+    Widget line(Widget? child, {int flex = 1}) => Expanded(
+          flex: flex,
           child: Center(
             child: child == null ? null : FittedBox(fit: BoxFit.scaleDown, child: child),
           ),
@@ -464,17 +472,30 @@ class _SessionCalendarState extends State<SessionCalendar> {
       padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 3),
       child: Column(
         children: [
-          line(counts.isEmpty
-              ? null
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final (i, (type, count)) in counts.indexed) ...[
-                      if (i > 0) const SizedBox(width: 1.5),
-                      AttackTypeBadge(type, '$count', compact: counts.length > 1),
+          line(
+            counts.isEmpty
+                ? null
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Three to a row: more in one row would be too small to read
+                      for (var r = 0; r < counts.length; r += _countsPerRow)
+                        Padding(
+                          padding: EdgeInsets.only(top: r > 0 ? 1.5 : 0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final (i, (type, count)) in counts.skip(r).take(_countsPerRow).indexed) ...[
+                                if (i > 0) const SizedBox(width: 1.5),
+                                AttackTypeBadge(type, '$count', compact: counts.length > 1),
+                              ],
+                            ],
+                          ),
+                        ),
                     ],
-                  ],
-                )),
+                  ),
+            flex: _hasTwoCountRows ? 2 : 1,
+          ),
           line(dayText),
           line(current == null
               ? null

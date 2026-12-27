@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../attacks/attack_models.dart';
 import '../attacks/attack_stats.dart';
+import '../attacks/attack_type.dart';
 import '../theme/app_theme.dart';
 import '../time/baghdad_time.dart';
 import 'glass_container.dart';
@@ -54,6 +55,7 @@ class AttackList extends StatefulWidget {
     super.key,
     required this.attacks,
     required this.strings,
+    this.types,
     this.initialLimit,
     this.canDelete,
     this.onDelete,
@@ -62,6 +64,9 @@ class AttackList extends StatefulWidget {
   /// Newest first.
   final List<AttackEventModel> attacks;
   final AttackListStrings strings;
+
+  /// Gives each dot the color the patient chose; null = one color for all
+  final AttackTypes? types;
 
   /// Show only this many until "show all" is tapped; null = show all.
   final int? initialLimit;
@@ -91,6 +96,7 @@ class _AttackListState extends State<AttackList> {
             _AttackTile(
               attack: visible[i],
               strings: s,
+              color: widget.types?.of(visible[i]).color,
               onDelete: widget.onDelete != null && (widget.canDelete?.call(visible[i]) ?? true)
                   ? () => widget.onDelete!(visible[i])
                   : null,
@@ -117,8 +123,9 @@ class _AttackListState extends State<AttackList> {
 }
 
 class _AttackTile extends StatelessWidget {
-  const _AttackTile({required this.attack, required this.strings, this.onDelete});
+  const _AttackTile({required this.attack, required this.strings, required this.color, this.onDelete});
   final AttackEventModel attack;
+  final Color? color;
   final AttackListStrings strings;
   final VoidCallback? onDelete;
 
@@ -142,10 +149,15 @@ class _AttackTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 8,
-            height: 8,
-            margin: const EdgeInsets.only(top: 6),
-            decoration: const BoxDecoration(color: AppAccent.unlinked, shape: BoxShape.circle),
+            width: color == null ? 8 : 12,
+            height: color == null ? 8 : 12,
+            margin: EdgeInsets.only(top: color == null ? 6 : 4),
+            decoration: BoxDecoration(
+              color: color ?? AppAccent.unlinked,
+              shape: BoxShape.circle,
+              // Black stays visible on the dark background
+              border: color == null ? null : Border.all(color: Colors.white70, width: 1),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(

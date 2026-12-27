@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/attacks/attack_models.dart';
 import '../../../core/attacks/attack_repository.dart';
+import '../../../core/attacks/attack_type.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
@@ -395,6 +396,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                       return AttackList(
                         attacks: sorted,
                         strings: AttackListStrings.ar,
+                        types: loadedCase.seizureTypes.isEmpty ? null : AttackTypes.of(loadedCase),
                         initialLimit: 5,
                         canDelete: (a) =>
                             DateTime.now().difference(a.createdAt) < const Duration(hours: 24),

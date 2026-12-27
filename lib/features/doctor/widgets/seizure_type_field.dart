@@ -4,6 +4,7 @@ import '../../../core/attacks/attack_type.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/attack_type_badge.dart';
 import '../../../core/widgets/glass_container.dart';
+import '../../../core/widgets/ltr_scope.dart';
 import '../models/seizure_type.dart';
 
 /// "Seizure Type" field (epilepsy cases only), used in New Case and Edit Case:
@@ -96,7 +97,7 @@ class SeizureTypeField extends StatelessWidget {
 Future<List<SeizureType>?> showSeizureTypeDialog(BuildContext context, List<SeizureType> current) {
   return showDialog<List<SeizureType>>(
     context: context,
-    builder: (context) => _SeizureTypeDialog(initial: current),
+    builder: (context) => LtrScope(child: _SeizureTypeDialog(initial: current)),
   );
 }
 

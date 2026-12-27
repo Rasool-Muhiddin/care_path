@@ -561,7 +561,10 @@ class _MonthsByType extends StatelessWidget {
             style: _Txt.value.copyWith(fontSize: 15),
           ),
         );
-    Widget figure(String title, PeriodStats month) => _Figure(title, '${month.attackCount}');
+    Widget figure(String title, PeriodStats month) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: _Figure(title, '${month.attackCount}'),
+        );
     final shown = types.shownFor([...thisMonth.attacks, ...lastMonth.attacks]);
     return Container(
       padding: const EdgeInsets.all(10),

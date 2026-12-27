@@ -23,8 +23,8 @@ from openpyxl.utils import get_column_letter
 
 from devices.models import engineers_of_device
 
-from .attack_categories import AttackCategory, category_counts
-from .models import CaseStatus, CaseVisit, DiagnosisType, SeizureType
+from .attack_types import AttackTypes
+from .models import CaseStatus, CaseVisit, DiagnosisType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
 
@@ -39,9 +39,8 @@ _HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
 _SECTION_FONT = Font(bold=True, size=12, color="1F3A5F")
 _TITLE_FONT = Font(bold=True, size=14)
 _WRAP = Alignment(wrap_text=True, vertical="top")
-# {title: AttackCategory}: headers and values shown in the category's color
-_CATEGORY_BY_LABEL = {c.label: c for c in AttackCategory}
-CATEGORY_LABELS = [c.label for c in AttackCategory]
+# Chart series that are not a seizure type: no color a type could have
+_SESSIONS_COLOR, _ALL_ATTACKS_COLOR = "CBD5E1", "8B5CF6"
 
 
 # ---------------------------------------------------------------------------
@@ -90,19 +89,24 @@ def export_filename(case, today=None, extension="xlsx") -> str:
     return f"axon_{username or f'case{case.pk}'}_{today:%Y-%m-%d}.{extension}"
 
 
-def _color_as(cell, category):
-    cell.fill = PatternFill("solid", fgColor=category.color)
-    cell.font = Font(bold=True, color=category.text_color)
+def _color_as(cell, attack_type):
+    cell.fill = PatternFill("solid", fgColor=attack_type.color)
+    cell.font = Font(bold=True, color=attack_type.text_color)
 
 
-def _header_row(ws, row, headers):
+def _header_row(ws, row, headers, types=()):
+    """[types]: the AttackTypes among [headers]; shown in their color, and the
+    row gets room for their long names."""
+    by_label = {t.label: t for t in types}
+    if by_label:
+        ws.row_dimensions[row].height = 62
     for col, title in enumerate(headers, start=1):
         cell = ws.cell(row=row, column=col, value=title)
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
         cell.alignment = Alignment(vertical="center", wrap_text=True)
-        if title in _CATEGORY_BY_LABEL:
-            _color_as(cell, _CATEGORY_BY_LABEL[title])
+        if title in by_label:
+            _color_as(cell, by_label[title])
 
 
 def _widths(ws, widths):
@@ -110,12 +114,12 @@ def _widths(ws, widths):
         ws.column_dimensions[get_column_letter(col)].width = width
 
 
-def _table_sheet(wb, title, headers, widths, rows, formats, wrap=()):
+def _table_sheet(wb, title, headers, widths, rows, formats, wrap=(), types=()):
     """Sheet with a bold frozen header row, an auto filter and per-column
     number formats ({column index (1-based): format}). wrap: columns whose
     long text wraps."""
     ws = wb.create_sheet(title)
-    _header_row(ws, 1, headers)
+    _header_row(ws, 1, headers, types)
     ws.freeze_panes = "A2"
     _widths(ws, widths)
     for r, values in enumerate(rows, start=2):
@@ -184,12 +188,12 @@ def report_bounds(case, sessions, attacks, date_from=None, date_to=None):
     return first, max(first, last)
 
 
-def weekly_and_monthly_rows(first, last, sessions, attacks):
+def weekly_and_monthly_rows(first, last, sessions, attacks, types, shown):
     """_comparison_rows for the weeks (from Saturday) and the months that
     overlap [first, last]."""
     weeks = _periods(first, last, _saturday_week_start, lambda d: d + timedelta(days=7))
     months = calendar_months(first, last)
-    return _comparison_rows(weeks, sessions, attacks), _comparison_rows(months, sessions, attacks)
+    return tuple(_comparison_rows(p, sessions, attacks, types, shown) for p in (weeks, months))
 
 
 def calendar_months(first, last):
@@ -207,9 +211,10 @@ def _periods(first_day, last_day, start_of, next_of):
     return periods
 
 
-def _comparison_rows(periods, sessions, attacks):
-    """One row per period: start, end, sessions, attacks, attacks per category
-    (three columns, AttackCategory order), current avg/min/max, average attack duration (min) and average severity."""
+def _comparison_rows(periods, sessions, attacks, types, shown):
+    """One row per period: start, end, sessions, attacks, attacks per seizure
+    type (one column for each of [shown]), current avg/min/max, average attack
+    duration (min) and average severity."""
     rows = []
     for p_start, p_end in periods:
         s_in = [s for s in sessions if p_start <= timezone.localdate(s.session_date) <= p_end]
@@ -222,7 +227,7 @@ def _comparison_rows(periods, sessions, attacks):
             p_end,
             len(s_in),
             len(a_in),
-            *category_counts(a_in),
+            *types.counts(a_in, shown),
             _avg(currents),
             min(currents) if currents else None,
             max(currents) if currents else None,
@@ -241,15 +246,16 @@ def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     inclusive local dates [date_from, date_to] (None = open-ended)."""
     sessions, attacks, visits = case_records(case, date_from, date_to)
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
+    types = AttackTypes(case)
 
     wb = Workbook()
     wb.remove(wb.active)
     _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to)
     _sessions_sheet(wb, sessions)
-    _attacks_sheet(wb, attacks, is_migraine)
-    _daily_summary_sheet(wb, sessions, attacks)
+    _attacks_sheet(wb, attacks, types, is_migraine)
+    _daily_summary_sheet(wb, sessions, attacks, types)
     _visits_sheet(wb, visits)
-    _comparison_sheet(wb, case, sessions, attacks, date_from, date_to)
+    _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to)
     wb.properties.title = f"Axon case #{case.pk}"
     wb.properties.creator = "Axon"
     return wb
@@ -283,7 +289,6 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     patient = case.patient
     is_epilepsy = case.diagnosis_type == DiagnosisType.EPILEPSY
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
-    seizure_labels = dict(SeizureType.choices)
     recorded = case.sessions.count()
 
     def section(title):
@@ -328,8 +333,8 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     )
     if is_epilepsy:
         line(
-            "Seizure types",
-            "\n".join(seizure_labels.get(code, code) for code in case.seizure_types or []),
+            "Seizure types (1 = most severe)",
+            "\n".join(f"{t.rank}. {t.label} ({t.color_name})" for t in AttackTypes(case).ranked),
         )
     line("Symptoms", case.symptoms)
     line("Current medications", case.current_medications)
@@ -412,19 +417,25 @@ def _sessions_sheet(wb, sessions):
     )
 
 
-def _attacks_sheet(wb, attacks, is_migraine):
-    headers = ["Date & time", "Category", "Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
-    widths = [18, 12, 18, 16, 18]
+def _attacks_sheet(wb, attacks, types, is_migraine):
+    headers, widths = ["Date & time"], [18]
+    if types.has_types:
+        headers += ["Seizure type", "Rank", "Color"]
+        widths += [44, 8, 10]
+    headers += ["Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
+    widths += [18, 16, 18]
     if is_migraine:
         headers.append("Severity (1–10)")
         widths.append(16)
-    headers += ["Medication taken", "Logged late (>24 h)", "Logged at", "Milder than usual", "Patient note"]
-    widths += [18, 20, 18, 18, 50]
+    headers += ["Medication taken", "Logged late (>24 h)", "Logged at"]
+    widths += [18, 20, 18]
     rows = []
     for a in attacks:
-        values = [
-            _local(a.occurred_at),
-            a.category.label,
+        values = [_local(a.occurred_at)]
+        if types.has_types:
+            shown = types.of(a)
+            values += [shown.label, shown.rank, shown.color_name]
+        values += [
             "Yes" if a.time_is_approximate else "No",
             round(a.duration_seconds / 60, 2),
             timedelta(seconds=a.duration_seconds),
@@ -435,20 +446,23 @@ def _attacks_sheet(wb, attacks, is_migraine):
             "Yes" if a.took_medication else "No",
             "Yes" if a.created_at - a.occurred_at > LATE_LOG_THRESHOLD else "No",
             _local(a.created_at),
-            {True: "Yes", False: "No", None: "—"}[a.is_milder],  # — = not asked
-            a.milder_note or None,
         ]
         rows.append(values)
-    note_column = len(headers)
-    formats = {1: DATETIME_FMT, 4: "0.00", 5: "[h]:mm:ss", note_column - 2: DATETIME_FMT}
-    if is_migraine:
-        formats[6] = "0"
-    ws = _table_sheet(wb, "Attacks", headers, widths, rows, formats, wrap=(note_column,))
-    for row, attack in enumerate(attacks, start=2):
-        _color_as(ws.cell(row=row, column=2), attack.category)
+    by_title = {
+        "Date & time": DATETIME_FMT, "Rank": "0", "Duration (min)": "0.00", "Duration (h:mm:ss)": "[h]:mm:ss",
+        "Severity (1–10)": "0", "Logged at": DATETIME_FMT,
+    }
+    formats = {i: by_title[h] for i, h in enumerate(headers, start=1) if h in by_title}
+    ws = _table_sheet(wb, "Attacks", headers, widths, rows, formats)
+    if types.has_types:
+        for row, attack in enumerate(attacks, start=2):
+            _color_as(ws.cell(row=row, column=headers.index("Color") + 1), types.of(attack))
 
 
-def _daily_summary_sheet(wb, sessions, attacks):
+_TYPE_WIDTH = 20  # a column headed by a seizure type's name
+
+
+def _daily_summary_sheet(wb, sessions, attacks, types):
     """One row per local day with a session or at least one attack (counted on
     the day it happened). The current is that of the day's latest session, as
     in the app's calendar."""
@@ -456,6 +470,7 @@ def _daily_summary_sheet(wb, sessions, attacks):
     attacks_by_day = {}
     for a in attacks:
         attacks_by_day.setdefault(timezone.localdate(a.occurred_at), []).append(a)
+    shown = types.shown_for(attacks)
     rows = []
     for day in sorted(session_by_day.keys() | attacks_by_day.keys()):
         day_attacks = attacks_by_day.get(day, [])
@@ -465,14 +480,15 @@ def _daily_summary_sheet(wb, sessions, attacks):
             "Yes" if session else "No",
             _current(session.stimulation_current) if session else None,
             len(day_attacks),
-            *category_counts(day_attacks),
+            *types.counts(day_attacks, shown),
         ])
     _table_sheet(
         wb, "Daily Summary",
-        ["Date", "Session", "Stimulation current (µA)", "Number of attacks", *CATEGORY_LABELS],
-        [14, 10, 26, 20, 10, 10, 10],
+        ["Date", "Session", "Stimulation current (µA)", "Number of attacks", *(t.label for t in shown)],
+        [14, 10, 26, 20, *[_TYPE_WIDTH] * len(shown)],
         rows,
-        {1: DATE_FMT, 3: CURRENT_FMT, 4: "0", 5: "0", 6: "0", 7: "0"},
+        {1: DATE_FMT, 3: CURRENT_FMT, **{4 + i: "0" for i in range(len(shown) + 1)}},
+        types=shown,
     )
 
 
@@ -490,31 +506,32 @@ def _visits_sheet(wb, visits):
     )
 
 
-_COMPARISON_HEADERS = [
-    "Period start", "Period end", "Sessions", "Attacks", *CATEGORY_LABELS,
-    "Avg current (µA)", "Min current (µA)", "Max current (µA)",
-    "Avg attack duration (min)", "Avg severity (1–10)",
-]
-_COMPARISON_FORMATS = {
-    1: DATE_FMT, 2: DATE_FMT, 3: "0", 4: "0", 5: "0", 6: "0", 7: "0",
-    8: CURRENT_FMT, 9: CURRENT_FMT, 10: CURRENT_FMT, 11: ONE_DECIMAL_FMT, 12: ONE_DECIMAL_FMT,
-}
+# (header, number format, width) before and after the columns per seizure type
+_COMPARISON_BEFORE = (
+    ("Period start", DATE_FMT, 14), ("Period end", DATE_FMT, 14), ("Sessions", "0", 10), ("Attacks", "0", 10),
+)
+_COMPARISON_AFTER = (
+    ("Avg current (µA)", CURRENT_FMT, 16), ("Min current (µA)", CURRENT_FMT, 16), ("Max current (µA)", CURRENT_FMT, 16),
+    ("Avg attack duration (min)", ONE_DECIMAL_FMT, 22), ("Avg severity (1–10)", ONE_DECIMAL_FMT, 18),
+)
 
 
-def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
+def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     ws = wb.create_sheet("Comparison")
-    _widths(ws, [14, 14, 10, 10, 10, 10, 10, 16, 16, 16, 22, 18])
+    shown = types.shown_for(attacks)
+    columns = [*_COMPARISON_BEFORE, *((t.label, "0", _TYPE_WIDTH) for t in shown), *_COMPARISON_AFTER]
+    _widths(ws, [width for _, _, width in columns])
     first, last = report_bounds(case, sessions, attacks, date_from, date_to)
-    weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks)
+    weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks, types, shown)
 
     def table(top, title, rows):
         ws.cell(row=top, column=1, value=title).font = _SECTION_FONT
-        _header_row(ws, top + 1, _COMPARISON_HEADERS)
+        _header_row(ws, top + 1, [header for header, _, _ in columns], shown)
         for r, values in enumerate(rows, start=top + 2):
-            for c, value in enumerate(values, start=1):
+            for c, (value, (_, number_format, _)) in enumerate(zip(values, columns), start=1):
                 cell = ws.cell(row=r, column=c, value=value)
-                if value is not None and c in _COMPARISON_FORMATS:
-                    cell.number_format = _COMPARISON_FORMATS[c]
+                if value is not None:
+                    cell.number_format = number_format
         return top + 1, top + 1 + len(rows)  # header row, last data row
 
     weekly_header, weekly_last = table(1, "Weekly (weeks start on Saturday)", weekly)
@@ -530,31 +547,41 @@ def _comparison_sheet(wb, case, sessions, attacks, date_from, date_to):
         header, last_row, label = weekly_header, weekly_last, "week"
     if last_row <= header:
         return
-    categories = Reference(ws, min_col=1, min_row=header + 1, max_row=last_row)
+    periods = Reference(ws, min_col=1, min_row=header + 1, max_row=last_row)
+    chart_column = get_column_letter(len(columns) + 2)
+    last_count = len(_COMPARISON_BEFORE) + len(shown)
 
     bars = BarChart()
     bars.type = "col"
     bars.title = f"Sessions vs attacks per {label}"
     bars.y_axis.title = "Count"
     bars.x_axis.title = f"{label.capitalize()} starting"
-    bars.add_data(Reference(ws, min_col=3, max_col=7, min_row=header, max_row=last_row), titles_from_data=True)
-    # Sessions, all attacks, then one bar per category
-    for series, color in zip(bars.series, ("9CA3AF", "1F3A5F", *(c.color for c in AttackCategory))):
+    bars.add_data(
+        Reference(ws, min_col=3, max_col=last_count, min_row=header, max_row=last_row), titles_from_data=True,
+    )
+    # Sessions, all attacks, then one bar per seizure type
+    for series, color in zip(bars.series, (_SESSIONS_COLOR, _ALL_ATTACKS_COLOR, *(t.color for t in shown))):
         series.graphicalProperties.solidFill = color
-    bars.set_categories(categories)
+    bars.set_categories(periods)
     bars.x_axis.number_format = DATE_FMT
-    bars.height, bars.width = 8, 18
-    ws.add_chart(bars, "N2")
+    # Taller with seizure types: their long names are in the legend
+    bars.height, bars.width = (11, 24) if shown else (8, 18)
+    if shown:
+        bars.legend.position = "b"
+    ws.add_chart(bars, f"{chart_column}2")
 
     line = LineChart()
     line.title = f"Stimulation current per {label} (µA)"
     line.y_axis.title = "µA"
     line.x_axis.title = f"{label.capitalize()} starting"
-    line.add_data(Reference(ws, min_col=8, max_col=10, min_row=header, max_row=last_row), titles_from_data=True)
-    line.set_categories(categories)
+    line.add_data(
+        Reference(ws, min_col=last_count + 1, max_col=last_count + 3, min_row=header, max_row=last_row),
+        titles_from_data=True,
+    )
+    line.set_categories(periods)
     line.x_axis.number_format = DATE_FMT
     line.height, line.width = 8, 18
-    ws.add_chart(line, "N20")
+    ws.add_chart(line, f"{chart_column}22")
 
 
 def parse_export_date(raw):
@@ -562,5 +589,3 @@ def parse_export_date(raw):
     if raw in (None, ""):
         return None
     return date.fromisoformat(raw.strip())
-
-

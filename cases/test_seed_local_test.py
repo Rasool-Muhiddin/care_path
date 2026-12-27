@@ -9,7 +9,7 @@ from django.utils import timezone
 from accounts.models import User, UserRole
 from treatments.models import TreatmentSession
 
-from .attack_categories import AttackCategory
+from .attack_types import AttackTypes
 from .management.commands.seed_local_test import PASSWORD
 from .models import AttackEvent, Case
 
@@ -38,7 +38,7 @@ class SeedLocalTestTests(TestCase):
         other = User.objects.create_user("someone_else", password="x", role=UserRole.PATIENT)
         for _ in range(2):
             seed()
-            AttackEvent.objects.filter(is_milder=None).delete()  # changed while testing; the next run restores it
+            AttackEvent.objects.filter(seizure_type=None).delete()  # changed while testing; the next run restores it
         seed()
         self.assertTrue(User.objects.filter(pk=other.pk).exists())
         self.assertEqual(User.objects.filter(username__startswith="test_").count(), 5)
@@ -47,8 +47,9 @@ class SeedLocalTestTests(TestCase):
         attacks = case.attack_events.all()
         for attack in attacks:
             attack.full_clean()
-        self.assertEqual({a.is_milder for a in attacks}, {None, False, True})
-        self.assertEqual({a.category for a in attacks}, set(AttackCategory))
+        types = AttackTypes(case)
+        self.assertEqual(len(types.ranked), 4)
+        self.assertEqual({types.of(a) for a in attacks}, {*types.ranked, types.unclassified, types.removed})
         self.assertTrue(any((a.created_at - a.occurred_at).days >= 2 for a in attacks))  # back-dated
         self.assertGreater(case.sessions.count(), 20)
         # Today is free, so the patient can end a session

@@ -96,6 +96,12 @@ class AttackTypes:
             shown.append(self.removed)
         return shown
 
+    def day_counts(self, attacks) -> list[tuple[AttackType, int]]:
+        """A calendar day: (type, count) of the types that occurred, by rank,
+        then one grey count of all attacks without a current type."""
+        counts = Counter(t if t.rank else self.unclassified for t in map(self.of, attacks))
+        return [(t, counts[t]) for t in (*self.ranked, self.unclassified) if counts[t]]
+
     def counts(self, attacks, shown) -> list[int]:
         """How many of [attacks] are of each type in [shown]."""
         counts = Counter(self.of(a) for a in attacks)

@@ -50,32 +50,42 @@ ACCOUNTS = (
 # Days ago without a session (0 = today, so "end session" can be tried)
 SKIPPED_DAYS = {0, 4, 9, 10, 17, 23, 30}
 
+# Most severe first: black, red, yellow, blue (cases/attack_types.py)
+SEVERE, IMPAIRED, PRESERVED, MYOCLONIC = SEIZURE_TYPES = (
+    SeizureType.FOCAL_TO_BILATERAL_TC,
+    SeizureType.FOCAL_IMPAIRED,
+    SeizureType.FOCAL_PRESERVED,
+    SeizureType.GENERALIZED_MYOCLONIC,
+)
+NOT_IN_CASE = SeizureType.TYPICAL_ABSENCE  # as if the doctor removed it later
+
 # days ago, "hh:mm", approximate time, seconds, took medication,
-# logged after (days), milder (None = logged before the question), note.
-# All three categories (cases/attack_categories.py): 13 days ago has one of
-# each, 6 days ago two normal, a milder and a short one, and 9 and 4 days ago
-# have attacks but no session.
+# logged after (days), seizure type (None = logged before the types).
+# 6 days ago has an attack of each type and one without a type, 13 days ago
+# three types, and 9 and 4 days ago have attacks but no session.
 ATTACKS = (
-    (33, "08:15", False, 150, True, 0, None, ""),
-    (31, "21:40", False, 120, False, 0, None, ""),
-    (28, "13:00", True, 95, True, 3, None, ""),
-    (25, "07:30", False, 140, False, 0, None, ""),
-    (21, "18:00", True, 110, True, 5, None, ""),
-    (18, "10:20", False, 125, False, 0, None, ""),
-    (13, "09:45", False, 130, True, 0, False, ""),
-    (13, "12:10", False, 40, False, 0, True, ""),
-    (13, "17:30", False, 6, False, 0, False, ""),
-    (11, "16:10", False, 70, False, 0, True, "كانت أقصر من المعتاد، ولم أفقد الوعي."),
-    (9, "15:20", False, 8, False, 0, None, ""),
-    (8, "22:00", True, 90, False, 2, True, ""),
-    (6, "11:30", False, 115, True, 0, False, ""),
-    (6, "13:15", False, 100, False, 0, False, ""),
-    (6, "16:40", False, 5, False, 0, True, "ثوانٍ قليلة فقط."),
-    (6, "19:05", False, 45, False, 0, True, "رجفة خفيفة باليد فقط، بدون أخذ Diazepam."),
-    (4, "10:30", False, 85, True, 0, False, ""),
-    (4, "20:00", False, 50, False, 0, True, ""),
-    (2, "14:20", False, 60, False, 0, True, "أخف بكثير."),
-    (1, "08:00", False, 7, False, 0, False, ""),
+    (33, "08:15", False, 150, True, 0, None),
+    (31, "21:40", False, 120, False, 0, None),
+    (28, "13:00", True, 95, True, 3, None),
+    (25, "07:30", False, 140, False, 0, None),
+    (21, "18:00", True, 110, True, 5, NOT_IN_CASE),
+    (18, "10:20", False, 125, False, 0, IMPAIRED),
+    (13, "09:45", False, 130, True, 0, SEVERE),
+    (13, "12:10", False, 40, False, 0, PRESERVED),
+    (13, "17:30", False, 6, False, 0, MYOCLONIC),
+    (11, "16:10", False, 70, False, 0, PRESERVED),
+    (9, "15:20", False, 8, False, 0, MYOCLONIC),
+    (8, "22:00", True, 90, False, 2, IMPAIRED),
+    (6, "11:30", False, 115, True, 0, SEVERE),
+    (6, "13:15", False, 100, False, 0, IMPAIRED),
+    (6, "15:00", False, 90, False, 0, IMPAIRED),
+    (6, "16:40", False, 5, False, 0, MYOCLONIC),
+    (6, "19:05", False, 45, False, 0, PRESERVED),
+    (6, "21:10", False, 30, False, 0, None),
+    (4, "10:30", False, 85, True, 0, IMPAIRED),
+    (4, "20:00", False, 50, False, 0, PRESERVED),
+    (2, "14:20", False, 60, False, 0, PRESERVED),
+    (1, "08:00", False, 7, False, 0, MYOCLONIC),
 )
 
 # days ago, then CaseVisit.TEXT_FIELDS
@@ -144,7 +154,7 @@ class Command(BaseCommand):
             patient=users["test_patient"], doctor=users["test_doctor"], device=device,
             age=29, gender=Gender.MALE,
             diagnosis_type=DiagnosisType.EPILEPSY, disease_type=EpilepsyType.FOCAL,
-            seizure_types=[SeizureType.FOCAL_IMPAIRED, SeizureType.FOCAL_TO_BILATERAL_TC],
+            seizure_types=list(SEIZURE_TYPES),
             monthly_episode_count=12, episode_duration_minutes=2,
             symptoms="نوبات بؤرية مع شرود وحركات لا إرادية باليد اليمنى، وأحياناً فقدان وعي قصير.",
             current_medications="Carbamazepine 200 mg ثلاث مرات يومياً",
@@ -169,11 +179,11 @@ class Command(BaseCommand):
             )
             TreatmentSession.objects.filter(pk=session.pk).update(created_at=session.session_date)
 
-        for days_ago, clock, approximate, seconds, medication, logged_after, milder, note in ATTACKS:
+        for days_ago, clock, approximate, seconds, medication, logged_after, seizure_type in ATTACKS:
             occurred_at = self._at(days_ago, clock)
             attack = AttackEvent.objects.create(
                 case=case, occurred_at=occurred_at, time_is_approximate=approximate, duration_seconds=seconds,
-                took_medication=medication, is_milder=milder, milder_note=note,
+                took_medication=medication, seizure_type=seizure_type,
             )
             AttackEvent.objects.filter(pk=attack.pk).update(
                 created_at=occurred_at + timedelta(days=logged_after, minutes=20)

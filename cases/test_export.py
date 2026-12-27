@@ -57,7 +57,7 @@ class ExportFixtureMixin(CareWorldMixin):
             )
         cls.attack_on_time = AttackEvent.objects.create(
             case=cls.case_1, occurred_at=aware(2026, 10, 6), duration_seconds=3 * 3600,
-            severity=7, took_medication=True, is_milder=True, milder_note="=أخف من قبل",
+            severity=7, took_medication=True, is_milder=True, milder_note="NOT EXPORTED",
         )
         late = AttackEvent.objects.create(
             case=cls.case_1, occurred_at=aware(2026, 11, 4), duration_seconds=3600,
@@ -66,6 +66,21 @@ class ExportFixtureMixin(CareWorldMixin):
         AttackEvent.objects.filter(pk=late.pk).update(created_at=aware(2026, 11, 7))
         AttackEvent.objects.filter(pk=cls.attack_on_time.pk).update(created_at=aware(2026, 10, 6, 11))
         ChatMessage.objects.create(case=cls.case_1, sender=cls.patient_1, text="SECRET CHAT TEXT")
+
+
+def make_epilepsy(case, *seizure_types):
+    """[case] as an epilepsy case with these types, most severe first."""
+    Case.objects.filter(pk=case.pk).update(
+        diagnosis_type="epilepsy", disease_type="focal", seizure_types=list(seizure_types),
+    )
+    AttackEvent.objects.filter(case=case).update(severity=None)
+    case.refresh_from_db()
+
+
+def log_attack(case, when, seizure_type=None, seconds=60):
+    return AttackEvent.objects.create(
+        case=case, occurred_at=when, duration_seconds=seconds, took_medication=False, seizure_type=seizure_type,
+    )
 
 
 class CaseExportPermissionTests(ExportFixtureMixin, APITestCase):
@@ -135,9 +150,8 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         )
         self.assertEqual(
             [c.value for c in wb["Attacks"][1]],
-            ["Date & time", "Category", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
-             "Severity (1–10)", "Medication taken", "Logged late (>24 h)", "Logged at",
-             "Milder than usual", "Patient note"],
+            ["Date & time", "Approximate time", "Duration (min)", "Duration (h:mm:ss)",
+             "Severity (1–10)", "Medication taken", "Logged late (>24 h)", "Logged at"],
         )
         for name in ("Sessions", "Attacks", "Daily Summary"):
             self.assertEqual(wb[name].freeze_panes, "A2")
@@ -188,8 +202,8 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         ws = build_case_workbook(self.orphan_case)["Patient & Case"]
         values = {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
         self.assertEqual(
-            values["Seizure types"],
-            "Focal with impaired consciousness\nGeneralized tonic clonic seizure",
+            values["Seizure types (1 = most severe)"],
+            "1. Focal with impaired consciousness (Black)\n2. Generalized tonic clonic seizure (Red)",
         )
         # No severity column for epilepsy
         self.assertNotIn("Severity (1–10)", [c.value for c in build_case_workbook(self.orphan_case)["Attacks"][1]])
@@ -208,23 +222,28 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(self.column(ws, "Severity (1–10)"), [7, 4])
         self.assertEqual(self.column(ws, "Duration (min)"), [180, 60])
 
-    def test_milder_answer_and_note(self):
-        AttackEvent.objects.create(
-            case=self.case_1, occurred_at=aware(2026, 11, 5), duration_seconds=60,
-            severity=4, took_medication=False, is_milder=False,
-        )
-        AttackEvent.objects.create(
-            case=self.case_1, occurred_at=aware(2026, 11, 6), duration_seconds=9,
-            severity=1, took_medication=False, is_milder=True,
-        )
+    def test_seizure_type_rank_and_color(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence", "focal_impaired")
+        AttackEvent.objects.filter(pk=self.attack_on_time.pk).update(seizure_type="focal_impaired")
+        log_attack(self.case_1, aware(2026, 11, 5), "generalized_tc")
+        log_attack(self.case_1, aware(2026, 11, 6), "generalized_tonic")  # not a type of the case any more
         ws = self.workbook()["Attacks"]
-        self.assertEqual(self.column(ws, "Category"), ["Milder", "Normal", "Normal", "Short"])
-        self.assertEqual([ws[f"B{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 5)], ["F97316", "C62828", "FDD835"])
-        self.assertEqual(self.column(ws, "Milder than usual"), ["Yes", "—", "No", "Yes"])
-        self.assertEqual(self.column(ws, "Patient note"), ["=أخف من قبل", None, None, None])
-        self.assertEqual(ws["K2"].data_type, "s")  # typed text, never a formula
-        self.assertEqual((ws["I2"].number_format, ws["A2"].number_format), ("yyyy-mm-dd hh:mm",) * 2)
-        self.assertEqual((ws["D2"].number_format, ws["E2"].number_format, ws["F2"].number_format), ("0.00", "[h]:mm:ss", "0"))
+        self.assertEqual([c.value for c in ws[1]][:5],
+                         ["Date & time", "Seizure type", "Rank", "Color", "Approximate time"])
+        self.assertEqual(self.column(ws, "Seizure type"), [
+            "Focal with impaired consciousness", "Unclassified", "Generalized tonic clonic seizure", "Removed type",
+        ])
+        self.assertEqual(self.column(ws, "Rank"), [3, None, 1, None])
+        self.assertEqual(self.column(ws, "Color"), ["Yellow", "Grey", "Black", "Grey"])
+        self.assertEqual([ws[f"D{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 4, 5)],
+                         ["FDD835", "8B95A5", "111111", "8B95A5"])
+        self.assertEqual((ws["C2"].number_format, ws["F2"].number_format, ws["G2"].number_format, ws["J2"].number_format),
+                         ("0", "0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
+
+    def test_milder_answers_are_not_exported(self):
+        text = str([[c for c in ws.iter_rows(values_only=True)] for ws in self.workbook().worksheets])
+        self.assertNotIn("NOT EXPORTED", text)
+        self.assertNotIn("ilder", text)
 
     def test_date_range_filters_sessions_and_attacks(self):
         wb = self.workbook("?from=2026-11-01&to=2026-11-30")
@@ -244,30 +263,52 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
                 severity=5, took_medication=False,
             )
         self.assertEqual(self.daily_rows(), [
-            ("2026-10-05", "Yes", 1.5, 0, 0, 0, 0),
-            ("2026-10-06", "No", None, 1, 0, 1, 0),
-            ("2026-10-12", "Yes", 1000, 2, 1, 0, 1),
-            ("2026-10-20", "Yes", 12345.67, 0, 0, 0, 0),
-            ("2026-11-03", "Yes", None, 0, 0, 0, 0),
-            ("2026-11-04", "No", None, 1, 1, 0, 0),  # logged on the 7th
+            ("2026-10-05", "Yes", 1.5, 0),
+            ("2026-10-06", "No", None, 1),
+            ("2026-10-12", "Yes", 1000, 2),
+            ("2026-10-20", "Yes", 12345.67, 0),
+            ("2026-11-03", "Yes", None, 0),
+            ("2026-11-04", "No", None, 1),  # logged on the 7th
         ])
         ws = self.workbook()["Daily Summary"]
         self.assertEqual(
             [c.value for c in ws[1]],
-            ["Date", "Session", "Stimulation current (µA)", "Number of attacks", "Normal", "Milder", "Short"],
+            ["Date", "Session", "Stimulation current (µA)", "Number of attacks"],
         )
         self.assertEqual(
             (ws["A2"].number_format, ws["C2"].number_format, ws["D2"].number_format),
             ("yyyy-mm-dd", "0.00", "0"),
         )
-        self.assertEqual(ws.auto_filter.ref, "A1:G7")
+        self.assertEqual(ws.auto_filter.ref, "A1:D7")
 
     def test_daily_summary_respects_the_date_range(self):
         self.assertEqual(self.daily_rows("?from=2026-10-06&to=2026-10-12"), [
-            ("2026-10-06", "No", None, 1, 0, 1, 0),
-            ("2026-10-12", "Yes", 1000, 0, 0, 0, 0),
+            ("2026-10-06", "No", None, 1),
+            ("2026-10-12", "Yes", 1000, 0),
         ])
         self.assertEqual(self.daily_rows("?from=2026-12-01&to=2026-12-02"), [])
+
+    def test_counts_per_seizure_type(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
+        for hh, code in ((8, "typical_absence"), (9, "typical_absence"), (10, "generalized_tc"), (11, None)):
+            log_attack(self.case_1, aware(2026, 10, 12, hh), code)
+        wb = self.workbook("?from=2026-10-01&to=2026-11-30")
+        names = ["Generalized tonic clonic seizure", "Typical absence seizure", "Unclassified"]
+        ws = wb["Daily Summary"]
+        self.assertEqual([c.value for c in ws[1]][3:], ["Number of attacks", *names])
+        self.assertEqual([c.fill.fgColor.rgb[-6:] for c in ws[1]][4:], ["111111", "D32F2F", "8B95A5"])
+        self.assertIn(("2026-10-12", "Yes", 1000, 4, 1, 2, 1), self.daily_rows())
+        ws = wb["Comparison"]
+        self.assertEqual([c.value for c in ws[2]][3:8], ["Attacks", *names, "Avg current (µA)"])
+        rows = list(ws.iter_rows(values_only=True))
+        october = rows[next(i for i, r in enumerate(rows) if r[0] == "Monthly") + 2]
+        self.assertEqual(october[2:7], (3, 5, 1, 2, 2))
+        self.assertEqual(october[8:10], (1.5, 12345.67))
+        columns = [[str(s.val.numRef.f).split("$")[1] for s in chart.series] for chart in ws._charts]
+        self.assertEqual(columns, [["C", "D", "E", "F", "G"], ["H", "I", "J"]])
+        colors = [s.graphicalProperties.solidFill.srgbClr for s in ws._charts[0].series]
+        self.assertEqual(colors[2:], ["111111", "D32F2F", "8B95A5"])
+        self.assertEqual(len(set(colors)), 5)
 
     def test_comparison_tables_and_charts(self):
         ws = self.workbook("?from=2026-10-01&to=2026-11-30")["Comparison"]
@@ -275,22 +316,22 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         monthly_title = next(i for i, r in enumerate(rows) if r[0] == "Monthly")
         october = rows[monthly_title + 2]
         self.assertEqual(october[0].date().isoformat(), "2026-10-01")
-        self.assertEqual(october[2:7], (3, 1, 0, 1, 0))  # sessions, attacks, normal, milder, short
-        self.assertAlmostEqual(october[7], (1.5 + 1000 + 12345.67) / 3, places=2)
-        self.assertEqual(october[8:10], (1.5, 12345.67))
-        self.assertEqual(october[10], 180)  # average attack duration (min)
-        self.assertEqual(october[11], 7)
+        self.assertEqual(october[2:4], (3, 1))  # sessions, attacks; no types for migraine
+        self.assertAlmostEqual(october[4], (1.5 + 1000 + 12345.67) / 3, places=2)
+        self.assertEqual(october[5:7], (1.5, 12345.67))
+        self.assertEqual(october[7], 180)  # average attack duration (min)
+        self.assertEqual(october[8], 7)
         november = rows[monthly_title + 3]
-        self.assertEqual(november[2:7], (1, 1, 1, 0, 0))
-        self.assertIsNone(november[7])  # no current recorded
+        self.assertEqual(november[2:4], (1, 1))
+        self.assertIsNone(november[4])  # no current recorded
         # Weekly table: weeks start on Saturday
         first_week = rows[2]
         self.assertEqual(first_week[0].weekday(), 5)
         self.assertEqual(len(ws._charts), 2)
-        # The charts plot sessions / attacks / the categories and avg / min / max current
+        # The charts plot sessions / attacks and avg / min / max current
         refs = [[str(s.val.numRef.f) for s in chart.series] for chart in ws._charts]
         columns = [[ref.split("$")[1] for ref in chart] for chart in refs]
-        self.assertEqual(columns, [["C", "D", "E", "F", "G"], ["H", "I", "J"]])
+        self.assertEqual(columns, [["C", "D"], ["E", "F", "G"]])
 
     def test_no_chat_messages_in_export(self):
         wb = self.workbook()

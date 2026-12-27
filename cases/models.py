@@ -9,7 +9,6 @@ from django.utils import timezone
 
 from devices.models import Device
 
-from .attack_categories import AttackCategory, attack_category
 from .attack_types import MAX_SEIZURE_TYPES, ranked_codes
 
 
@@ -392,11 +391,6 @@ class AttackEvent(models.Model):
                 errors["seizure_type"] = "Choose one of the seizure types of this case (epilepsy cases only)."
         if errors:
             raise ValidationError(errors)
-
-    @property
-    def category(self) -> AttackCategory:
-        """Normal, milder or short (cases/attack_categories.py)."""
-        return attack_category(self.is_milder, self.duration_seconds)
 
     def __str__(self) -> str:
         if self.occurred_at is None:

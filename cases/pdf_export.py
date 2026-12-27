@@ -31,9 +31,9 @@ from fpdf.fonts import FontFace
 
 from devices.models import engineers_of_device
 
-from .attack_categories import SHORT_ATTACK_SECONDS, AttackCategory, category_counts
-from .export import CATEGORY_LABELS, calendar_months, case_records, report_bounds, weekly_and_monthly_rows
-from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, SeizureType, clean_free_text
+from .attack_types import AttackTypes
+from .export import calendar_months, case_records, report_bounds, weekly_and_monthly_rows
+from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, clean_free_text
 
 # Shown on every case in the app; mirrors projectManagerName in
 # lib/core/settings/project_credits.dart (cases.test_pdf_export checks it).
@@ -61,9 +61,10 @@ _RLM, _LRM = "\u200f", "\u200e"  # invisible right-to-left / left-to-right marks
 # around them; the bidi algorithm does not need them.
 _DIRECTION_MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
-# Session days: the app's AppAccent.patient (#34D399) at 45 %, here on white
-_SESSION_FILL = (164, 235, 209)
-_OUTSIDE_FILL = (236, 238, 240)
+# Session days: neutral, as in the app's staff calendar. Green, blue and the
+# rest are seizure types there; the grey of attacks without a type is darker.
+_SESSION_FILL = (211, 219, 230)
+_OUTSIDE_FILL = (246, 246, 246)
 _OUTSIDE_TEXT = (165, 170, 176)
 _GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days
 
@@ -72,7 +73,7 @@ _GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days
 _WEEKDAYS = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
 _MONTH_TITLE_HEIGHT = 7
 _WEEKDAY_HEIGHT = 5
-_DAY_HEIGHT = 16
+_DAY_HEIGHT = 15
 _TOTALS_HEIGHT = 6
 _MONTH_GAP = 5
 _LEGEND_LINE = 5
@@ -270,7 +271,7 @@ class _Report(FPDF):
                     row.cell(label if i == 0 else f"{label} (continued)", style=label_style, align="L")
                     row.cell(directed(piece), align=align)
 
-    def grid(self, headers, rows, widths, align="C", size=8.5, header_styles=None):
+    def grid(self, headers, rows, widths, align="C", size=8.5, header_styles=None, side_padding=1.5):
         """Table with a header row repeated on every page. [align]: "C" for
         figures; "text" for free text (each cell by its own direction).
         [header_styles]: {title: FontFace} for headers that differ."""
@@ -278,7 +279,7 @@ class _Report(FPDF):
         scale = self.epw / sum(widths)
         widths = [w * scale for w in widths]
         with self.table(
-            col_widths=widths, line_height=4.8, padding=(0.8, 1.5),
+            col_widths=widths, line_height=4.8, padding=(0.8, side_padding),
             borders_layout=TableBordersLayout.ALL, v_align="T" if align == "text" else "M",
             headings_style=FontFace(emphasis="BOLD", color=_NAVY, fill_color=_HEADER_FILL),
             cell_fill_mode=TableCellFillMode.NONE,
@@ -315,15 +316,15 @@ class _Report(FPDF):
         with self.local_context(fill_color=fill or (255, 255, 255), draw_color=_GRID):
             self.rect(x, y, width, height, style="DF" if fill else "D")
 
-    def category_box(self, category, x, y, width, height):
+    def type_box(self, attack_type, x, y, width, height):
         """The app's badge, with a thin dark outline: yellow stays visible in
-        print, also on the green of a session day and in grayscale."""
-        with self.local_context(fill_color=f"#{category.color}", draw_color=_TEXT, line_width=0.1):
+        print, also on a session day and in grayscale."""
+        with self.local_context(fill_color=f"#{attack_type.color}", draw_color=_TEXT, line_width=0.1):
             self.rect(x, y, width, height, style="DF", round_corners=True, corner_radius=1)
 
     def attack_counts(self, x, y, width, height, counts):
-        """A badge per category that occurred; together at most [width] wide."""
-        shown = [(c, str(n)) for c, n in zip(AttackCategory, counts) if n]
+        """A badge for each (type, count); together at most [width] wide."""
+        shown = [(t, str(n)) for t, n in counts]
         if not shown:
             return
         size, padding, gap = 9, 1.1, 0.8
@@ -332,12 +333,29 @@ class _Report(FPDF):
         total = sum(widths) + gap * (len(shown) - 1)
         scale = min(width / total, 1)
         left = x + (width - total * scale) / 2
-        for (category, text), badge in zip(shown, widths):
-            self.category_box(category, left, y, badge * scale, height)
+        for (attack_type, text), badge in zip(shown, widths):
+            self.type_box(attack_type, left, y, badge * scale, height)
             self.fitted_text(
-                left, y, badge * scale, height, text, size * scale, "B", bytes.fromhex(category.text_color),
+                left, y, badge * scale, height, text, size * scale, "B", bytes.fromhex(attack_type.text_color),
             )
             left += (badge + gap) * scale
+
+    def type_list(self, types, counts, total):
+        """One line per type: badge with its rank, color and name, and how many
+        of the [total] attacks are of it."""
+        for attack_type, count in zip(types, counts):
+            if self.will_page_break(6):
+                self.add_page()
+            x, y = self.l_margin, self.get_y()
+            rank = str(attack_type.rank or "–")
+            self.type_box(attack_type, x + 1, y + 0.7, 6, 4.4)
+            self.fitted_text(x + 1, y + 0.7, 6, 4.4, rank, 9, "B", bytes.fromhex(attack_type.text_color))
+            self.set_xy(x + 9, y)
+            self.text_style(9.5)
+            name = f"{attack_type.color_name}: {attack_type.label}" if attack_type.rank else attack_type.label
+            self.cell(self.epw - 9 - 28, 5.8, name)
+            self.text_style(9.5, "B")
+            self.cell(28, 5.8, _share(count, total), align="R", new_x="LMARGIN", new_y="NEXT")
 
     def day_cell(self, x, y, width, day, sessions, counts, in_range):
         """Three lines as in the app: attacks, day number, current."""
@@ -353,7 +371,7 @@ class _Report(FPDF):
         if sessions:  # the latest session of the day
             self.fitted_text(x + 1, y + 10.9, width - 2, 4, _number(sessions[-1].stimulation_current), 8)
 
-    def month(self, start, first, last, sessions_by_day, attacks_by_day):
+    def month(self, start, first, last, sessions_by_day, attacks_by_day, types):
         """The grid of the month from [start], and its totals. Never split:
         the caller makes sure that month_height fits on the page."""
         x0, width = self.l_margin, self.epw / 7
@@ -372,32 +390,34 @@ class _Report(FPDF):
             month_attacks += attacks
             self.day_cell(
                 x0 + i % 7 * width, y + i // 7 * _DAY_HEIGHT, width, day.day,
-                sessions, category_counts(attacks), first <= day <= last,
+                sessions, types.day_counts(attacks), first <= day <= last,
             )
         self.set_xy(x0, y + month_weeks(start) * _DAY_HEIGHT + 0.5)
         self.text_style(9, "B")
-        by_category = " · ".join(
-            f"{c.label.lower()}: {n}" for c, n in zip(AttackCategory, category_counts(month_attacks))
-        )
+        by_color = " · ".join(
+            f"{t.color_name.lower()}: {n}" for t, n in types.day_counts(month_attacks)
+        ) if types.has_types else ""
         self.cell(
             0, _TOTALS_HEIGHT - 0.5,
-            f"Sessions: {len(month_sessions)}   |   Attacks: {len(month_attacks)} ({by_category})",
+            f"Sessions: {len(month_sessions)}   |   Attacks: {len(month_attacks)}{f" ({by_color})" if by_color else ""}",
             new_x="LMARGIN", new_y="NEXT",
         )
 
-    def calendar_legend(self, has_outside_days):
+    def calendar_legend(self, has_outside_days, types, shown):
         def fill_swatch(fill):
             return lambda x, y: self.box(x, y, 3.6, 3.6, fill)
 
-        def category_swatch(category):
-            return lambda x, y: self.category_box(category, x, y, 3.6, 3.6)
+        def type_swatch(attack_type):
+            return lambda x, y: self.type_box(attack_type, x, y, 3.6, 3.6)
 
-        s = SHORT_ATTACK_SECONDS
+        # The grey ones share one count in the grid
+        grey = " / ".join(t.label if i == 0 else t.label.lower() for i, t in enumerate(
+            t for t in shown if t.rank is None
+        ))
         items = [
             (fill_swatch(_SESSION_FILL), "Session day"),
-            (category_swatch(AttackCategory.NORMAL), "Red: normal attacks"),
-            (category_swatch(AttackCategory.MILDER), f"Orange: milder attacks (≥ {s} s)"),
-            (category_swatch(AttackCategory.SHORT), f"Yellow: short attacks (< {s} s)"),
+            *((type_swatch(t), t.label) for t in types.ranked),
+            (type_swatch(types.unclassified), grey or "Attacks"),
             (None, "Small bottom number: stimulation current in µA (— = not recorded)"),
         ]
         if has_outside_days:
@@ -470,8 +490,9 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
     pdf.ln(2)
 
     _details_section(pdf, case)
-    _statistics_section(pdf, case, sessions, attacks, first, last)
-    _calendar_section(pdf, sessions, attacks, first, last)
+    types = AttackTypes(case)
+    _statistics_section(pdf, case, sessions, attacks, types, first, last)
+    _calendar_section(pdf, sessions, attacks, types, first, last)
     _visits_section(pdf, visits, bool(date_from or date_to))
     return bytes(pdf.output())
 
@@ -505,8 +526,9 @@ def _details_section(pdf, case):
         (f"{diagnosis} type", case.get_disease_type_display() if case.disease_type else ""),
     ]
     if case.diagnosis_type == DiagnosisType.EPILEPSY:
-        labels = dict(SeizureType.choices)
-        rows.append(("Seizure types", "\n".join(f"• {labels.get(c, c)}" for c in case.seizure_types or [])))
+        rows.append(("Seizure types (1 = most severe)", "\n".join(
+            f"{t.rank}. {t.label} ({t.color_name})" for t in AttackTypes(case).ranked
+        )))
     minutes = case.episode_duration_minutes
     rows += [
         ("Average attacks / month", case.monthly_episode_count),
@@ -549,12 +571,12 @@ def _confirmed_days(case, first, last):
     return sum(1 for i in range(past) if first + timedelta(days=i) in covered), past
 
 
-def _statistics_section(pdf, case, sessions, attacks, first, last):
+def _statistics_section(pdf, case, sessions, attacks, types, first, last):
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
-    weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks)
+    shown = types.shown_for(attacks)
+    weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks, types, shown)
     durations = [a.duration_seconds for a in attacks]
     currents = [float(s.stimulation_current) for s in sessions if s.stimulation_current is not None]
-    not_asked = sum(1 for a in attacks if a.is_milder is None and a.category is AttackCategory.NORMAL)
     # Per month over the days so far, as in the Excel export
     days = max((min(last, timezone.localdate()) - first).days + 1, 1)
     per_month = _number(len(attacks) / (days / 30.44), 1)
@@ -565,9 +587,6 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     def microamps(value):
         return f"{_number(value)} µA" if value is not None else "—"
 
-    normal, milder, short = (_share(n, len(attacks)) for n in category_counts(attacks))
-    if not_asked:
-        normal += f"; {not_asked} logged without the milder question"
     duration = _duration(_average(durations))
     if durations:
         duration += f" (range {_duration(min(durations))} – {_duration(max(durations))})"
@@ -578,9 +597,6 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
         ("Sessions", len(sessions)),
         ("Attacks", len(attacks)),
         ("Average attacks / month", per_month),
-        ("Normal attacks", normal),
-        (f"Milder attacks (≥ {SHORT_ATTACK_SECONDS} s)", milder),
-        (f"Short attacks (< {SHORT_ATTACK_SECONDS} s)", short),
         ("Average attack duration", duration),
     ]
     if is_migraine:
@@ -595,25 +611,33 @@ def _statistics_section(pdf, case, sessions, attacks, first, last):
     ]
     pdf.details(rows)
 
-    category_styles = {
-        c.label: FontFace(emphasis="BOLD", color=f"#{c.text_color}", fill_color=f"#{c.color}") for c in AttackCategory
+    if shown:
+        pdf.subsection("Attacks by seizure type", "Ranked by the doctor, 1 = most severe")
+        pdf.type_list(shown, types.counts(attacks, shown), len(attacks))
+
+    # A column per type is headed by its rank in its color, as in the list above;
+    # the names are too long. The columns with figures get the width.
+    type_titles = [f"Type {t.rank}" if t.rank else t.label.split(" (")[0] for t in shown]
+    type_styles = {
+        title: FontFace(emphasis="BOLD", color=f"#{t.text_color}", fill_color=f"#{t.color}")
+        for title, t in zip(type_titles, shown)
     }
 
     def table(rows, first_title, first_width, label):
-        headers = [first_title, "Sessions", "Attacks", *CATEGORY_LABELS, "Avg current (µA)", "Min current (µA)",
+        headers = [first_title, "Sessions", "Attacks", *type_titles, "Avg current (µA)", "Min current (µA)",
                    "Max current (µA)", "Avg attack duration"]
-        widths = [first_width, 18, 16, 16, 15, 14, 19, 19, 19, 22]
+        widths = [first_width, 18, 16, *(11 if t.rank else 22 for t in shown), 19, 19, 19, 22]
         if is_migraine:
             headers.append("Avg severity (1–10)")
             widths.append(18)
         body = []
-        for start, end, n_sessions, n_attacks, n_normal, n_milder, n_short, avg, low, high, minutes, severity in rows:
-            row = [label(start, end), n_sessions, n_attacks, n_normal, n_milder, n_short,
+        for start, end, n_sessions, n_attacks, *by_type, avg, low, high, minutes, severity in rows:
+            row = [label(start, end), n_sessions, n_attacks, *by_type,
                    _number(avg), _number(low), _number(high), _duration(minutes * 60 if minutes is not None else None)]
             if is_migraine:
                 row.append(f"{severity:.1f}" if severity is not None else "")
             body.append(row)
-        pdf.grid(headers, body, widths, header_styles=category_styles)
+        pdf.grid(headers, body, widths, header_styles=type_styles, **({"size": 7, "side_padding": 0.6} if shown else {}))
 
     pdf.subsection("Per month")
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"))
@@ -628,7 +652,7 @@ def _by_local_day(records, field):
     return days
 
 
-def _calendar_section(pdf, sessions, attacks, first, last):
+def _calendar_section(pdf, sessions, attacks, types, first, last):
     """One grid per month of [first, last], two on a page."""
     sessions_by_day = _by_local_day(sessions, "session_date")
     attacks_by_day = _by_local_day(attacks, "occurred_at")
@@ -642,9 +666,9 @@ def _calendar_section(pdf, sessions, attacks, first, last):
             pdf.add_page()
         elif i:
             pdf.ln(_MONTH_GAP)
-        pdf.month(start, first, last, sessions_by_day, attacks_by_day)
+        pdf.month(start, first, last, sessions_by_day, attacks_by_day, types)
         if i == 0:
-            pdf.calendar_legend(has_outside_days)
+            pdf.calendar_legend(has_outside_days, types, types.shown_for(attacks))
 
 
 def _visits_section(pdf, visits, is_range):

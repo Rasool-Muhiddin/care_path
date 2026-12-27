@@ -13,11 +13,12 @@ from chat.models import ChatMessage
 from treatments.models import TreatmentSession
 
 from . import pdf_export
-from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit
+from .attack_types import AttackTypes
+from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit, SeizureType
 from .pdf_export import (
     build_case_pdf_bytes, directed, is_rtl, leading_blanks, month_height, month_weeks, split_for_rows,
 )
-from .test_export import ExportFixtureMixin, aware
+from .test_export import ExportFixtureMixin, aware, log_attack, make_epilepsy
 
 
 def pdf_url(case, query=""):
@@ -99,13 +100,15 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(details["Sessions completed"], "4 of 30 (26 remaining)")
         self.assertEqual(details["Clinic"], "Baghdad Clinic")
         self.assertEqual(details["Project Manager"], pdf_export.PROJECT_MANAGER_NAME)
-        self.assertNotIn("Seizure types", details)
+        self.assertFalse(any("Seizure types" in label for label in details))
 
     def test_epilepsy_has_seizure_types_and_no_severity(self):
         Case.objects.filter(pk=self.orphan_case.pk).update(seizure_types=["focal_impaired"])
         self.orphan_case.refresh_from_db()
         details, grids = self.report(self.orphan_case)
-        self.assertEqual(details["Seizure types"], "• Focal with impaired consciousness")
+        self.assertEqual(
+            details["Seizure types (1 = most severe)"], "1. Focal with impaired consciousness (Black)",
+        )
         self.assertNotIn("Average severity", details)
         self.assertFalse(any("severity" in h for h in grids[0][0]))
         self.assertEqual(details["Supervising Engineer"], "Not assigned")
@@ -115,19 +118,33 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         AttackLogConfirmation.objects.filter(pk=confirmation.pk).update(confirmed_at=aware(2026, 10, 20))
         details, grids = self.report(self.case_1, *self.range())
         self.assertEqual((details["Sessions"], details["Attacks"]), (4, 2))
-        self.assertEqual(details["Normal attacks"], "1 (50%); 1 logged without the milder question")
-        self.assertEqual(details["Milder attacks (≥ 10 s)"], "1 (50%)")
-        self.assertEqual(details["Short attacks (< 10 s)"], "0 (0%)")
+        self.assertNotIn("ilder", f"{details}{grids}")
         self.assertEqual(details["Average attack duration"], "2 h (range 1 h – 3 h)")
         self.assertEqual(details["Average severity"], "5.5 / 10")
         self.assertEqual(details["With medication"], "1 (50%)")
         self.assertEqual(details["Current: last"], "12345.67 µA")
         self.assertEqual(details["Current: min / max"], "1.5 µA / 12345.67 µA")
         monthly_headers, monthly = grids[0]
-        self.assertEqual(monthly_headers[2:6], ["Attacks", "Normal", "Milder", "Short"])
-        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, 0, 1, 0, "4449.06", "1.5", "12345.67", "3 h", "7.0"])
-        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, 1, 0, 0, "—", "—", "—", "1 h", "4.0"])
+        self.assertEqual(monthly_headers[1:4], ["Sessions", "Attacks", "Avg current (µA)"])  # migraine: no types
+        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, "4449.06", "1.5", "12345.67", "3 h", "7.0"])
+        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, "—", "—", "—", "1 h", "4.0"])
         self.assertEqual(grids[1][1][0][0], "2026-09-26 – 10-02")
+
+    def test_attacks_by_seizure_type(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
+        for hh, code in ((8, "typical_absence"), (9, "typical_absence"), (10, "generalized_tc"), (11, "myoclonic_tc")):
+            log_attack(self.case_1, aware(2026, 10, 12, hh), code)
+        with mock.patch.object(pdf_export._Report, "type_list", autospec=True) as type_list:
+            _, grids = self.report(self.case_1, *self.range())
+        _, types, counts, total = type_list.call_args.args
+        self.assertEqual([t.label for t in types], [
+            "Generalized tonic clonic seizure", "Typical absence seizure", "Unclassified", "Removed type",
+        ])
+        self.assertEqual((counts, total), ([1, 2, 2, 1], 6))
+        headers, monthly = grids[0]
+        self.assertEqual(headers[2:7], ["Attacks", "Type 1", "Type 2", "Unclassified", "Removed type"])
+        self.assertEqual(monthly[0][:7], ["Oct 2026", 3, 5, 1, 2, 1, 1])
+        self.report(self.case_1, *self.range())  # and with the real list
 
     def test_confirmed_days(self):
         first, last = self.range()
@@ -167,11 +184,11 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         )
         self.assertTrue(build_case_pdf_bytes(self.case_1).startswith(b"%PDF-"))
 
-    def test_milder_attack_only_data_does_not_need_sessions(self):
+    def test_no_data(self):
         AttackEvent.objects.filter(case=self.case_1).delete()
         self.case_1.sessions.all().delete()
         details, _ = self.report(self.case_1)
-        self.assertEqual((details["Normal attacks"], details["Current: last"]), ("0", "—"))
+        self.assertEqual((details["Attacks"], details["Current: last"]), (0, "—"))
 
 
 class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
@@ -189,7 +206,7 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
 
         def spy_cell(pdf, x, y, width, day, sessions, counts, in_range):
             cells[months[-1][1].replace(day=day)] = (
-                [s.stimulation_current for s in sessions], counts, in_range,
+                [s.stimulation_current for s in sessions], [(t.color_name, n) for t, n in counts], in_range,
             )
             real_cell(pdf, x, y, width, day, sessions, counts, in_range)
 
@@ -199,21 +216,19 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         return months, cells
 
     def test_cells(self):
-        for seconds, milder in ((60, False), (60, None), (9, True), (10, True)):
-            AttackEvent.objects.create(
-                case=self.case_1, occurred_at=aware(2026, 10, 7), duration_seconds=seconds, is_milder=milder,
-                took_medication=False,
-            )
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
+        for code in ("typical_absence", None, "typical_absence", "generalized_tc", "myoclonic_tc"):
+            log_attack(self.case_1, aware(2026, 10, 7), code)
         months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
         self.assertEqual([start for _, start in months], [date(2026, 10, 1), date(2026, 11, 1)])
         self.assertEqual(months[0][0], months[1][0])  # two months on one page
         self.assertEqual(len(cells), 31 + 30)
-        self.assertEqual(cells[date(2026, 10, 4)], ([], [0, 0, 0], False))
-        self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [0, 0, 0], True))
-        self.assertEqual(cells[date(2026, 10, 6)], ([], [0, 1, 0], True))
-        self.assertEqual(cells[date(2026, 10, 7)], ([], [2, 1, 1], True))
-        self.assertEqual(cells[date(2026, 11, 3)], ([None], [0, 0, 0], True))
-        self.assertEqual(cells[date(2026, 11, 11)], ([], [0, 0, 0], False))
+        self.assertEqual(cells[date(2026, 10, 4)], ([], [], False))
+        self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [], True))
+        self.assertEqual(cells[date(2026, 10, 6)], ([], [("Grey", 1)], True))
+        self.assertEqual(cells[date(2026, 10, 7)], ([], [("Black", 1), ("Red", 2), ("Grey", 2)], True))
+        self.assertEqual(cells[date(2026, 11, 3)], ([None], [], True))
+        self.assertEqual(cells[date(2026, 11, 11)], ([], [], False))
 
     def test_days_are_baghdad_days(self):
         # 23:30 on 31 October in Baghdad is still 31 October, 00:30 is the 1st
@@ -223,8 +238,8 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
                 took_medication=False,
             )
         _, cells = self.calendar(self.case_1, date(2026, 10, 1), date(2026, 11, 30))
-        self.assertEqual(cells[date(2026, 10, 31)][1], [1, 0, 0])
-        self.assertEqual(cells[date(2026, 11, 1)][1], [1, 0, 0])
+        self.assertEqual(cells[date(2026, 10, 31)][1], [("Grey", 1)])
+        self.assertEqual(cells[date(2026, 11, 1)][1], [("Grey", 1)])
 
     def test_weeks_start_on_saturday(self):
         self.assertEqual(leading_blanks(date(2026, 8, 1)), 0)  # a Saturday
@@ -234,8 +249,8 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
     def test_two_months_always_fit_on_a_page(self):
         starts = [date(2020 + i // 12, i % 12 + 1, 1) for i in range(12 * 28)]
         tallest = max(month_height(a) + month_height(b) for a, b in zip(starts, starts[1:]))
-        # First page: 33 mm of page header and section title, 11 mm of legend
-        self.assertLessEqual(33 + tallest + 11 + pdf_export._MONTH_GAP, 297 - 18)
+        # First page: 33 mm of page header and section title, 31 mm (six lines) of legend
+        self.assertLessEqual(33 + tallest + 31 + pdf_export._MONTH_GAP, 297 - 18)
 
     def test_long_values_shrink_to_fit(self):
         pdf = pdf_export._Report("t", "g")
@@ -252,19 +267,21 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
         pdf_export._calendar_section(
             pdf, list(self.case_1.sessions.all()), list(self.case_1.attack_events.all()),
-            date(2026, 10, 5), date(2026, 11, 10),
+            AttackTypes(self.case_1), date(2026, 10, 5), date(2026, 11, 10),
         )
         self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
 
-    def test_calendar_colors_match_the_app(self):
-        theme = (settings.BASE_DIR / "lib/core/theme/app_theme.dart").read_text(encoding="utf-8")
-        calendar = (settings.BASE_DIR / "lib/core/widgets/session_calendar.dart").read_text(encoding="utf-8")
-        accent = bytes.fromhex(re.search(r"Color patient = Color\(0xFF(\w{6})\)", theme).group(1))
-        alpha = float(re.search(r"swatch\(widget\.accent\.withValues\(alpha: ([\d.]+)\)", calendar).group(1))
-        on_white = tuple(round(alpha * c + (1 - alpha) * 255) for c in accent)
-        self.assertEqual(pdf_export._SESSION_FILL, on_white)
+    def test_legend_and_two_months_fit_with_the_longest_names(self):
+        longest = sorted(SeizureType, key=lambda t: len(t.label))[-5:]
+        make_epilepsy(self.case_1, *longest)
+        for code in (*longest, "myoclonic_tc", None):
+            log_attack(self.case_1, aware(2026, 10, 7, 12), code)
+        months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
+        self.assertEqual(len(cells[date(2026, 10, 7)][1]), 6)
+        self.assertEqual(months[0][0], months[1][0])
 
     def test_endpoint_with_18_months_of_daily_data(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
         first = date(2025, 5, 1)
         days = [first + timedelta(days=i) for i in range(549)]  # to 31 October 2026
         TreatmentSession.objects.bulk_create(
@@ -276,8 +293,8 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         AttackEvent.objects.bulk_create(
             AttackEvent(
                 case=self.case_1, occurred_at=aware(d.year, d.month, d.day, 12), duration_seconds=seconds,
-                is_milder=milder, took_medication=False,
-            ) for d in days for seconds, milder in ((60, False), (60, True), (5, False))
+                seizure_type=code, took_medication=False,
+            ) for d in days for seconds, code in ((60, "generalized_tc"), (60, "typical_absence"), (5, None))
         )
         client = self.client_for(self.doctor_a)
         started = time.perf_counter()

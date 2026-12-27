@@ -2,7 +2,7 @@
 
     python manage.py seed_local_test          (run again = back to the start)
 
-Creates an epilepsy patient with a few weeks of history (four ranked seizure
+Creates an epilepsy patient with a few weeks of history (four seizure
 types, no session yesterday), a second one with three types, a migraine
 patient, their doctor, a regular engineer, a manager engineer and a Django
 admin user. Only the test_* accounts
@@ -64,7 +64,8 @@ ACCOUNTS = (
 LATE_DAYS = {5, 14}
 SKIPPED_DAYS = {0, 1, 4, 9, 10, 17, 23, 30}
 
-# Most severe first: black, red, yellow, blue (cases/attack_types.py)
+# Colors that do not follow each other: no yellow (cases/attack_types.py)
+TYPE_COLORS = ("black", "red", "blue", "green")
 SEVERE, IMPAIRED, PRESERVED, MYOCLONIC = SEIZURE_TYPES = (
     SeizureType.FOCAL_TO_BILATERAL_TC,
     SeizureType.FOCAL_IMPAIRED,
@@ -189,7 +190,7 @@ class Command(BaseCommand):
             patient=users["test_patient"], doctor=users["test_doctor"], device=device,
             age=29, gender=Gender.MALE,
             diagnosis_type=DiagnosisType.EPILEPSY, disease_type=EpilepsyType.FOCAL,
-            seizure_types=list(SEIZURE_TYPES),
+            seizure_type_colors=[{"code": t, "color": c} for t, c in zip(SEIZURE_TYPES, TYPE_COLORS)],
             monthly_episode_count=12, episode_duration_minutes=2,
             symptoms="نوبات بؤرية مع شرود وحركات لا إرادية باليد اليمنى، وأحياناً فقدان وعي قصير.",
             current_medications="Carbamazepine 200 mg ثلاث مرات يومياً",
@@ -247,8 +248,10 @@ class Command(BaseCommand):
         three_types = self._create_small_case(
             users["test_patient3"], first_device, THREE_TYPES_ATTACKS, "seizure_type",
             age=17, gender=Gender.MALE, diagnosis_type=DiagnosisType.EPILEPSY, disease_type=EpilepsyType.GENERALIZED,
-            seizure_types=[
-                SeizureType.GENERALIZED_TC, SeizureType.FOCAL_IMPAIRED, SeizureType.TYPICAL_ABSENCE,
+            seizure_type_colors=[  # the third type is mild: green, not yellow
+                {"code": SeizureType.GENERALIZED_TC, "color": "black"},
+                {"code": SeizureType.FOCAL_IMPAIRED, "color": "red"},
+                {"code": SeizureType.TYPICAL_ABSENCE, "color": "green"},
             ],
             episode_duration_minutes=1, symptoms="نوبات توترية رمعية، وشرود قصير متكرر.",
             current_medications="Valproate 500 mg twice daily", initial_evaluation="EEG: generalized discharges.",

@@ -41,14 +41,14 @@ class _FakeAttackRepository extends AttackRepository {
 }
 
 CaseModel _case(DiagnosisType diagnosis,
-        {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment, List<SeizureType> types = const []}) =>
+        {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment, Map<SeizureType, SeverityColor> types = const {}}) =>
     CaseModel(
       id: 7,
       patientId: 1,
       patientName: 'p',
       deviceSetupParameters: const {},
       diagnosisType: diagnosis,
-      seizureTypes: types,
+      seizureColors: types,
       status: status,
       initialEvaluation: '',
       treatmentPlan: '',
@@ -199,7 +199,12 @@ void main() {
   });
 
   group('attack type by color', () {
-    const types = [SeizureType.focalToBilateralTc, SeizureType.focalImpaired, SeizureType.typicalAbsence];
+    // Not in the order of severity, and no yellow or blue
+    const types = {
+      SeizureType.typicalAbsence: SeverityColor.green,
+      SeizureType.focalToBilateralTc: SeverityColor.black,
+      SeizureType.focalImpaired: SeverityColor.red,
+    };
     final next = find.widgetWithText(FilledButton, 'التالي');
 
     Future<void> fillForm(WidgetTester tester) async {
@@ -213,18 +218,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('one circle per type by severity, no type names, one must be chosen', (tester) async {
+    testWidgets('only the assigned colors, by severity, no type names, one must be chosen', (tester) async {
       await _openDialog(tester, _case(DiagnosisType.epilepsy, types: types));
       expect(find.text(_question), findsOneWidget);
       final circles = tester.widgetList<AttackColorCircle>(find.byType(AttackColorCircle)).toList();
-      expect(circles.map((c) => c.color), [SeverityColor.black, SeverityColor.red, SeverityColor.yellow]);
+      expect(circles.map((c) => c.color), [SeverityColor.black, SeverityColor.red, SeverityColor.green]);
       expect(circles.every((c) => c.size >= 60), isTrue);
-      for (final t in types) {
+      for (final t in types.keys) {
         expect(find.textContaining(t.label), findsNothing);
       }
       expect(tester.widget<FilledButton>(next).onPressed, isNull);
 
-      for (final color in [SeverityColor.black, SeverityColor.yellow]) {
+      for (final color in [SeverityColor.black, SeverityColor.green]) {
         await tester.tap(find.byKey(ValueKey(color)));
         await tester.pump();
         expect(find.byIcon(Icons.check_rounded), findsOneWidget);
@@ -247,7 +252,7 @@ void main() {
       await tester.pumpAndSettle();
       await _tapText(tester, 'تغيير');
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey(SeverityColor.red)));
+      await tester.tap(find.byKey(const ValueKey(SeverityColor.green)));
       await tester.pump();
       await tester.tap(next);
       await tester.pumpAndSettle();
@@ -257,7 +262,7 @@ void main() {
       expect(find.textContaining('offline'), findsOneWidget);
       await _tapText(tester, 'حفظ');
       await tester.pumpAndSettle();
-      expect(repo.logged.single.toJson()['seizure_type'], 'focal_impaired');
+      expect(repo.logged.single.toJson()['seizure_type'], 'typical_absence');
 
       await _tapText(tester, 'تسجيل نوبة أخرى');
       await tester.pumpAndSettle();

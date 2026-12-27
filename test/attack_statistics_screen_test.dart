@@ -1,6 +1,7 @@
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_stats.dart';
+import 'package:axon/core/attacks/severity_color.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/core/widgets/attack_type_badge.dart';
 import 'package:axon/core/widgets/sessions_vs_attacks_chart.dart';
@@ -47,7 +48,7 @@ final _epilepsy = CaseModel(
   treatmentPlan: '',
   createdAt: _daysAgo(150),
   updatedAt: _now,
-  seizureTypes: const [SeizureType.generalizedTc, SeizureType.typicalAbsence],
+  seizureColors: const {SeizureType.generalizedTc: SeverityColor.black, SeizureType.typicalAbsence: SeverityColor.green},
 );
 
 final _sessions = [
@@ -225,12 +226,12 @@ void main() {
     final badges = tester.widgetList<AttackTypeRow>(find.byType(AttackTypeRow));
     expect([
       for (final r in badges)
-        (r.type.rankText, r.type.label, [for (final t in r.trailing) ((t as SizedBox).child as Text).data].join('/')),
+        (r.type.colorLabel, r.type.label, [for (final t in r.trailing) ((t as SizedBox).child as Text).data].join('/')),
     ], [
-      ('1', 'Generalized tonic clonic seizure', '0/5'),
-      ('2', 'Typical absence seizure', '3/0'),
-      ('–', 'Unclassified', '4/0'),
-      ('–', 'Removed type', '1/0'),
+      ('Black', 'Generalized tonic clonic seizure', '0/5'),
+      ('Green', 'Typical absence seizure', '3/0'),
+      ('Grey', 'Unclassified', '4/0'),
+      ('Grey', 'Removed type', '1/0'),
     ]);
     expect(find.text('8'), findsOneWidget); // totals
     expect(find.text('5'), findsNWidgets(2));
@@ -245,8 +246,8 @@ void main() {
       AttackStatisticsScreen(caseModel: _epilepsy, sessionsProvider: _testSessionsProvider),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Attacks by seizure type (1 = most severe)'), findsOneWidget);
-    expect(find.text('0 (0%)'), findsNWidgets(2)); // both ranked types
+    expect(find.text('Attacks by seizure type (most severe first)'), findsOneWidget);
+    expect(find.text('0 (0%)'), findsNWidgets(2)); // both types of the case
     expect(find.text('2 (100%)'), findsOneWidget); // unclassified
   });
 

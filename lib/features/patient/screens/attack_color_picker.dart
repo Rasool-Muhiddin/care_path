@@ -2,14 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../../../core/attacks/attack_type.dart';
 
-/// The patient's choice of attack type: one large circle per type the doctor
-/// ranked, most severe first. Only colors, never the names of the types.
+/// The patient's choice of attack type: one large circle per color the doctor
+/// assigned, most severe first. Only colors, never the names of the types.
 class AttackColorPicker extends StatelessWidget {
-  const AttackColorPicker({super.key, required this.count, required this.selected, required this.onSelected});
+  const AttackColorPicker({super.key, required this.colors, required this.selected, required this.onSelected});
 
-  final int count;
-  final int? selected;
-  final ValueChanged<int> onSelected;
+  final List<SeverityColor> colors;
+  final SeverityColor? selected;
+  final ValueChanged<SeverityColor> onSelected;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -18,28 +18,28 @@ class AttackColorPicker extends StatelessWidget {
           spacing: 14,
           runSpacing: 14,
           children: [
-            for (final (i, color) in SeverityColor.values.take(count).indexed)
+            for (final color in colors)
               Semantics(
                 button: true,
-                selected: selected == i,
+                selected: selected == color,
                 label: color.arabicLabel,
                 excludeSemantics: true,
-                onTap: () => onSelected(i),
+                onTap: () => onSelected(color),
                 child: GestureDetector(
                   key: ValueKey(color),
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => onSelected(i),
+                  onTap: () => onSelected(color),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      AttackColorCircle(color, size: 68, selected: selected == i),
+                      AttackColorCircle(color, size: 68, selected: selected == color),
                       const SizedBox(height: 4),
                       Text(
                         color.arabicLabel,
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 14,
-                          fontWeight: selected == i ? FontWeight.w800 : FontWeight.w400,
+                          fontWeight: selected == color ? FontWeight.w800 : FontWeight.w400,
                         ),
                       ),
                     ],

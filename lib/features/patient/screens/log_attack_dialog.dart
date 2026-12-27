@@ -65,9 +65,11 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
 
   /// Epilepsy with types set by the doctor: the color is chosen first.
   /// Without types there is no such step and the attack has no type.
-  late final List<SeizureType> _types =
-      _isMigraine ? const [] : widget.myCase.seizureTypes.take(maxSeizureTypes).toList();
-  int? _color; // index in _types
+  late final Map<SeverityColor, SeizureType> _types = {
+    if (!_isMigraine)
+      for (final MapEntry(key: type, value: color) in bySeverity(widget.myCase.seizureColors).entries) color: type,
+  };
+  SeverityColor? _color;
   late bool _choosingColor;
   String? _error;
   int _loggedCount = 0;
@@ -179,7 +181,7 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
               durationSeconds: _durationSeconds!,
               severity: _isMigraine ? _severity : null,
               tookMedication: _tookMedication!,
-              seizureType: _color == null ? null : _types[_color!].apiValue,
+              seizureType: _types[_color]?.apiValue,
             ),
           );
       ref.invalidate(caseAttacksProvider(widget.myCase.id));
@@ -223,9 +225,9 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
       title: 'ما نوع النوبة التي تريد تسجيلها؟',
       content: SingleChildScrollView(
         child: AttackColorPicker(
-          count: _types.length,
+          colors: _types.keys.toList(),
           selected: _color,
-          onSelected: (i) => setState(() => _color = i),
+          onSelected: (color) => setState(() => _color = color),
         ),
       ),
       actions: [
@@ -260,7 +262,7 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
                 children: [
                   const Flexible(child: Text('نوع النوبة:', style: AppText.tileTitle)),
                   const SizedBox(width: 10),
-                  AttackColorCircle(SeverityColor.values[color], size: 30),
+                  AttackColorCircle(color, size: 30),
                   const Spacer(),
                   TextButton(
                     onPressed: _isSaving ? null : () => setState(() => _choosingColor = true),

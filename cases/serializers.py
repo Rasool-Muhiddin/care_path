@@ -8,7 +8,7 @@ from accounts.models import UserRole
 from devices.models import engineers_of_device
 from devices.serializers import engineer_fields
 
-from .attack_types import MAX_SEIZURE_TYPES, ranked_codes
+from .attack_types import COLOR_KEYS, MAX_SEIZURE_TYPES, assign_colors, by_severity, case_type_codes
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
     ATTACK_FUTURE_TOLERANCE,
@@ -21,9 +21,18 @@ from .models import (
     CaseVisit,
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
+    NOT_EPILEPSY,
     SeizureType,
     TOO_MANY_SEIZURE_TYPES,
+    seizure_type_colors_error,
 )
+
+
+class SeizureTypeColorSerializer(serializers.Serializer):
+    """One seizure type of a case and the color the doctor gave it."""
+
+    code = serializers.ChoiceField(choices=SeizureType.choices)
+    color = serializers.ChoiceField(choices=COLOR_KEYS)
 
 
 class CaseSerializer(serializers.ModelSerializer):
@@ -46,19 +55,19 @@ class CaseSerializer(serializers.ModelSerializer):
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
     completed_sessions_count = serializers.SerializerMethodField()
     remaining_sessions_count = serializers.SerializerMethodField()
-    # Epilepsy only, optional, ordered from the most to the least severe.
-    # Unknown codes are rejected by ChoiceField; duplicates, the maximum and
-    # the diagnosis rule in validate_seizure_types / validate.
+    # Epilepsy only, optional: [{"code", "color"}], most severe color first.
+    # The other rules (no type or color twice, ...) are in validate().
+    seizure_type_colors = serializers.ListField(child=SeizureTypeColorSerializer(), allow_empty=True, required=False)
+    # Without the colors, for app versions up to 0.1.16. Reading: the codes,
+    # most severe first. Writing: types the case already has keep their color
+    # and new ones get the first free color (assign_colors); the order sent has
+    # no meaning any more. Ignored when seizure_type_colors is sent too.
     seizure_types = serializers.ListField(
         child=serializers.ChoiceField(choices=SeizureType.choices),
         allow_empty=True, required=False,
     )
     # Display labels, same order (labels live only in SeizureType)
     seizure_type_labels = serializers.SerializerMethodField()
-    # Sent as true by apps where the doctor orders the types. App versions up
-    # to 0.1.15 re-send the list in the fixed SeizureType order with every
-    # edit of a case, which must not undo a ranking (_keep_ranking).
-    seizure_types_ranked = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = Case
@@ -79,9 +88,9 @@ class CaseSerializer(serializers.ModelSerializer):
             "gender",
             "diagnosis_type",
             "disease_type",
+            "seizure_type_colors",
             "seizure_types",
             "seizure_type_labels",
-            "seizure_types_ranked",
             "status",
             "monthly_episode_count",
             "episode_duration_minutes",
@@ -108,7 +117,12 @@ class CaseSerializer(serializers.ModelSerializer):
 
     def get_seizure_type_labels(self, obj):
         labels = dict(SeizureType.choices)
-        return [labels.get(code, code) for code in obj.seizure_types or []]
+        return [labels.get(item["code"], item["code"]) for item in by_severity(obj.seizure_type_colors)]
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        data["seizure_types"] = [item["code"] for item in by_severity(obj.seizure_type_colors)]
+        return data
 
     def validate_gender(self, value):
         # "" and null both mean "not recorded": stored as NULL only
@@ -120,12 +134,6 @@ class CaseSerializer(serializers.ModelSerializer):
         if len(value) > MAX_SEIZURE_TYPES:
             raise serializers.ValidationError(TOO_MANY_SEIZURE_TYPES)
         return value
-
-    def _keep_ranking(self, sent):
-        """[sent] by an app without ranking, in the case's stored order; types
-        that are new to the case come last."""
-        stored = self.instance.seizure_types or []
-        return [c for c in stored if c in sent] + [c for c in sent if c not in stored]
 
     def get_responsible_engineer_names(self, obj):
         return engineer_fields(engineers_of_device(obj.device))["responsible_engineer_names"]
@@ -169,10 +177,6 @@ class CaseSerializer(serializers.ModelSerializer):
         """
         request = self.context.get("request")
         user = getattr(request, "user", None)
-
-        ranked = attrs.pop("seizure_types_ranked", False)
-        if self.instance is not None and "seizure_types" in attrs and not ranked:
-            attrs["seizure_types"] = self._keep_ranking(attrs["seizure_types"])
 
         if self.instance is not None and "patient" in attrs:
             if attrs["patient"] != self.instance.patient:
@@ -225,17 +229,22 @@ class CaseSerializer(serializers.ModelSerializer):
                     {"device": "هذا الجهاز مرتبط بحالة نشطة أخرى (جهاز واحد لكل مريض)."}
                 )
 
-        # 6. seizure_types: epilepsy only. Sent non-empty for another diagnosis
+        # 6. Seizure types: epilepsy only. Sent non-empty for another diagnosis
         #    = error. Changing the diagnosis away from epilepsy without sending
-        #    the field (e.g. an older app) clears the stored list.
+        #    them clears the stored ones.
+        codes = attrs.pop("seizure_types", None)
         diagnosis = attrs.get("diagnosis_type", getattr(self.instance, "diagnosis_type", None))
         if diagnosis != DiagnosisType.EPILEPSY:
-            if attrs.get("seizure_types"):
-                raise serializers.ValidationError(
-                    {"seizure_types": "Seizure types can only be set for epilepsy cases."}
-                )
-            if self.instance is not None and self.instance.seizure_types:
-                attrs["seizure_types"] = []
+            if codes:
+                raise serializers.ValidationError({"seizure_types": NOT_EPILEPSY})
+            attrs.setdefault("seizure_type_colors", [])
+        elif codes is not None and "seizure_type_colors" not in attrs:
+            attrs["seizure_type_colors"] = assign_colors(codes, getattr(self.instance, "seizure_type_colors", None))
+        if "seizure_type_colors" in attrs:
+            attrs["seizure_type_colors"] = [dict(item) for item in attrs["seizure_type_colors"]]
+            problem = seizure_type_colors_error(attrs["seizure_type_colors"], diagnosis)
+            if problem:
+                raise serializers.ValidationError({"seizure_type_colors": problem})
 
         disease_type = attrs.get("disease_type")
         if disease_type:
@@ -327,7 +336,7 @@ class AttackEventSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"severity": "الشدة تُسجَّل لنوبات الشقيقة فقط."})
 
         attrs["seizure_type"] = attrs.get("seizure_type") or None
-        if attrs["seizure_type"] and attrs["seizure_type"] not in ranked_codes(case):
+        if attrs["seizure_type"] and attrs["seizure_type"] not in case_type_codes(case):
             raise serializers.ValidationError({"seizure_type": (
                 "لون النوبة لم يعد ضمن الألوان التي حددها طبيبك. أغلق هذه النافذة وسجّل النوبة من جديد."
             )})

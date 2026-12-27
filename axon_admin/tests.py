@@ -118,10 +118,10 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
     def test_seizure_type_of_an_attack(self):
         case = self.attack.case
         Case.objects.filter(pk=case.pk).update(
-            diagnosis_type="epilepsy", seizure_types=["generalized_tc", "typical_absence"],
+            diagnosis_type="epilepsy", seizure_type_colors=[{"code": "typical_absence", "color": "green"}],
         )
         AttackEvent.objects.filter(pk=self.attack.pk).update(seizure_type="typical_absence")
-        self.assertContains(self.client.get(changelist(AttackEvent) + "?seizure_type__exact=typical_absence"), "2. Red")
+        self.assertContains(self.client.get(changelist(AttackEvent) + "?seizure_type__exact=typical_absence"), ">Green<")
         self.assertContains(self.client.get(change(self.attack)), 'name="seizure_type"')
 
     def test_add_pages_load(self):
@@ -178,7 +178,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         data = {
             "patient": case.patient_id, "doctor": case.doctor_id or "", "device": case.device_id or "",
             "status": case.status, "diagnosis_type": case.diagnosis_type, "disease_type": case.disease_type,
-            "seizure_types": "[]", "monthly_episode_count": "", "episode_duration_minutes": "",
+            "monthly_episode_count": "", "episode_duration_minutes": "",
             "symptoms": "", "current_medications": "", "total_sessions_planned": "",
             "initial_evaluation": "", "treatment_plan": "", "device_setup_parameters": "{}",
         }
@@ -235,6 +235,31 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual((self.case_1.age, self.case_1.gender), (42, "male"))
         found = self.client.get(changelist(Case) + "?gender__exact=male").context["cl"].queryset
         self.assertEqual([c.pk for c in found], [self.case_1.pk])
+
+    def test_seizure_types_and_colors(self):
+        page = self.client.get(change(self.case_1))
+        for color in ("black", "red", "yellow", "blue", "green"):
+            self.assertContains(page, f'name="seizure_type_colors_{color}"')
+        epilepsy = {"diagnosis_type": "epilepsy", "disease_type": "focal"}
+        AttackEvent.objects.filter(case=self.case_1).delete()  # migraine attacks have a severity
+
+        def post(**types):
+            types = {f"seizure_type_colors_{color}": code for color, code in types.items()}
+            return self.client.post(change(self.case_1), self.form_data(self.case_1, **epilepsy, **types))
+
+        self.assertEqual(post(green="typical_absence", black="generalized_tc").status_code, 302)
+        self.case_1.refresh_from_db()
+        self.assertEqual(self.case_1.seizure_type_colors, [
+            {"code": "generalized_tc", "color": "black"}, {"code": "typical_absence", "color": "green"},
+        ])
+        self.assertEqual(self.case_1.seizure_types, ["generalized_tc", "typical_absence"])
+        self.assertContains(self.client.get(change(self.case_1)), '<option value="typical_absence" selected>', count=1)
+
+        self.assertContains(post(green="typical_absence", red="typical_absence"), "selected only once")
+        self.assertIn("seizure_type_colors", post(red="made_up").context["adminform"].form.errors)
+        epilepsy = {}
+        self.case_1.diagnosis_type = "migraine"
+        self.assertContains(post(red="typical_absence"), "only be set for epilepsy")
 
     def test_device_of_another_active_case_is_a_form_error(self):
         response = self.client.post(change(self.case_1), self.form_data(self.case_1, device=self.device_2.pk))

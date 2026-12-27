@@ -50,8 +50,8 @@ class DailyCurrentSeries {
     for (final a in attacks) {
       (typesOfDay[baghdadDayOf(a.occurredAt)] ??= []).add(types.of(a));
     }
-    // Grey ones after every rank; equal ones side by side
-    String order(AttackType t) => '${t.rank ?? 9}${t.label}';
+    // Most severe first, grey ones last; equal ones side by side
+    String order(AttackType t) => '${t.severityColor?.index ?? 9}${t.label}';
     return DailyCurrentSeries._([
       for (var d = start; d.isBefore(end); d = d.add(const Duration(days: 1)))
         CurrentDay(

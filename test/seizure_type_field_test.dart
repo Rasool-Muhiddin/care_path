@@ -1,4 +1,4 @@
-import 'package:axon/core/widgets/attack_type_badge.dart';
+import 'package:axon/core/attacks/severity_color.dart';
 import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/doctor/widgets/seizure_type_field.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const tc = SeizureType.generalizedTc, absence = SeizureType.typicalAbsence, focal = SeizureType.focalPreserved;
 
-  Future<List<SeizureType> Function()> pump(WidgetTester tester, List<SeizureType> initial) async {
+  Future<Map<SeizureType, SeverityColor?> Function()> pump(
+      WidgetTester tester, Map<SeizureType, SeverityColor?> initial) async {
     tester.view.physicalSize = const Size(360, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -24,28 +25,39 @@ void main() {
     return () => types;
   }
 
-  List<String> ranks(WidgetTester tester) =>
-      [for (final r in tester.widgetList<AttackTypeRow>(find.byType(AttackTypeRow))) '${r.type.rankText} ${r.type.label}'];
+  Finder dot(SeizureType t, SeverityColor c) => find.byKey(ValueKey((t, c)));
 
-  testWidgets('the arrows change the order, numbers and colors follow', (tester) async {
-    final types = await pump(tester, [focal, tc, absence]);
-    final up = find.byTooltip('More severe'), down = find.byTooltip('Less severe');
-    await tester.tap(up.at(1));
+  testWidgets('a used color is disabled; the chosen one can be freed and given to another type', (tester) async {
+    final types = await pump(tester, {tc: SeverityColor.black, absence: null});
+    expect(find.byIcon(Icons.arrow_upward), findsNothing);
+    expect(chosenSeizureColors(types()), isNull);
+    expect(find.text('Choose a color'), findsOneWidget);
+    Finder usedIn(SeizureType t, SeverityColor c) =>
+        find.descendant(of: dot(t, c), matching: find.byIcon(Icons.close_rounded));
+    expect(usedIn(absence, SeverityColor.black), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+
+    await tester.tap(dot(absence, SeverityColor.black)); // used: nothing happens
     await tester.pump();
-    expect(types(), [tc, focal, absence]);
-    expect(ranks(tester), ['1 ${tc.label}', '2 ${focal.label}', '3 ${absence.label}']);
-    await tester.tap(down.at(1));
+    expect(types(), {tc: SeverityColor.black, absence: null});
+
+    await tester.tap(dot(absence, SeverityColor.green));
     await tester.pump();
-    expect(types(), [tc, absence, focal]);
-    // The ends cannot be moved further
-    await tester.tap(up.first);
-    await tester.tap(down.last);
+    expect(chosenSeizureColors(types()), {tc: SeverityColor.black, absence: SeverityColor.green});
+    expect(find.text('Choose a color'), findsNothing);
+    expect(usedIn(tc, SeverityColor.green), findsOneWidget);
+
+    await tester.tap(dot(tc, SeverityColor.black)); // free it again
     await tester.pump();
-    expect(types(), [tc, absence, focal]);
+    expect(types(), {tc: null, absence: SeverityColor.green});
+    await tester.tap(dot(absence, SeverityColor.black));
+    await tester.pump();
+    expect(types(), {tc: null, absence: SeverityColor.black});
+    expect(types().keys, [tc, absence]); // the rows stay in place
   });
 
-  testWidgets('selecting keeps the ranking and adds new types last, at most five', (tester) async {
-    final types = await pump(tester, [tc, focal]);
+  testWidgets('selecting types keeps the colors, new ones have none yet, at most five', (tester) async {
+    final types = await pump(tester, {tc: SeverityColor.red, focal: SeverityColor.green});
     await tester.tap(find.text('Change types'));
     await tester.pumpAndSettle();
     expect(find.text('2 of 5'), findsOneWidget);
@@ -68,6 +80,12 @@ void main() {
     expect(find.text('5 of 5'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    expect(types(), [tc, focal, SeizureType.myoclonicTc, SeizureType.focalImpaired, SeizureType.absenceToTc]);
+    expect(types(), {
+      tc: SeverityColor.red,
+      focal: SeverityColor.green,
+      SeizureType.myoclonicTc: null,
+      SeizureType.focalImpaired: null,
+      SeizureType.absenceToTc: null,
+    });
   });
 }

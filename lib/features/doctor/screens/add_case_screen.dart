@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/attacks/severity_color.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
@@ -132,7 +133,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   DeviceModel? _selectedDevice;
   DiagnosisType _selectedDiagnosis = DiagnosisType.migraine;
   String _selectedDiseaseType = diseaseTypeChoicesFor(DiagnosisType.migraine).first.$1;
-  List<SeizureType> _seizureTypes = const [];
+  Map<SeizureType, SeverityColor?> _seizureTypes = const {};
   _DurationUnit _durationUnit = _DurationUnit.minutes;
   bool _isSubmitting = false;
 
@@ -165,6 +166,11 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
       return;
     }
     if (!formValid) return;
+    // Migraine: _seizureTypes is empty
+    if (chosenSeizureColors(_seizureTypes) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(seizureColorMissing)));
+      return;
+    }
 
     final authState = ref.read(authStateProvider);
     if (authState is! AuthAuthenticated) return;
@@ -187,7 +193,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               gender: _selectedGender!,
               diagnosisType: _selectedDiagnosis,
               diseaseType: _selectedDiseaseType,
-              seizureTypes: _selectedDiagnosis == DiagnosisType.epilepsy ? _seizureTypes : const [],
+              seizureColors: _selectedDiagnosis == DiagnosisType.epilepsy ? chosenSeizureColors(_seizureTypes)! : const {},
               monthlyEpisodeCount: int.tryParse(_monthlyEpisodeCountController.text.trim()),
               episodeDurationMinutes: episodeDurationMinutes,
               symptoms: _symptomsController.text.trim(),
@@ -395,7 +401,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                         // option whenever the diagnosis changes.
                         _selectedDiseaseType = diseaseTypeChoicesFor(value).first.$1;
                         // Seizure types are epilepsy-only: drop them on migraine
-                        if (value != DiagnosisType.epilepsy) _seizureTypes = const [];
+                        if (value != DiagnosisType.epilepsy) _seizureTypes = const {};
                       });
                     },
                   ),

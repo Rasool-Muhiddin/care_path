@@ -396,7 +396,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                       return AttackList(
                         attacks: sorted,
                         strings: AttackListStrings.ar,
-                        types: loadedCase.seizureTypes.isEmpty ? null : AttackTypes.of(loadedCase),
+                        types: loadedCase.seizureColors.isEmpty ? null : AttackTypes.of(loadedCase),
                         initialLimit: 5,
                         canDelete: (a) =>
                             DateTime.now().difference(a.createdAt) < const Duration(hours: 24),

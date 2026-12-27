@@ -15,6 +15,7 @@ from treatments.models import TreatmentSession
 
 from .export import build_case_workbook, export_filename
 from .models import AttackEvent, Case, CaseStatus, DiagnosisType
+from .test_attack_types import colors
 
 
 def export_url(case, query=""):
@@ -69,9 +70,10 @@ class ExportFixtureMixin(CareWorldMixin):
 
 
 def make_epilepsy(case, *seizure_types):
-    """[case] as an epilepsy case with these types, most severe first."""
+    """[case] as an epilepsy case with these types: black, red, green, ..."""
     Case.objects.filter(pk=case.pk).update(
-        diagnosis_type="epilepsy", disease_type="focal", seizure_types=list(seizure_types),
+        diagnosis_type="epilepsy", disease_type="focal", 
+        seizure_type_colors=colors(**dict(zip(("black", "red", "green", "blue", "yellow"), seizure_types))),
     )
     AttackEvent.objects.filter(case=case).update(severity=None)
     case.refresh_from_db()
@@ -197,13 +199,15 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual((values["Age"], values["Gender"]), (0, "Female"))
 
     def test_epilepsy_seizure_type_labels(self):
-        Case.objects.filter(pk=self.orphan_case.pk).update(seizure_types=["focal_impaired", "generalized_tc"])
+        Case.objects.filter(pk=self.orphan_case.pk).update(
+            seizure_type_colors=colors(green="focal_impaired", black="generalized_tc"),
+        )
         self.orphan_case.refresh_from_db()
         ws = build_case_workbook(self.orphan_case)["Patient & Case"]
         values = {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
         self.assertEqual(
-            values["Seizure types (1 = most severe)"],
-            "1. Focal with impaired consciousness (Black)\n2. Generalized tonic clonic seizure (Red)",
+            values["Seizure types (most severe first)"],
+            "Black: Generalized tonic clonic seizure\nGreen: Focal with impaired consciousness",
         )
         # No severity column for epilepsy
         self.assertNotIn("Severity (1–10)", [c.value for c in build_case_workbook(self.orphan_case)["Attacks"][1]])
@@ -222,23 +226,22 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(self.column(ws, "Severity (1–10)"), [7, 4])
         self.assertEqual(self.column(ws, "Duration (min)"), [180, 60])
 
-    def test_seizure_type_rank_and_color(self):
+    def test_seizure_type_and_color(self):
         make_epilepsy(self.case_1, "generalized_tc", "typical_absence", "focal_impaired")
         AttackEvent.objects.filter(pk=self.attack_on_time.pk).update(seizure_type="focal_impaired")
         log_attack(self.case_1, aware(2026, 11, 5), "generalized_tc")
         log_attack(self.case_1, aware(2026, 11, 6), "generalized_tonic")  # not a type of the case any more
         ws = self.workbook()["Attacks"]
-        self.assertEqual([c.value for c in ws[1]][:5],
-                         ["Date & time", "Seizure type", "Rank", "Color", "Approximate time"])
+        self.assertEqual([c.value for c in ws[1]][:4],
+                         ["Date & time", "Seizure type", "Color", "Approximate time"])
         self.assertEqual(self.column(ws, "Seizure type"), [
             "Focal with impaired consciousness", "Unclassified", "Generalized tonic clonic seizure", "Removed type",
         ])
-        self.assertEqual(self.column(ws, "Rank"), [3, None, 1, None])
-        self.assertEqual(self.column(ws, "Color"), ["Yellow", "Grey", "Black", "Grey"])
-        self.assertEqual([ws[f"D{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 4, 5)],
-                         ["FDD835", "8B95A5", "111111", "8B95A5"])
-        self.assertEqual((ws["C2"].number_format, ws["F2"].number_format, ws["G2"].number_format, ws["J2"].number_format),
-                         ("0", "0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
+        self.assertEqual(self.column(ws, "Color"), ["Green", "Grey", "Black", "Grey"])
+        self.assertEqual([ws[f"C{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 4, 5)],
+                         ["22C55E", "8B95A5", "111111", "8B95A5"])
+        self.assertEqual((ws["E2"].number_format, ws["F2"].number_format, ws["I2"].number_format),
+                         ("0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
 
     def test_session_logged_a_day_late(self):
         TreatmentSession.objects.filter(pk=self.case_1.sessions.last().pk).update(logged_late=True)

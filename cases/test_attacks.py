@@ -9,6 +9,7 @@ from rest_framework.test import APITestCase
 from config.testing import CareWorldMixin, results
 
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus
+from .test_attack_types import colors
 
 ATTACKS = "/api/attack-events/"
 CONFIRMATIONS = "/api/attack-log-confirmations/"
@@ -134,7 +135,7 @@ class SeizureTypeOfAttackTests(AttackEventTestBase):
     def setUp(self):
         super().setUp()
         self.epilepsy_case.refresh_from_db()  # created_at
-        self.epilepsy_case.seizure_types = self.TYPES
+        self.epilepsy_case.seizure_type_colors = colors(**dict(zip(("black", "red", "green"), self.TYPES)))
         self.epilepsy_case.save()
 
     def log(self, **extra):
@@ -184,7 +185,7 @@ class SeizureTypeOfAttackTests(AttackEventTestBase):
     def test_admin_rules(self):
         event = self.stored(self.log(seizure_type="focal_impaired"))
         event.full_clean()
-        self.epilepsy_case.seizure_types = ["generalized_tc"]
+        self.epilepsy_case.seizure_type_colors = colors(black="generalized_tc")
         self.epilepsy_case.save()
         event.refresh_from_db()
         event.full_clean()  # its type was removed from the case: still valid

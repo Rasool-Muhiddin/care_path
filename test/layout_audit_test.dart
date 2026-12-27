@@ -50,6 +50,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/layout_audit.dart';
+import 'support/seizure_colors.dart';
 
 // ---------------------------------------------------------------- fixtures
 
@@ -77,7 +78,7 @@ CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreat
       deviceSetupParameters: const {},
       diagnosisType: diagnosis,
       diseaseType: diagnosis == DiagnosisType.migraine ? 'with_aura' : 'combined',
-      seizureTypes: diagnosis == DiagnosisType.migraine ? const [] : _longTypes,
+      seizureColors: diagnosis == DiagnosisType.migraine ? const {} : inColorOrder(_longTypes),
       status: status,
       monthlyEpisodeCount: 12,
       episodeDurationMinutes: 300,
@@ -372,7 +373,7 @@ void main() {
         CaseDetailsScreen(caseModel: epilepsy), epilepsyData));
     testWidgets('attack statistics — five seizure types', (t) => _audit(t, 'attack statistics epilepsy',
         AttackStatisticsScreen(caseModel: epilepsy, sessionsProvider: doctor.caseSessionsProvider(7)), epilepsyData));
-    testWidgets('edit case sheet — ranking', (t) => _audit(t, 'edit case ranking',
+    testWidgets('edit case sheet — colors', (t) => _audit(t, 'edit case colors',
         CaseDetailsScreen(caseModel: epilepsy), epilepsyData,
         interact: (t) async {
           await t.tap(find.byTooltip('Edit case'));

@@ -12,6 +12,7 @@ from treatments.models import TreatmentSession
 
 from .models import AttackEvent, Case, CaseStatus, SeizureType
 from .serializers import CaseSerializer
+from .test_attack_types import colors
 
 CASES = "/api/cases/"
 
@@ -560,114 +561,134 @@ class CaseSearchTests(CareWorldMixin, APITestCase):
 
 
 class SeizureTypeTests(CareWorldMixin, APITestCase):
-    """Case.seizure_types: epilepsy only, allowed codes, no duplicates, at most
-    5, optional, in the doctor's order (most severe first)."""
+    """Case.seizure_type_colors: epilepsy only, allowed codes and colors, none
+    of them twice, optional; most severe color first."""
+
+    THREE = colors(black="generalized_tc", red="focal_impaired", green="typical_absence")
 
     def create(self, **fields):
         payload = {"patient": self.patient_4.pk, "diagnosis_type": "epilepsy", **fields}
         return self.client_for(self.doctor_a).post(CASES, payload, format="json")
 
-    def test_create_epilepsy_case_with_several_types(self):
-        response = self.create(seizure_types=["typical_absence", "focal_preserved", "unclassified"])
+    def created(self, **fields):
+        response = self.create(**fields)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        # Stored in the order sent, labels in the same order
-        self.assertEqual(response.data["seizure_types"], ["typical_absence", "focal_preserved", "unclassified"])
-        self.assertEqual(
-            response.data["seizure_type_labels"],
-            ["Typical absence seizure", "Focal with preserved consciousness", "Unclassified"],
-        )
-        self.assertNotIn("seizure_types_ranked", response.data)
+        return Case.objects.get(pk=response.data["id"])
 
-    FIVE = ["generalized_tc", "focal_impaired", "typical_absence", "focal_preserved", "generalized_atonic"]
+    def patch(self, case, **fields):
+        return self.client_for(self.doctor_a).patch(case_url(case), fields, format="json")
 
-    def test_at_most_five(self):
-        self.assertEqual(self.create(seizure_types=self.FIVE).data["seizure_types"], self.FIVE)
-        response = self.create(seizure_types=[*self.FIVE, "unclassified"])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("at most 5", str(response.data["seizure_types"]))
+    def assert_rejected(self, response, field):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertIn(field, response.data)
 
-    def patch_types(self, case, types, **extra):
-        response = self.client_for(self.doctor_a).patch(
-            case_url(case), {"seizure_types": types, **extra}, format="json"
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        return response.data["seizure_types"]
+    def test_create_returns_them_by_severity(self):
+        response = self.create(seizure_type_colors=self.THREE[::-1])
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["seizure_type_colors"], self.THREE)
+        # The same order without the colors, for older apps
+        self.assertEqual(response.data["seizure_types"], ["generalized_tc", "focal_impaired", "typical_absence"])
+        self.assertEqual(response.data["seizure_type_labels"], [
+            "Generalized tonic clonic seizure", "Focal with impaired consciousness", "Typical absence seizure",
+        ])
+        case = Case.objects.get(pk=response.data["id"])
+        self.assertEqual((case.seizure_type_colors, case.seizure_types), (self.THREE, response.data["seizure_types"]))
 
-    def test_reorder(self):
-        case = Case.objects.get(pk=self.create(seizure_types=self.FIVE).data["id"])
-        self.assertEqual(self.patch_types(case, self.FIVE[::-1], seizure_types_ranked=True), self.FIVE[::-1])
-
-    def test_an_older_app_does_not_undo_the_ranking(self):
-        case = Case.objects.get(pk=self.create(seizure_types=self.FIVE).data["id"])
-        in_list_order = [c for c in SeizureType.values if c in self.FIVE]
-        self.assertNotEqual(in_list_order, self.FIVE)
-        self.assertEqual(self.patch_types(case, in_list_order, treatment_plan="x"), self.FIVE)
-        # It can still remove types and add new ones, which come last
-        self.assertEqual(
-            self.patch_types(case, ["focal_preserved", "generalized_tc", "generalized_tonic"]),
-            ["generalized_tc", "focal_preserved", "generalized_tonic"],
-        )
+    def test_edit_the_colors(self):
+        case = self.created(seizure_type_colors=self.THREE)
+        new = colors(red="typical_absence", blue="generalized_tc")
+        response = self.patch(case, seizure_type_colors=new)
+        self.assertEqual((response.status_code, response.data["seizure_type_colors"]), (200, new))
+        case.refresh_from_db()
+        self.assertEqual((case.seizure_type_colors, case.seizure_types), (new, ["typical_absence", "generalized_tc"]))
+        # Other edits leave them alone; [] removes them
+        self.assertEqual(self.patch(case, treatment_plan="x").data["seizure_type_colors"], new)
+        self.assertEqual(self.patch(case, seizure_type_colors=[]).data["seizure_type_colors"], [])
 
     def test_optional(self):
-        response = self.create()
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(response.data["seizure_types"], [])
+        self.assertEqual(self.created().seizure_type_colors, [])
 
-    def test_unknown_code_rejected(self):
-        response = self.create(seizure_types=["focal_preserved", "made_up"])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("seizure_types", response.data)
+    def test_five_types_one_per_color(self):
+        five = colors(black="generalized_tc", red="focal_impaired", yellow="typical_absence", blue="focal_preserved",
+                      green="generalized_atonic")
+        case = self.created(seizure_type_colors=five)
+        self.assertEqual(case.seizure_type_colors, five)
+        self.assert_rejected(
+            self.patch(case, seizure_type_colors=[*five, {"code": "unclassified", "color": "red"}]), "seizure_type_colors",
+        )
 
-    def test_duplicates_rejected(self):
-        response = self.create(seizure_types=["generalized_tc", "generalized_tc"])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("seizure_types", response.data)
+    def test_invalid(self):
+        for bad in (
+            colors(black="made_up"),
+            colors(purple="generalized_tc"),
+            colors(black="generalized_tc", red="generalized_tc"),  # type twice
+            [*colors(black="generalized_tc"), *colors(black="focal_impaired")],  # color twice
+            [{"code": "generalized_tc"}],
+            [{"code": "generalized_tc", "color": None}],
+            ["generalized_tc"],
+            "generalized_tc",
+        ):
+            with self.subTest(bad):
+                self.assert_rejected(self.create(seizure_type_colors=bad), "seizure_type_colors")
 
-    def test_rejected_for_migraine(self):
-        response = self.create(diagnosis_type="migraine", seizure_types=["generalized_tc"])
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("seizure_types", response.data)
+    def test_epilepsy_only(self):
+        self.assert_rejected(
+            self.create(diagnosis_type="migraine", seizure_type_colors=self.THREE), "seizure_type_colors",
+        )
+        self.assert_rejected(self.patch(self.case_1, seizure_type_colors=self.THREE), "seizure_type_colors")
+        self.assert_rejected(self.create(diagnosis_type="migraine", seizure_types=["generalized_tc"]), "seizure_types")
         self.assertEqual(self.create(diagnosis_type="migraine", seizure_types=[]).status_code, 201)
 
-    def test_edit_on_epilepsy_case(self):
-        case = Case.objects.get(pk=self.create().data["id"])
-        response = self.client_for(self.doctor_a).patch(
-            case_url(case), {"seizure_types": ["generalized_tonic"]}, format="json"
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+    def test_switching_to_migraine_clears_them(self):
+        case = self.created(seizure_type_colors=self.THREE)
+        self.assertEqual(self.patch(case, diagnosis_type="migraine").status_code, 200)
         case.refresh_from_db()
-        self.assertEqual(case.seizure_types, ["generalized_tonic"])
-
-    def test_patch_on_migraine_case_rejected(self):
-        response = self.client_for(self.doctor_a).patch(
-            case_url(self.case_1), {"seizure_types": ["generalized_tonic"]}, format="json"
-        )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_switching_to_migraine_clears_types(self):
-        case = Case.objects.get(pk=self.create(seizure_types=["generalized_tc"]).data["id"])
-        response = self.client_for(self.doctor_a).patch(
-            case_url(case), {"diagnosis_type": "migraine"}, format="json"
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        case.refresh_from_db()
-        self.assertEqual(case.seizure_types, [])
+        self.assertEqual((case.seizure_type_colors, case.seizure_types), ([], []))
 
     def test_engineer_reads_them(self):
-        case = Case.objects.get(pk=self.create(seizure_types=["generalized_atonic"]).data["id"])
-        response = self.client_for(self.engineer).get(case_url(case))
-        self.assertEqual(response.data["seizure_types"], ["generalized_atonic"])
+        case = self.created(seizure_type_colors=self.THREE)
+        self.assertEqual(self.client_for(self.engineer).get(case_url(case)).data["seizure_type_colors"], self.THREE)
+
+    # --- App versions up to 0.1.16 send only a list of codes ---
+
+    def test_older_app_creates_a_case(self):
+        case = self.created(seizure_types=["typical_absence", "generalized_tc"], seizure_types_ranked=True)
+        self.assertEqual(case.seizure_type_colors, colors(black="typical_absence", red="generalized_tc"))
+
+    def test_older_app_edits_a_case(self):
+        case = self.created(seizure_type_colors=self.THREE)
+
+        def send(*codes, **extra):
+            response = self.patch(case, seizure_types=list(codes), treatment_plan="x", **extra)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return response.data["seizure_type_colors"]
+
+        # Unchanged or in another order: the colors stay
+        self.assertEqual(send("typical_absence", "focal_impaired", "generalized_tc"), self.THREE)
+        self.assertEqual(send("typical_absence", "generalized_tc", "focal_impaired", seizure_types_ranked=True), self.THREE)
+        # New types: the first free color
+        self.assertEqual(
+            send("generalized_tc", "focal_impaired", "typical_absence", "generalized_tonic"),
+            colors(black="generalized_tc", red="focal_impaired", yellow="generalized_tonic", green="typical_absence"),
+        )
+        self.assertEqual(send("typical_absence"), colors(green="typical_absence"))
+        self.assertEqual(send(), [])
+
+    def test_older_app_errors(self):
+        five = ["generalized_tc", "focal_impaired", "typical_absence", "focal_preserved", "generalized_atonic"]
+        for bad in (["made_up"], ["generalized_tc", "generalized_tc"], [*five, "unclassified"]):
+            self.assert_rejected(self.create(seizure_types=bad), "seizure_types")
 
     def test_model_clean_for_admin(self):
         from django.core.exceptions import ValidationError
 
-        self.case_1.seizure_types = ["generalized_tc"]  # case_1 is migraine
+        self.case_1.seizure_type_colors = self.THREE  # case_1 is migraine
         with self.assertRaises(ValidationError):
             self.case_1.clean()
         self.case_1.diagnosis_type = "epilepsy"
         self.case_1.clean()
-        for bad in (["nope"], [*self.FIVE, "unclassified"]):
-            self.case_1.seizure_types = bad
+        for bad in (["nope"], colors(black="nope"), colors(black="unclassified", red="unclassified")):
+            self.case_1.seizure_type_colors = bad
             with self.assertRaises(ValidationError):
                 self.case_1.clean()
 

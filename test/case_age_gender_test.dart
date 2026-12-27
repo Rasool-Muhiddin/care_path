@@ -1,3 +1,4 @@
+import 'package:axon/core/attacks/severity_color.dart';
 import 'package:axon/core/auth/auth_state.dart';
 import 'package:axon/core/auth/user_model.dart';
 import 'package:axon/core/network/api_client.dart';
@@ -6,9 +7,11 @@ import 'package:axon/features/doctor/data/doctor_repository.dart';
 import 'package:axon/features/doctor/doctor_providers.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:axon/features/doctor/models/patient_model.dart';
+import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/doctor/screens/add_case_screen.dart';
 import 'package:axon/features/doctor/screens/edit_case_sheet.dart';
 import 'package:axon/features/doctor/widgets/age_gender_fields.dart';
+import 'package:axon/features/doctor/widgets/seizure_type_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,5 +177,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.updated.single['age'], 35);
     expect(repository.updated.single['gender'], 'female');
+  });
+
+  Finder dot(SeizureType t, SeverityColor c) => find.byKey(ValueKey((t, c)));
+
+  testWidgets('Edit Case: every seizure type needs a color before saving', (tester) async {
+    final repository = await _pump(tester, _editOpener(CaseModel.fromJson(_json({
+      'diagnosis_type': 'epilepsy',
+      'seizure_type_colors': [
+        {'code': 'generalized_tc', 'color': 'black'},
+        {'code': 'typical_absence', 'color': 'yellow'},
+      ],
+    }))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(dot(SeizureType.typicalAbsence, SeverityColor.yellow)); // freed
+    await tap(find.text('Save Changes'));
+    expect(repository.updated, isEmpty);
+    expect(find.text(seizureColorMissing), findsOneWidget);
+
+    await tap(dot(SeizureType.typicalAbsence, SeverityColor.green));
+    await tap(find.text('Save Changes'));
+    expect(repository.updated.single['seizure_type_colors'], [
+      {'code': 'generalized_tc', 'color': 'black'},
+      {'code': 'typical_absence', 'color': 'green'},
+    ]);
+  });
+
+  testWidgets('New Case: every seizure type needs a color before saving', (tester) async {
+    final repository = await _pump(tester, const AddCaseScreen());
+    await _choose(tester, find.byType(DropdownButtonFormField<PatientModel>), 'Sara Ali');
+    await tester.enterText(_ageInput, '34');
+    await _choose(tester, find.byType(GenderField), 'Female');
+    await _choose(tester, find.byType(DropdownButtonFormField<DiagnosisType>), 'Epilepsy');
+    await _choose(tester, find.text('Select seizure types (optional)'), SeizureType.focalPreserved.label);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await _saveCase(tester);
+    expect(repository.created, isEmpty);
+    expect(find.text(seizureColorMissing), findsOneWidget);
+
+    final green = dot(SeizureType.focalPreserved, SeverityColor.green);
+    await tester.scrollUntilVisible(green, -300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(green);
+    await tester.pumpAndSettle();
+    await _saveCase(tester);
+    expect(repository.created.single['seizure_type_colors'], [
+      {'code': 'focal_preserved', 'color': 'green'},
+    ]);
   });
 }

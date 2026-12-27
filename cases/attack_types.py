@@ -1,19 +1,19 @@
-"""Seizure types ranked by severity and their colors: the only definition in
-the backend.
+"""Seizure types and their colors: the only definition in the backend.
 
-The doctor orders the seizure types of an epilepsy case from the most severe
-to the least severe (Case.seizure_types, at most MAX_SEIZURE_TYPES). The rank
-gives the color: 1 = black ... 5 = green. The patient picks a color when
-logging an attack and the attack stores the type's code
-(AttackEvent.seizure_type), never the color: re-ranking a case therefore also
-recolors its earlier attacks.
+The doctor gives each seizure type of an epilepsy case its own color
+(Case.seizure_type_colors, at most one type per color). The colors have a fixed
+severity: black = most severe ... green = least severe, so a patient whose
+third type is mild can have black, red and green. Every list of types is in
+that order. The patient picks a color when logging an attack and the attack
+stores the type's code (AttackEvent.seizure_type), never the color: changing a
+type's color therefore also recolors its earlier attacks.
 
 Attacks without a type are "Unclassified", attacks whose type the doctor has
 since removed from the case are "Removed type"; both are grey. Migraine cases
 have no types at all.
 
-The app has the same rules in lib/core/attacks/attack_type.dart. Both are
-tested against cases/testdata/seizure_colors.json.
+The app has the same rules in lib/core/attacks/. Both are tested against
+cases/testdata/seizure_colors.json.
 """
 
 from collections import Counter
@@ -35,47 +35,69 @@ class SeverityColor(Enum):
         self.color = color
         self.text_color = text_color
 
+    @property
+    def key(self) -> str:
+        """As stored and in the API: "black" ... "green"."""
+        return self.name.lower()
 
-RANK_COLORS = tuple(SeverityColor)
-MAX_SEIZURE_TYPES = len(RANK_COLORS)
+
+COLOR_KEYS = tuple(c.key for c in SeverityColor)  # most severe first
+MAX_SEIZURE_TYPES = len(COLOR_KEYS)  # one type per color
 
 GREY_LABEL, GREY, GREY_TEXT = "Grey", "8B95A5", "111827"
 UNCLASSIFIED_LABEL = "Unclassified"
-# Used when the doctor ranked the seizure type that is itself called "Unclassified"
+# Used when the doctor selected the seizure type that is itself called "Unclassified"
 UNCLASSIFIED_LABEL_LONG = "Unclassified (no type recorded)"
 REMOVED_LABEL = "Removed type"
 
 
 @dataclass(frozen=True)
 class AttackType:
-    """What an attack is shown as. rank: 1 = most severe, None = grey."""
+    """What an attack is shown as. severity: 1 = black, the most severe, ...
+    5 = green; None = grey."""
 
     label: str
-    rank: int | None
+    severity: int | None
     color_name: str
     color: str
     text_color: str
 
 
-def ranked_codes(case) -> list[str]:
+def by_severity(type_colors) -> list[dict]:
+    """Case.seizure_type_colors, most severe color first."""
+    return sorted(type_colors or [], key=lambda item: COLOR_KEYS.index(item["color"]))
+
+
+def assign_colors(codes, current) -> list[dict]:
+    """Colors for a list of codes sent without colors (app versions up to
+    0.1.16): types already in [current] keep their color, each new type gets
+    the first free color, most severe first."""
+    kept = {item["code"]: item["color"] for item in current or [] if item["code"] in codes}
+    free = iter(key for key in COLOR_KEYS if key not in kept.values())
+    return by_severity([{"code": code, "color": kept.get(code) or next(free)} for code in codes])
+
+
+def case_type_codes(case) -> list[str]:
     """The seizure type codes a patient of [case] can choose, most severe first."""
-    return list(case.seizure_types or [])[:MAX_SEIZURE_TYPES] if case.diagnosis_type == "epilepsy" else []
+    return [i["code"] for i in by_severity(case.seizure_type_colors)] if case.diagnosis_type == "epilepsy" else []
 
 
 class AttackTypes:
-    """The attack types of one case, from its current ranking."""
+    """The attack types of one case, with their current colors."""
 
     def __init__(self, case):
         from .models import SeizureType
 
         labels = dict(SeizureType.choices)
         self.has_types = case.diagnosis_type == "epilepsy"
-        self._by_code = {
-            code: AttackType(labels.get(code, code), rank, color.label, color.color, color.text_color)
-            for rank, (code, color) in enumerate(zip(ranked_codes(case), RANK_COLORS), start=1)
-        }
-        self.ranked = list(self._by_code.values())
-        taken = UNCLASSIFIED_LABEL in (t.label for t in self.ranked)
+        self._by_code = {}
+        for item in by_severity(case.seizure_type_colors) if self.has_types else []:
+            code, color = item["code"], SeverityColor[item["color"].upper()]
+            self._by_code[code] = AttackType(
+                labels.get(code, code), COLOR_KEYS.index(color.key) + 1, color.label, color.color, color.text_color,
+            )
+        self.assigned = list(self._by_code.values())
+        taken = UNCLASSIFIED_LABEL in (t.label for t in self.assigned)
         self.unclassified = AttackType(
             UNCLASSIFIED_LABEL_LONG if taken else UNCLASSIFIED_LABEL, None, GREY_LABEL, GREY, GREY_TEXT,
         )
@@ -87,20 +109,20 @@ class AttackTypes:
         return self._by_code.get(attack.seizure_type, self.removed)
 
     def shown_for(self, attacks) -> list[AttackType]:
-        """The types a table or legend lists: the ranked ones, "Unclassified",
+        """The types a table or legend lists: the case's types, "Unclassified",
         and "Removed type" only when one of [attacks] has it. [] for migraine."""
         if not self.has_types:
             return []
-        shown = [*self.ranked, self.unclassified]
+        shown = [*self.assigned, self.unclassified]
         if any(self.of(a) == self.removed for a in attacks):
             shown.append(self.removed)
         return shown
 
     def day_counts(self, attacks) -> list[tuple[AttackType, int]]:
-        """A calendar day: (type, count) of the types that occurred, by rank,
-        then one grey count of all attacks without a current type."""
-        counts = Counter(t if t.rank else self.unclassified for t in map(self.of, attacks))
-        return [(t, counts[t]) for t in (*self.ranked, self.unclassified) if counts[t]]
+        """A calendar day: (type, count) of the types that occurred, by
+        severity, then one grey count of all attacks without a current type."""
+        counts = Counter(t if t.severity else self.unclassified for t in map(self.of, attacks))
+        return [(t, counts[t]) for t in (*self.assigned, self.unclassified) if counts[t]]
 
     def counts(self, attacks, shown) -> list[int]:
         """How many of [attacks] are of each type in [shown]."""

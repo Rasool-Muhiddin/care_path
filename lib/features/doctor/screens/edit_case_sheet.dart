@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/attacks/severity_color.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
@@ -95,7 +96,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   late CaseStatus _status;
   late Gender? _gender;
   late final TextEditingController _ageController;
-  late List<SeizureType> _seizureTypes;
+  late Map<SeizureType, SeverityColor?> _seizureTypes;
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
   late final TextEditingController _totalSessionsController;
@@ -109,7 +110,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     _status = widget.caseModel.status;
     _gender = widget.caseModel.gender;
     _ageController = TextEditingController(text: widget.caseModel.age?.toString() ?? '');
-    _seizureTypes = widget.caseModel.seizureTypes;
+    _seizureTypes = widget.caseModel.seizureColors;
     _treatmentPlanController = TextEditingController(text: widget.caseModel.treatmentPlan);
     _initialEvaluationController = TextEditingController(text: widget.caseModel.initialEvaluation);
     _totalSessionsController =
@@ -140,6 +141,10 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
       setState(() => _error = 'Please correct the fields marked in red.');
       return;
     }
+    if (chosenSeizureColors(_seizureTypes) == null) {
+      setState(() => _error = seizureColorMissing);
+      return;
+    }
     setState(() {
       _isSaving = true;
       _error = null;
@@ -155,7 +160,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               initialEvaluation: _initialEvaluationController.text.trim(),
               totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
               // Epilepsy only; not sent for migraine
-              seizureTypes: _isEpilepsy ? _seizureTypes : null,
+              seizureColors: _isEpilepsy ? chosenSeizureColors(_seizureTypes) : null,
             ),
           );
       if (mounted) Navigator.of(context).pop(updated);

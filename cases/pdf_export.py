@@ -341,18 +341,16 @@ class _Report(FPDF):
             left += (badge + gap) * scale
 
     def type_list(self, types, counts, total):
-        """One line per type: badge with its rank, color and name, and how many
+        """One line per type: its color and name, and how many
         of the [total] attacks are of it."""
         for attack_type, count in zip(types, counts):
             if self.will_page_break(6):
                 self.add_page()
             x, y = self.l_margin, self.get_y()
-            rank = str(attack_type.rank or "–")
             self.type_box(attack_type, x + 1, y + 0.7, 6, 4.4)
-            self.fitted_text(x + 1, y + 0.7, 6, 4.4, rank, 9, "B", bytes.fromhex(attack_type.text_color))
             self.set_xy(x + 9, y)
             self.text_style(9.5)
-            name = f"{attack_type.color_name}: {attack_type.label}" if attack_type.rank else attack_type.label
+            name = f"{attack_type.color_name}: {attack_type.label}" if attack_type.severity else attack_type.label
             self.cell(self.epw - 9 - 28, 5.8, name)
             self.text_style(9.5, "B")
             self.cell(28, 5.8, _share(count, total), align="R", new_x="LMARGIN", new_y="NEXT")
@@ -412,11 +410,11 @@ class _Report(FPDF):
 
         # The grey ones share one count in the grid
         grey = " / ".join(t.label if i == 0 else t.label.lower() for i, t in enumerate(
-            t for t in shown if t.rank is None
+            t for t in shown if t.severity is None
         ))
         items = [
             (fill_swatch(_SESSION_FILL), "Session day"),
-            *((type_swatch(t), t.label) for t in types.ranked),
+            *((type_swatch(t), t.label) for t in types.assigned),
             (type_swatch(types.unclassified), grey or "Attacks"),
             (None, "Small bottom number: stimulation current in µA (— = not recorded)"),
         ]
@@ -526,8 +524,8 @@ def _details_section(pdf, case):
         (f"{diagnosis} type", case.get_disease_type_display() if case.disease_type else ""),
     ]
     if case.diagnosis_type == DiagnosisType.EPILEPSY:
-        rows.append(("Seizure types (1 = most severe)", "\n".join(
-            f"{t.rank}. {t.label} ({t.color_name})" for t in AttackTypes(case).ranked
+        rows.append(("Seizure types (most severe first)", "\n".join(
+            f"{t.color_name}: {t.label}" for t in AttackTypes(case).assigned
         )))
     minutes = case.episode_duration_minutes
     rows += [
@@ -618,12 +616,12 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last):
     pdf.details(rows)
 
     if shown:
-        pdf.subsection("Attacks by seizure type", "Ranked by the doctor, 1 = most severe")
+        pdf.subsection("Attacks by seizure type", "Colors chosen by the doctor, most severe first")
         pdf.type_list(shown, types.counts(attacks, shown), len(attacks))
 
-    # A column per type is headed by its rank in its color, as in the list above;
+    # A column per type is headed by its color, as in the list above;
     # the names are too long. The columns with figures get the width.
-    type_titles = [f"Type {t.rank}" if t.rank else t.label.split(" (")[0] for t in shown]
+    type_titles = [t.color_name if t.severity else t.label.split(" (")[0] for t in shown]
     type_styles = {
         title: FontFace(emphasis="BOLD", color=f"#{t.text_color}", fill_color=f"#{t.color}")
         for title, t in zip(type_titles, shown)
@@ -632,7 +630,7 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last):
     def table(rows, first_title, first_width, label):
         headers = [first_title, "Sessions", "Attacks", *type_titles, "Avg current (µA)", "Min current (µA)",
                    "Max current (µA)", "Avg attack duration"]
-        widths = [first_width, 18, 16, *(11 if t.rank else 22 for t in shown), 19, 19, 19, 22]
+        widths = [first_width, 18, 16, *(11 if t.severity else 22 for t in shown), 19, 19, 19, 22]
         if is_migraine:
             headers.append("Avg severity (1–10)")
             widths.append(18)

@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../attacks/attack_type.dart';
 
-/// A number on the color of an attack type: a count in a calendar cell, the
-/// rank in a list, or nothing ('') as a legend swatch. The light outline keeps
+/// The color of an attack type with a count (calendar cell), or without text
+/// ('') as the swatch of a list or legend. The light outline keeps
 /// black visible on the dark background.
 class AttackTypeBadge extends StatelessWidget {
   const AttackTypeBadge(this.type, this.text, {super.key, this.fontSize = 12, this.minWidth = 0, this.compact = false});
@@ -34,7 +34,7 @@ class AttackTypeBadge extends StatelessWidget {
       );
 }
 
-/// "[1] Focal with impaired consciousness": rank badge and full name, which
+/// "[red] Focal with impaired consciousness": swatch and full name, which
 /// wraps. [trailing]: e.g. a count.
 class AttackTypeRow extends StatelessWidget {
   const AttackTypeRow(this.type, {super.key, required this.style, this.trailing = const [], this.subtitle});
@@ -48,7 +48,7 @@ class AttackTypeRow extends StatelessWidget {
   Widget build(BuildContext context) => Row(
         crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
-          AttackTypeBadge(type, type.rankText, minWidth: 22),
+          Semantics(label: type.colorLabel, child: AttackTypeBadge(type, '', minWidth: 22)),
           const SizedBox(width: 8),
           Expanded(
             child: Column(

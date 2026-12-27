@@ -2,21 +2,22 @@ import io
 import zipfile
 from datetime import timedelta
 
+from django import forms
 from django.contrib import admin, messages
 from django.db.models import Count, Exists, OuterRef
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.utils.text import Truncator
 
 from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMixin, confirm_action
 from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
-from .attack_types import AttackTypes
+from .attack_types import AttackTypes, SeverityColor
 from .export import build_case_workbook_bytes, export_filename
-from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter
+from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, SeizureType
 
 
 class SessionInline(admin.TabularInline):
@@ -75,8 +76,59 @@ class ActivityFilter(admin.SimpleListFilter):
         return queryset.filter(_recent=True)
 
 
+class SeizureTypeColorsWidget(forms.MultiWidget):
+    """One list of seizure types per color, most severe color first."""
+
+    def __init__(self):
+        choices = [("", "— not used —"), *SeizureType.choices]
+        super().__init__({c.key: forms.Select(choices=choices) for c in SeverityColor})
+
+    def decompress(self, value):
+        codes = {item["color"]: item["code"] for item in value or []}
+        return [codes.get(c.key, "") for c in SeverityColor]
+
+    def render(self, name, value, attrs=None, renderer=None):
+        # The stored value, or after a form error the codes as submitted
+        if not value or isinstance(value[0], dict):
+            value = self.decompress(value)
+        return format_html("<div>{}</div>", format_html_join("", (
+            '<p style="margin:0 0 6px"><label for="{0}" style="display:inline-block;width:70px;padding:2px 8px;'
+            'margin-right:8px;border-radius:4px;background:#{1};color:#{2}">{3}</label>{4}</p>'
+        ), (
+            (f"id_{name}_{c.key}", c.color, c.text_color, c.label,
+             widget.render(f"{name}_{c.key}", code, {"id": f"id_{name}_{c.key}"}, renderer))
+            for c, widget, code in zip(SeverityColor, self.widgets, value)
+        )))
+
+
+class SeizureTypeColorsField(forms.MultiValueField):
+    """Case.seizure_type_colors. A color cannot be used twice by design; the
+    other rules are in Case.clean()."""
+
+    def __init__(self, **kwargs):
+        choices = [("", ""), *SeizureType.choices]
+        super().__init__(
+            [forms.ChoiceField(choices=choices, required=False) for _ in SeverityColor],
+            widget=SeizureTypeColorsWidget(), required=False, **kwargs,
+        )
+
+    def compress(self, codes):
+        return [{"code": code, "color": c.key} for c, code in zip(SeverityColor, codes) if code]
+
+
+class CaseAdminForm(forms.ModelForm):
+    seizure_type_colors = SeizureTypeColorsField(
+        label="Seizure types and colors",
+        help_text=(
+            "Epilepsy only. Black is the most severe, green the least severe. The patient sees only the colors; "
+            "changing one also recolors the attacks already logged."
+        ),
+    )
+
+
 @admin.register(Case)
 class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
+    form = CaseAdminForm
     list_display = (
         "id", "patient_link", "age", "gender", "doctor", "diagnosis_type", "status", "device_link",
         "sessions", "attacks", "created_at",
@@ -97,7 +149,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("patient", "age", "gender", "doctor", "device", "status", "linked_info")}),
         ("Diagnosis", {"fields": (
-            "diagnosis_type", "disease_type", "seizure_types", "monthly_episode_count",
+            "diagnosis_type", "disease_type", "seizure_type_colors", "monthly_episode_count",
             "episode_duration_minutes", "symptoms", "current_medications",
         )}),
         ("Treatment", {"fields": (
@@ -226,7 +278,7 @@ class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         if not types.has_types:
             return "—"
         shown = types.of(obj)
-        text = f"{shown.rank}. {shown.color_name}" if shown.rank else shown.label
+        text = shown.color_name if shown.severity else shown.label
         return format_html(
             '<span style="background:#{};color:#{};padding:2px 8px;border-radius:6px;white-space:nowrap">{}</span>',
             shown.color, shown.text_color, text,

@@ -18,6 +18,7 @@ from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit, Seizure
 from .pdf_export import (
     build_case_pdf_bytes, directed, is_rtl, leading_blanks, month_height, month_weeks, split_for_rows,
 )
+from .test_attack_types import colors
 from .test_export import ExportFixtureMixin, aware, log_attack, make_epilepsy
 
 
@@ -103,11 +104,11 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         self.assertFalse(any("Seizure types" in label for label in details))
 
     def test_epilepsy_has_seizure_types_and_no_severity(self):
-        Case.objects.filter(pk=self.orphan_case.pk).update(seizure_types=["focal_impaired"])
+        Case.objects.filter(pk=self.orphan_case.pk).update(seizure_type_colors=colors(green="focal_impaired"))
         self.orphan_case.refresh_from_db()
         details, grids = self.report(self.orphan_case)
         self.assertEqual(
-            details["Seizure types (1 = most severe)"], "1. Focal with impaired consciousness (Black)",
+            details["Seizure types (most severe first)"], "Green: Focal with impaired consciousness",
         )
         self.assertNotIn("Average severity", details)
         self.assertFalse(any("severity" in h for h in grids[0][0]))
@@ -142,7 +143,7 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         ])
         self.assertEqual((counts, total), ([1, 2, 2, 1], 6))
         headers, monthly = grids[0]
-        self.assertEqual(headers[2:7], ["Attacks", "Type 1", "Type 2", "Unclassified", "Removed type"])
+        self.assertEqual(headers[2:7], ["Attacks", "Black", "Red", "Unclassified", "Removed type"])
         self.assertEqual(monthly[0][:7], ["Oct 2026", 3, 5, 1, 2, 1, 1])
         self.report(self.case_1, *self.range())  # and with the real list
 

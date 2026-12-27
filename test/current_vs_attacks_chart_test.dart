@@ -8,6 +8,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/seizure_colors.dart';
+
 final _end = DateTime.utc(2026, 4, 1); // days 2..31 March
 DateTime _march(int day, [int hour = 9]) => DateTime.utc(2026, 3, day, hour);
 
@@ -53,8 +55,8 @@ CurrentDayPainter _point(WidgetTester t, int marchDay) {
   return bar.dotData.getDotPainter(bar.spots[marchDay - 2], 0, bar, marchDay - 2) as CurrentDayPainter;
 }
 
-final _types = AttackTypes.ranked(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]);
-final _all = [..._types.ranked, _types.unclassified];
+final _types = AttackTypes.colored(inColorOrder(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]));
+final _all = [..._types.assigned, _types.unclassified];
 
 void main() {
   test('session points and the line look like no attack type', () {
@@ -84,7 +86,7 @@ void main() {
     expect(_point(t, 24).attacks, isEmpty);
     expect(_point(t, 25).attacks, _all);
     expect(_point(t, 26).hasCurrent, isFalse);
-    expect(_point(t, 26).attacks, [_types.ranked[1]]);
+    expect(_point(t, 26).attacks, [_types.assigned[1]]);
     expect(_point(t, 27).hasCurrent, isFalse);
     expect(_point(t, 27).attacks, isEmpty);
     // One axis, no bars

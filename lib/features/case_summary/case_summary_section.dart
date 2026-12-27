@@ -61,7 +61,7 @@ class CaseSummarySection extends StatelessWidget {
             _Row('Diagnosis', c.diagnosisType.label),
             _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
             if (c.diagnosisType == DiagnosisType.epilepsy)
-              if (AttackTypes.of(c).ranked case final types when types.isNotEmpty)
+              if (AttackTypes.of(c).assigned case final types when types.isNotEmpty)
                 _TypesRow(types)
               else
                 const _Row('Seizure types', '—'),
@@ -145,7 +145,7 @@ class _Part extends StatelessWidget {
   }
 }
 
-/// The seizure types in the doctor's order, each with its rank and color.
+/// The seizure types with the colors the doctor chose, most severe first.
 class _TypesRow extends StatelessWidget {
   const _TypesRow(this.types);
   final List<AttackType> types;
@@ -156,7 +156,7 @@ class _TypesRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Expanded(flex: 2, child: Text('Seizure types\n(1 = most severe)', style: _Txt.label)),
+            const Expanded(flex: 2, child: Text('Seizure types\n(most severe first)', style: _Txt.label)),
             const SizedBox(width: 10),
             Expanded(
               flex: 3,

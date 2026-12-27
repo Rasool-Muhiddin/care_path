@@ -401,7 +401,7 @@ class _TypesTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Attacks by seizure type (1 = most severe)', style: _Txt.label),
+            const Text('Attacks by seizure type (most severe first)', style: _Txt.label),
             for (final t in types.shownFor(stats.attacks))
               Padding(
                 padding: const EdgeInsets.only(top: 8),

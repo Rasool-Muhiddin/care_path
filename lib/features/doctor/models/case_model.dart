@@ -1,4 +1,5 @@
 import '../../../core/models/supervising_engineers.dart';
+import '../../../core/attacks/severity_color.dart';
 import 'seizure_type.dart';
 
 /// Diagnosis types — matches DiagnosisType in cases/models.py
@@ -114,9 +115,9 @@ class CaseModel {
   final DiagnosisType diagnosisType;
   final String? diseaseType;
 
-  /// Epilepsy only (empty for migraine and when not known yet), ranked by the
-  /// doctor: most severe first. The rank gives the color (AttackTypes).
-  final List<SeizureType> seizureTypes;
+  /// Epilepsy only (empty for migraine and when not known yet): each type with
+  /// the color the doctor gave it, most severe color first.
+  final Map<SeizureType, SeverityColor> seizureColors;
   final CaseStatus status;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
@@ -146,7 +147,7 @@ class CaseModel {
     this.gender,
     required this.diagnosisType,
     this.diseaseType,
-    this.seizureTypes = const [],
+    this.seizureColors = const {},
     required this.status,
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
@@ -181,7 +182,7 @@ class CaseModel {
       diseaseType: (json['disease_type'] as String?)?.isNotEmpty == true
           ? json['disease_type'] as String?
           : null,
-      seizureTypes: SeizureType.listFromJson(json['seizure_types']),
+      seizureColors: seizureColorsFromJson(json['seizure_type_colors']),
       status: CaseStatus.fromApiValue(json['status'] as String),
       monthlyEpisodeCount: json['monthly_episode_count'] as int?,
       episodeDurationMinutes: json['episode_duration_minutes'] as int?,
@@ -199,13 +200,6 @@ class CaseModel {
   }
 }
 
-/// The flag tells the server that the order is the doctor's ranking: older
-/// app versions send the list in a fixed order.
-Map<String, dynamic> _rankedTypes(List<SeizureType> types) => {
-      'seizure_types': types.map((t) => t.apiValue).toList(),
-      'seizure_types_ranked': true,
-    };
-
 /// Payload for creating a new case — fields sent via POST /api/cases/
 class NewCasePayload {
   final int patientId;
@@ -216,7 +210,7 @@ class NewCasePayload {
   final Gender gender;
   final DiagnosisType diagnosisType;
   final String? diseaseType;
-  final List<SeizureType> seizureTypes;
+  final Map<SeizureType, SeverityColor> seizureColors;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
   final String symptoms;
@@ -234,7 +228,7 @@ class NewCasePayload {
     required this.gender,
     required this.diagnosisType,
     this.diseaseType,
-    this.seizureTypes = const [],
+    this.seizureColors = const {},
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
     this.symptoms = '',
@@ -254,7 +248,7 @@ class NewCasePayload {
         'diagnosis_type': diagnosisType.apiValue,
         if (diseaseType != null) 'disease_type': diseaseType,
         // Epilepsy only (the server rejects seizure types for migraine)
-        if (diagnosisType == DiagnosisType.epilepsy) ..._rankedTypes(seizureTypes),
+        if (diagnosisType == DiagnosisType.epilepsy) 'seizure_type_colors': seizureColorsToJson(seizureColors),
         if (monthlyEpisodeCount != null) 'monthly_episode_count': monthlyEpisodeCount,
         if (episodeDurationMinutes != null) 'episode_duration_minutes': episodeDurationMinutes,
         'symptoms': symptoms,
@@ -278,7 +272,7 @@ class CaseUpdatePayload {
   final Gender? gender;
 
   /// null = not sent (the case isn't epilepsy)
-  final List<SeizureType>? seizureTypes;
+  final Map<SeizureType, SeverityColor>? seizureColors;
 
   const CaseUpdatePayload({
     required this.status,
@@ -287,7 +281,7 @@ class CaseUpdatePayload {
     this.totalSessionsPlanned,
     this.age,
     this.gender,
-    this.seizureTypes,
+    this.seizureColors,
   });
 
   Map<String, dynamic> toJson() => {
@@ -297,6 +291,6 @@ class CaseUpdatePayload {
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
         if (age != null) 'age': age,
         if (gender != null) 'gender': gender!.apiValue,
-        if (seizureTypes != null) ..._rankedTypes(seizureTypes!),
+        if (seizureColors != null) 'seizure_type_colors': seizureColorsToJson(seizureColors!),
       };
 }

@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/layout_audit.dart';
+import 'support/seizure_colors.dart';
 
 SessionModel _session(int id, DateTime utc, {int? minutes}) => SessionModel(
       id: id,
@@ -134,7 +135,7 @@ void main() {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: SessionCalendar(
-              types: AttackTypes.ranked(const []),
+              types: AttackTypes.colored(inColorOrder(const [])),
               sessions: [
                 withCurrent(1, 3, 0.75),
                 withCurrent(2, 4, 12.25),
@@ -206,10 +207,10 @@ void main() {
           seizureType: type?.apiValue,
           createdAt: loggedAt ?? utc,
         );
-    final types = AttackTypes.ranked(const [
+    final types = AttackTypes.colored(inColorOrder(const [
       SeizureType.focalToBilateralTc, SeizureType.focalImpaired, SeizureType.focalPreserved, //
       SeizureType.unknownBilateralTc, SeizureType.generalizedTonic,
-    ]);
+    ]));
     DateTime utc(int day, [int hour = 9]) => DateTime.utc(today.year, today.month, day, hour);
     SessionModel session(int id, int day, double? current) => SessionModel(
           id: id,
@@ -270,7 +271,7 @@ void main() {
         final r = tester.getRect(f);
         expect(r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5, isTrue);
       }
-      for (final line in [for (final t in types.ranked) t.label, 'Unclassified']) {
+      for (final line in [for (final t in types.assigned) t.label, 'Unclassified']) {
         expect(find.text(line), findsOneWidget);
       }
     });
@@ -319,7 +320,7 @@ void main() {
     });
 
     testWidgets('one count per type that occurred, by rank; details name each attack', (tester) async {
-      final [black, red, yellow, blue, green] = types.ranked;
+      final [black, red, yellow, blue, green] = types.assigned;
       await pump(tester, [session(1, 20, 12345.67), session(2, 22, 2100)], [
         for (var i = 0; i < 12; i++) attack(i, utc(20, 5)), // logged without a type
         attack(20, utc(20, 9), type: SeizureType.generalizedTonic),
@@ -342,7 +343,7 @@ void main() {
       expect(counts('24'), isEmpty);
       // All six fit the ~45 px cell, in two rows of a readable size
       final cell = tester.getRect(cellOf('20'));
-      for (final t in [...types.ranked, types.unclassified]) {
+      for (final t in [...types.assigned, types.unclassified]) {
         final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(t)));
         expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight), isTrue, reason: t.label);
         expect(r.height, greaterThanOrEqualTo(11), reason: t.label);

@@ -1,16 +1,16 @@
 {
-  "about": "Severity rank -> color (rank 1 = most severe first), checked by both cases/test_attack_types.py and test/attack_type_test.dart so the backend and the app cannot drift apart.",
-  "ranks": [
-    {"label": "Black", "color": "111111", "text_color": "FFFFFF"},
-    {"label": "Red", "color": "D32F2F", "text_color": "FFFFFF"},
-    {"label": "Yellow", "color": "FDD835", "text_color": "111827"},
-    {"label": "Blue", "color": "2563EB", "text_color": "FFFFFF"},
-    {"label": "Green", "color": "22C55E", "text_color": "111827"}
+  "about": "The colors a seizure type can have, most severe first, checked by both cases/test_attack_types.py and test/attack_type_test.dart so the backend and the app cannot drift apart.",
+  "colors": [
+    {"key": "black", "label": "Black", "color": "111111", "text_color": "FFFFFF"},
+    {"key": "red", "label": "Red", "color": "D32F2F", "text_color": "FFFFFF"},
+    {"key": "yellow", "label": "Yellow", "color": "FDD835", "text_color": "111827"},
+    {"key": "blue", "label": "Blue", "color": "2563EB", "text_color": "FFFFFF"},
+    {"key": "green", "label": "Green", "color": "22C55E", "text_color": "111827"}
   ],
   "grey": {"color": "8B95A5", "text_color": "111827"},
   "labels": {
     "unclassified": "Unclassified",
-    "unclassified_when_ranked": "Unclassified (no type recorded)",
+    "unclassified_when_selected": "Unclassified (no type recorded)",
     "removed": "Removed type"
   }
 }

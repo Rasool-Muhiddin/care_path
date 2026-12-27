@@ -8,6 +8,8 @@ import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/seizure_colors.dart';
+
 AttackEventModel attack([String? type]) => AttackEventModel(
       id: 1,
       caseId: 1,
@@ -27,13 +29,14 @@ void main() {
 
   test('same colors and labels as the shared file', () {
     expect([
-      for (final c in SeverityColor.values) {'label': c.label, 'color': hex(c.color), 'text_color': hex(c.textColor)},
-    ], shared['ranks']);
-    final plain = AttackTypes.ranked(const []);
+      for (final c in SeverityColor.values) {'key': c.name, 'label': c.label, 'color': hex(c.color), 'text_color': hex(c.textColor)},
+    ], shared['colors']);
+    final plain = AttackTypes.colored(const {});
     expect({'color': hex(plain.unclassified.color), 'text_color': hex(plain.unclassified.textColor)}, shared['grey']);
     expect({
       'unclassified': plain.unclassified.label,
-      'unclassified_when_ranked': AttackTypes.ranked(const [SeizureType.unclassified]).unclassified.label,
+      'unclassified_when_selected':
+          AttackTypes.colored(const {SeizureType.unclassified: SeverityColor.red}).unclassified.label,
       'removed': AttackTypes.removed.label,
     }, shared['labels']);
     expect(maxSeizureTypes, 5);
@@ -45,39 +48,55 @@ void main() {
       return a > b ? a / b : b / a;
     }
 
-    for (final t in [...AttackTypes.ranked(SeizureType.values.take(5).toList()).ranked, AttackTypes.removed]) {
+    for (final t in [...AttackTypes.colored(inColorOrder(SeizureType.values.take(5).toList())).assigned, AttackTypes.removed]) {
       expect(contrast(t.color, t.textColor), greaterThanOrEqualTo(4.5), reason: t.label);
     }
   });
 
-  test('colors follow the current ranking; removed and missing types are grey', () {
-    final a = attack(tc.apiValue);
-    expect(AttackTypes.ranked([tc, absence]).of(a).color, SeverityColor.black.color);
-    final types = AttackTypes.ranked([absence, tc]);
-    expect((types.of(a).rank, types.of(a).color, types.of(a).label), (2, SeverityColor.red.color, tc.label));
-    final onlyAbsence = AttackTypes.ranked([absence]);
-    expect(onlyAbsence.of(a), AttackTypes.removed);
-    expect(onlyAbsence.of(attack()).label, 'Unclassified');
-    expect(onlyAbsence.shownFor([attack()]).map((t) => t.label), [absence.label, 'Unclassified']);
-    expect(onlyAbsence.shownFor([a]).last, AttackTypes.removed);
+  test('the current color of the type, by severity; removed and missing types are grey', () {
+    final a = attack(absence.apiValue);
+    final types = AttackTypes.colored(
+      {absence: SeverityColor.green, SeizureType.focalImpaired: SeverityColor.red, tc: SeverityColor.black},
+    );
+    expect(types.assigned.map((t) => t.severityColor), [SeverityColor.black, SeverityColor.red, SeverityColor.green]);
+    expect((types.of(a).color, types.of(a).label), (SeverityColor.green.color, absence.label));
+    final changed = AttackTypes.colored({absence: SeverityColor.yellow});
+    expect(changed.of(a).severityColor, SeverityColor.yellow);
+    expect(changed.of(attack(tc.apiValue)), AttackTypes.removed);
+    expect(changed.of(attack()).label, 'Unclassified');
+    expect(changed.shownFor([attack()]).map((t) => t.label), [absence.label, 'Unclassified']);
+    expect(changed.shownFor([attack(tc.apiValue)]).last, AttackTypes.removed);
   });
 
-  test('a calendar day: by rank, one grey count for the rest', () {
-    final types = AttackTypes.ranked([tc, absence]);
+  test('a calendar day: by severity, one grey count for the rest', () {
+    final types = AttackTypes.colored({absence: SeverityColor.green, tc: SeverityColor.black});
     final day = [attack(), attack(absence.apiValue), attack('focal_preserved'), attack(tc.apiValue), attack(tc.apiValue)];
-    expect(types.dayCounts(day).map((c) => (c.$1.rank, c.$2)), [(1, 2), (2, 1), (null, 2)]);
+    expect(types.dayCounts(day).map((c) => (c.$1.severityColor, c.$2)),
+        [(SeverityColor.black, 2), (SeverityColor.green, 1), (null, 2)]);
     expect(types.legendFor(day).last.label, 'Unclassified / removed type');
     expect(types.legendFor(const []).last.label, 'Unclassified');
   });
 
-  test('the ranking is read and sent in the order of the doctor', () {
-    expect(SeizureType.listFromJson(['typical_absence', 'nope', 'focal_preserved']),
-        [absence, SeizureType.focalPreserved]);
+  test('types and colors are read and sent by severity', () {
+    final read = seizureColorsFromJson([
+      {'code': 'typical_absence', 'color': 'green'},
+      {'code': 'nope', 'color': 'red'},
+      {'code': 'focal_preserved', 'color': 'black'},
+    ]);
+    expect(read.entries.map((e) => (e.key, e.value)),
+        [(SeizureType.focalPreserved, SeverityColor.black), (absence, SeverityColor.green)]);
+    expect(seizureColorsFromJson(null), isEmpty);
     const update = CaseUpdatePayload(
-      status: CaseStatus.inTreatment, treatmentPlan: '', initialEvaluation: '', seizureTypes: [absence, tc],
+      status: CaseStatus.inTreatment,
+      treatmentPlan: '',
+      initialEvaluation: '',
+      seizureColors: {absence: SeverityColor.green, tc: SeverityColor.red},
     );
-    expect(update.toJson()['seizure_types'], ['typical_absence', 'generalized_tc']);
-    expect(update.toJson()['seizure_types_ranked'], isTrue);
+    expect(update.toJson()['seizure_type_colors'], [
+      {'code': 'generalized_tc', 'color': 'red'},
+      {'code': 'typical_absence', 'color': 'green'},
+    ]);
+    expect(update.toJson().containsKey('seizure_types'), isFalse);
   });
 
   test('older servers do not send a type', () {

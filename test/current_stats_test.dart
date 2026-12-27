@@ -5,6 +5,8 @@ import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/seizure_colors.dart';
+
 SessionModel _session(DateTime utc, double? current) => SessionModel(
       id: 1,
       caseId: 1,
@@ -27,7 +29,7 @@ AttackEventModel _attack(DateTime utc, [SeizureType? type]) => AttackEventModel(
       createdAt: utc,
     );
 
-final _types = AttackTypes.ranked(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]);
+final _types = AttackTypes.colored(inColorOrder(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]));
 
 void main() {
   final end = DateTime.utc(2026, 4, 1); // last day shown: 31 March
@@ -71,7 +73,7 @@ void main() {
     );
     CurrentDay on(int day) => s.days.singleWhere((d) => d.day.day == day);
     expect(on(20).current, 1500);
-    expect(on(20).attacks, [..._types.ranked, AttackTypes.removed, _types.unclassified]);
+    expect(on(20).attacks, [..._types.assigned, AttackTypes.removed, _types.unclassified]);
     expect((on(21).hasSession, on(21).current), (false, null));
     expect(on(22).current, 2100);
     expect((on(23).attacks.length, on(24).attacks.length), (0, 1));

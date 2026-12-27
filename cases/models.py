@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from devices.models import Device
 
-from .attack_types import MAX_SEIZURE_TYPES, ranked_codes
+from .attack_types import COLOR_KEYS, MAX_SEIZURE_TYPES, by_severity, case_type_codes
 
 
 class DiagnosisType(models.TextChoices):
@@ -37,7 +37,7 @@ class MigraineType(models.TextChoices):
 
 
 class SeizureType(models.TextChoices):
-    """Seizure types of an epilepsy case (Case.seizure_types, several allowed).
+    """Seizure types of an epilepsy case (Case.seizure_type_colors, several allowed).
 
     The single place where codes and display labels are defined. Codes are
     stored, so never rename one; add new ones at the end of their group. The
@@ -82,6 +82,7 @@ DISEASE_TYPE_CHOICES_BY_DIAGNOSIS = {
 
 
 TOO_MANY_SEIZURE_TYPES = f"Select at most {MAX_SEIZURE_TYPES} seizure types (one per color)."
+NOT_EPILEPSY = "Seizure types can only be set for epilepsy cases."
 
 
 def _all_disease_type_choices():
@@ -104,6 +105,25 @@ class Gender(models.TextChoices):
 
 # Case.age is 0..MAX_PATIENT_AGE (the app mirrors it: age_gender_fields.dart)
 MAX_PATIENT_AGE = 120
+
+
+def seizure_type_colors_error(value, diagnosis_type) -> str | None:
+    """What is wrong with a Case.seizure_type_colors value (API and admin)."""
+    if not isinstance(value, list) or any(
+        not isinstance(item, dict) or set(item) != {"code", "color"}
+        or item["code"] not in SeizureType.values or item["color"] not in COLOR_KEYS
+        for item in value
+    ):
+        return "Use a list of {code, color} with a known seizure type and color."
+    if len(value) > MAX_SEIZURE_TYPES:
+        return TOO_MANY_SEIZURE_TYPES
+    if len({item["code"] for item in value}) != len(value):
+        return "Each seizure type can be selected only once."
+    if len({item["color"] for item in value}) != len(value):
+        return "Each color can be used for one seizure type only."
+    if value and diagnosis_type != DiagnosisType.EPILEPSY:
+        return NOT_EPILEPSY
+    return None
 
 
 class CaseStatus(models.TextChoices):
@@ -163,17 +183,19 @@ class Case(models.Model):
         max_length=20, choices=_all_disease_type_choices(), blank=True,
         help_text="نوع/تصنيف فرعي للمرض — يعتمد على diagnosis_type (انظر DISEASE_TYPE_CHOICES_BY_DIAGNOSIS)",
     )
-    # Epilepsy only: list of SeizureType codes, ordered by the doctor from the
-    # most severe (first) to the least severe; the position gives the color
-    # (cases/attack_types.py). Optional (the doctor may not know yet); always
-    # [] for migraine.
-    seizure_types = models.JSONField(
-        default=list, blank=True,
-        help_text=(
-            "Epilepsy only: list of SeizureType codes, MOST severe first, at most 5. "
-            "The order gives the colors: black, red, yellow, blue, green."
-        ),
+    # Epilepsy only: [{"code": SeizureType, "color": "black"}, ...], the color
+    # the doctor gave each type (cases/attack_types.py), most severe color
+    # first. Optional (the doctor may not know yet); always [] for migraine.
+    # db_default: the previous code can still insert cases after the migration.
+    seizure_type_colors = models.JSONField(
+        "seizure types and colors",
+        default=list, db_default=models.Value([], models.JSONField()), blank=True,
+        help_text="Epilepsy only. One type per color; black is the most severe, green the least severe.",
     )
+    # The codes of seizure_type_colors in the same order, written by save().
+    # Not read any more: kept so that the code before the colors (up to app
+    # version 0.1.16) still works after a rollback.
+    seizure_types = models.JSONField(default=list, blank=True, editable=False)
     status = models.CharField(
         max_length=25, choices=CaseStatus.choices, default=CaseStatus.IN_TREATMENT
     )
@@ -241,17 +263,11 @@ class Case(models.Model):
         failing on the database constraints."""
         super().clean()
         errors = {}
-        types = self.seizure_types
-        if types in (None, ""):
-            self.seizure_types = types = []
-        if not isinstance(types, list) or any(t not in SeizureType.values for t in types):
-            errors["seizure_types"] = "Use a list of SeizureType codes."
-        elif len(set(types)) != len(types):
-            errors["seizure_types"] = "Each seizure type can be selected only once."
-        elif len(types) > MAX_SEIZURE_TYPES:
-            errors["seizure_types"] = TOO_MANY_SEIZURE_TYPES
-        elif types and self.diagnosis_type != DiagnosisType.EPILEPSY:
-            errors["seizure_types"] = "Seizure types can only be set for epilepsy cases."
+        if self.seizure_type_colors in (None, ""):
+            self.seizure_type_colors = []
+        types_error = seizure_type_colors_error(self.seizure_type_colors, self.diagnosis_type)
+        if types_error:
+            errors["seizure_type_colors"] = types_error
 
         if self.disease_type and self.diagnosis_type:
             allowed = dict(DISEASE_TYPE_CHOICES_BY_DIAGNOSIS.get(self.diagnosis_type, []))
@@ -280,6 +296,13 @@ class Case(models.Model):
                     )
         if errors:
             raise ValidationError(errors)
+
+    def save(self, *args, update_fields=None, **kwargs):
+        self.seizure_type_colors = by_severity(self.seizure_type_colors)
+        self.seizure_types = [item["code"] for item in self.seizure_type_colors]
+        if update_fields is not None and "seizure_type_colors" in update_fields:
+            update_fields = {*update_fields, "seizure_types"}
+        super().save(*args, update_fields=update_fields, **kwargs)
 
     def __str__(self) -> str:
         return f"Case #{self.pk} - {self.patient} ({self.get_diagnosis_type_display()})"
@@ -327,7 +350,7 @@ class AttackEvent(models.Model):
     - التسجيل المتأخر يُحسب من الفرق بين created_at و occurred_at.
     - seizure_type: epilepsy only, the type whose color the patient picked.
       NULL = unclassified (older attacks and app versions, or a case without
-      types). Name, rank and color come from the case's current ranking
+      types). Name, rank and color come from the case's current types
       (cases/attack_types.py).
     - is_milder, milder_note: history only. Answers given in app versions
       0.1.14 and 0.1.15; nothing writes or uses them any more.
@@ -385,7 +408,7 @@ class AttackEvent(models.Model):
                 errors["duration_seconds"] = f"Duration must be between 1 and {max_duration} seconds."
         # A type that was chosen earlier and later removed from the case stays valid
         self.seizure_type = self.seizure_type or None
-        if self.seizure_type and self.seizure_type not in ranked_codes(self.case):
+        if self.seizure_type and self.seizure_type not in case_type_codes(self.case):
             stored = AttackEvent.objects.filter(pk=self.pk, seizure_type=self.seizure_type)
             if self.pk is None or not stored.exists():
                 errors["seizure_type"] = "Choose one of the seizure types of this case (epilepsy cases only)."

@@ -333,8 +333,8 @@ def _patient_case_sheet(wb, case, sessions, attacks, date_from, date_to):
     )
     if is_epilepsy:
         line(
-            "Seizure types (1 = most severe)",
-            "\n".join(f"{t.rank}. {t.label} ({t.color_name})" for t in AttackTypes(case).ranked),
+            "Seizure types (most severe first)",
+            "\n".join(f"{t.color_name}: {t.label}" for t in AttackTypes(case).assigned),
         )
     line("Symptoms", case.symptoms)
     line("Current medications", case.current_medications)
@@ -423,7 +423,7 @@ def _sessions_sheet(wb, sessions):
 def _attacks_sheet(wb, attacks, types, is_migraine):
     headers, widths = ["Date & time"], [18]
     if types.has_types:
-        headers += ["Seizure type", "Rank", "Color"]
+        headers += ["Seizure type", "Color"]
         widths += [44, 8, 10]
     headers += ["Approximate time", "Duration (min)", "Duration (h:mm:ss)"]
     widths += [18, 16, 18]
@@ -437,7 +437,7 @@ def _attacks_sheet(wb, attacks, types, is_migraine):
         values = [_local(a.occurred_at)]
         if types.has_types:
             shown = types.of(a)
-            values += [shown.label, shown.rank, shown.color_name]
+            values += [shown.label, shown.color_name]
         values += [
             "Yes" if a.time_is_approximate else "No",
             round(a.duration_seconds / 60, 2),
@@ -452,7 +452,7 @@ def _attacks_sheet(wb, attacks, types, is_migraine):
         ]
         rows.append(values)
     by_title = {
-        "Date & time": DATETIME_FMT, "Rank": "0", "Duration (min)": "0.00", "Duration (h:mm:ss)": "[h]:mm:ss",
+        "Date & time": DATETIME_FMT, "Duration (min)": "0.00", "Duration (h:mm:ss)": "[h]:mm:ss",
         "Severity (1–10)": "0", "Logged at": DATETIME_FMT,
     }
     formats = {i: by_title[h] for i, h in enumerate(headers, start=1) if h in by_title}

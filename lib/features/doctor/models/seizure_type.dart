@@ -1,4 +1,6 @@
-/// Seizure types of an epilepsy case (Case.seizure_types, several allowed).
+import '../../../core/attacks/severity_color.dart';
+
+/// Seizure types of an epilepsy case (Case.seizure_type_colors).
 ///
 /// Mirrors SeizureType in cases/models.py, which is the single source of the
 /// codes and labels: same order, same wording. cases.tests.SeizureTypeTests
@@ -37,8 +39,22 @@ enum SeizureType {
     }
     return null;
   }
-
-  /// A case's ranking as the server sends it: most severe first.
-  static List<SeizureType> listFromJson(Object? json) =>
-      json is List ? json.map((e) => fromApiValue('$e')).nonNulls.toList() : const [];
 }
+
+/// The types of a case and their colors, most severe color first.
+Map<SeizureType, SeverityColor> bySeverity(Map<SeizureType, SeverityColor> colors) =>
+    Map.fromEntries(colors.entries.toList()..sort((a, b) => a.value.index - b.value.index));
+
+/// Case.seizure_type_colors: [{"code", "color"}]
+Map<SeizureType, SeverityColor> seizureColorsFromJson(Object? json) => bySeverity({
+      if (json is List)
+        for (final item in json.cast<Map<String, dynamic>>())
+          if ((SeizureType.fromApiValue('${item['code']}'), SeverityColor.values.asNameMap()[item['color']])
+              case (final type?, final color?))
+            type: color,
+    });
+
+List<Map<String, String>> seizureColorsToJson(Map<SeizureType, SeverityColor> colors) => [
+      for (final MapEntry(key: type, value: color) in bySeverity(colors).entries)
+        {'code': type.apiValue, 'color': color.name},
+    ];

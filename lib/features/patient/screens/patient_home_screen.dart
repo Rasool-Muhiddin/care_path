@@ -18,6 +18,7 @@ import '../patient_providers.dart';
 import 'attack_confirmation_prompt.dart';
 import 'log_attack_dialog.dart';
 import 'stimulation_current_dialog.dart';
+import 'yesterday_session_dialog.dart';
 import '../../settings/settings_screen.dart';
 
 /// الشاشة الرئيسية للمريض: ملخص حالته (خطة العلاج ونوع الجهاز)، زر إنهاء
@@ -30,27 +31,50 @@ class PatientHomeScreen extends ConsumerStatefulWidget {
 }
 
 class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
-  bool _confirmationChecked = false;
+  /// Baghdad day on which the questions below were last checked
+  DateTime? _questionsCheckedOn;
   bool _isEndingSession = false;
   bool _isOpeningLog = false;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // The app can stay in memory for days: opening it again on another day
+    // checks the questions again (build).
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (_questionsCheckedOn != null && _questionsCheckedOn != baghdadToday()) {
+        _questionsCheckedOn = null;
+        ref.invalidate(mySessionsProvider);
+        ref.invalidate(myCaseProvider);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   /// "إنهاء الجلسة": a mandatory dialog for the stimulation current used in
   /// this session (it also confirms the tap, since there is one session per
-  /// day). The session is created only with a valid value.
-  Future<void> _endSession(int caseId) async {
-    final current = await showStimulationCurrentDialog(context);
+  /// day). The session is created only with a valid value. [yesterday]: the
+  /// day to save it on instead of today.
+  Future<void> _endSession(int caseId, {String? yesterday}) async {
+    final current = await showStimulationCurrentDialog(context, yesterday: yesterday != null);
     if (current == null || !mounted) return;
 
     setState(() => _isEndingSession = true);
     try {
       await ref.read(patientRepositoryProvider).createSession(
-            NewSessionPayload(caseId: caseId, stimulationCurrent: current),
+            NewSessionPayload(caseId: caseId, stimulationCurrent: current, forDate: yesterday),
           );
       ref.invalidate(mySessionsProvider);
       ref.invalidate(myCaseProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم حفظ الجلسة بنجاح')),
+          SnackBar(content: Text(yesterday == null ? 'تم حفظ الجلسة بنجاح' : 'تم حفظ جلسة يوم أمس بنجاح')),
         );
       }
     } catch (e) {
@@ -71,10 +95,38 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
     }).length;
   }
 
-  /// السؤال الأسبوعي الخفيف (غير إلزامي) — يُفحص مرة واحدة لكل فتح للشاشة.
+  /// Questions on opening the app, once a day: yesterday's session first.
+  Future<void> _askQuestions(CaseModel myCase) async {
+    if (_questionsCheckedOn != null) return;
+    _questionsCheckedOn = baghdadToday();
+    await _maybeAskAboutYesterday(myCase.id);
+    if (mounted) await _maybeAskAttackConfirmation(myCase);
+  }
+
+  /// The server decides whether to ask (its date, sessions and earlier answers).
+  Future<void> _maybeAskAboutYesterday(int caseId) async {
+    final repository = ref.read(patientRepositoryProvider);
+    final String? day;
+    try {
+      day = await repository.fetchUnrecordedYesterday(caseId);
+    } catch (_) {
+      return; // network error: asked on the next open
+    }
+    if (day == null || !mounted) return;
+    final hadSession = await showYesterdaySessionDialog(context);
+    if (hadSession == null || !mounted) return;
+    if (hadSession) return _endSession(caseId, yesterday: day);
+    try {
+      await repository.answerNoSession(caseId: caseId, day: day);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  /// السؤال الأسبوعي الخفيف (غير إلزامي)
   Future<void> _maybeAskAttackConfirmation(CaseModel myCase) async {
-    if (_confirmationChecked) return;
-    _confirmationChecked = true;
     try {
       final confirmations = await ref.read(caseAttackConfirmationsProvider(myCase.id).future);
       final dismissedDay = await AttackPromptDismissals.read(myCase.id);
@@ -163,9 +215,9 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
         myCaseId != null ? ref.watch(caseAttacksProvider(myCaseId)) : const AsyncValue<List<AttackEventModel>>.data([]);
 
     final loadedCase = caseAsync.value;
-    if (loadedCase != null && !_confirmationChecked) {
+    if (loadedCase != null && _questionsCheckedOn == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _maybeAskAttackConfirmation(loadedCase);
+        if (mounted) _askQuestions(loadedCase);
       });
     }
 

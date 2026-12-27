@@ -46,4 +46,25 @@ class PatientRepository {
       throw _client.mapError(e);
     }
   }
+
+  /// Yesterday's date ("2026-12-26", the server's Baghdad day) when the
+  /// patient should be asked about a session they did not record; else null.
+  Future<String?> fetchUnrecordedYesterday(int caseId) async {
+    try {
+      final response = await _client.raw.get(ApiEndpoints.yesterdaySession, queryParameters: {'case': caseId});
+      final data = response.data as Map<String, dynamic>;
+      return data['ask'] == true ? data['day'] as String : null;
+    } on DioException catch (e) {
+      throw _client.mapError(e);
+    }
+  }
+
+  /// "No, I had no session on [day]": not asked again, on any device.
+  Future<void> answerNoSession({required int caseId, required String day}) async {
+    try {
+      await _client.raw.post(ApiEndpoints.yesterdaySession, data: {'case': caseId, 'day': day});
+    } on DioException catch (e) {
+      throw _client.mapError(e);
+    }
+  }
 }

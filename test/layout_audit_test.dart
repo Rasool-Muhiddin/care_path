@@ -38,6 +38,7 @@ import 'package:axon/features/patient/models/session_model.dart';
 import 'package:axon/features/patient/patient_providers.dart';
 import 'package:axon/features/patient/screens/log_attack_dialog.dart';
 import 'package:axon/features/patient/screens/patient_home_screen.dart';
+import 'package:axon/features/patient/screens/yesterday_session_dialog.dart';
 import 'package:axon/features/settings/info_pages.dart';
 import 'package:axon/features/settings/settings_screen.dart';
 import 'package:axon/features/visits/case_visit_model.dart';
@@ -338,6 +339,9 @@ void main() {
           await t.pump();
           await t.tap(find.text('التالي'));
         }, arabic: true));
+    testWidgets('yesterday\'s session', (t) => _audit(t, 'yesterday session',
+        _opener((context, ref) => showYesterdaySessionDialog(context)), _common(UserRole.patient, epilepsy),
+        interact: _tapOpen, arabic: true));
     testWidgets('settings', (t) => _audit(t, 'patient settings',
         SettingsScreen(strings: SettingsStrings.ar), _common(UserRole.patient, migraine), arabic: true));
     testWidgets('about us', (t) => _audit(t, 'patient about us',

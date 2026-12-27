@@ -37,6 +37,8 @@ class ApiEndpoints {
 
   // treatments
   static const String sessions = '$api/sessions/';
+  /// Patient: whether to ask about yesterday's session, and the answer "no"
+  static const String yesterdaySession = '$api/sessions/yesterday/';
 
   // app updates
   static const String appVersionLatest = '$api/app-version/latest/';

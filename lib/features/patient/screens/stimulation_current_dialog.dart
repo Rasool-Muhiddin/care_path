@@ -8,17 +8,18 @@ import '../models/stimulation_current.dart';
 /// is enabled only for a valid value, and a very low one asks for a second
 /// confirmation. "إلغاء" doesn't end the session at all
 /// (nothing is saved). Resolves to the value for the API, or null if
-/// cancelled.
-Future<String?> showStimulationCurrentDialog(BuildContext context) {
+/// cancelled. [yesterday]: the wording for yesterday's session.
+Future<String?> showStimulationCurrentDialog(BuildContext context, {bool yesterday = false}) {
   return showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => const _StimulationCurrentDialog(),
+    builder: (_) => _StimulationCurrentDialog(yesterday: yesterday),
   );
 }
 
 class _StimulationCurrentDialog extends StatefulWidget {
-  const _StimulationCurrentDialog();
+  const _StimulationCurrentDialog({required this.yesterday});
+  final bool yesterday;
 
   @override
   State<_StimulationCurrentDialog> createState() => _StimulationCurrentDialogState();
@@ -70,9 +71,11 @@ class _StimulationCurrentDialogState extends State<_StimulationCurrentDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'أدخل قيمة التيار بالميكرو أمبير ($stimulationCurrentUnit) التي استخدمتها في جلسة اليوم لإنهاء الجلسة.',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
+              Text(
+                widget.yesterday
+                    ? 'أدخل قيمة التيار بالميكرو أمبير ($stimulationCurrentUnit) التي استخدمتها في جلسة يوم أمس لحفظها.'
+                    : 'أدخل قيمة التيار بالميكرو أمبير ($stimulationCurrentUnit) التي استخدمتها في جلسة اليوم لإنهاء الجلسة.',
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
               const SizedBox(height: 14),
               TextField(
@@ -124,7 +127,7 @@ class _StimulationCurrentDialogState extends State<_StimulationCurrentDialog> {
               ),
             ),
             onPressed: _input.isValid ? _confirm : null,
-            child: const Text('إنهاء الجلسة'),
+            child: Text(widget.yesterday ? 'حفظ جلسة أمس' : 'إنهاء الجلسة'),
           ),
         ],
       ),

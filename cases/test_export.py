@@ -146,7 +146,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         )
         self.assertEqual(
             [c.value for c in wb["Sessions"][1]],
-            ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],
+            ["Date", "Time", "Duration (min)", "Stimulation current (µA)", "Logged late", "Logged at"],
         )
         self.assertEqual(
             [c.value for c in wb["Attacks"][1]],
@@ -239,6 +239,14 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
                          ["FDD835", "8B95A5", "111111", "8B95A5"])
         self.assertEqual((ws["C2"].number_format, ws["F2"].number_format, ws["G2"].number_format, ws["J2"].number_format),
                          ("0", "0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
+
+    def test_session_logged_a_day_late(self):
+        TreatmentSession.objects.filter(pk=self.case_1.sessions.last().pk).update(logged_late=True)
+        ws = self.workbook()["Sessions"]
+        self.assertEqual(self.column(ws, "Logged late").count("Yes"), 1)
+        late = next(r for r in ws.iter_rows(min_row=2, values_only=True) if r[4] == "Yes")
+        self.assertIsNone(late[1])  # the time of day is not known
+        self.assertIsNotNone(late[5])
 
     def test_milder_answers_are_not_exported(self):
         text = str([[c for c in ws.iter_rows(values_only=True)] for ws in self.workbook().worksheets])

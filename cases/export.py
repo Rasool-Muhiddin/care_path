@@ -402,18 +402,21 @@ def _sessions_sheet(wb, sessions):
     rows = [
         [
             _local(s.session_date).date(),
-            _local(s.session_date).time().replace(second=0, microsecond=0),
+            # Yesterday's session recorded today: the time of day is not known
+            None if s.logged_late else _local(s.session_date).time().replace(second=0, microsecond=0),
             s.duration_minutes,
             _current(s.stimulation_current),
+            "Yes" if s.logged_late else "No",
+            _local(s.created_at),
         ]
         for s in sessions
     ]
     _table_sheet(
         wb, "Sessions",
-        ["Date", "Time", "Duration (min)", "Stimulation current (µA)"],
-        [14, 10, 16, 26],
+        ["Date", "Time", "Duration (min)", "Stimulation current (µA)", "Logged late", "Logged at"],
+        [14, 10, 16, 26, 14, 18],
         rows,
-        {1: DATE_FMT, 2: TIME_FMT, 3: "0", 4: CURRENT_FMT},
+        {1: DATE_FMT, 2: TIME_FMT, 3: "0", 4: CURRENT_FMT, 6: DATETIME_FMT},
     )
 
 

@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from axon_admin.actions import ExportActionsMixin, SafeSaveMixin
 
-from .models import TreatmentSession
+from .models import MissedSessionAnswer, TreatmentSession
 
 
 @admin.register(TreatmentSession)
@@ -11,9 +11,9 @@ class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin)
     # Column and form label "Stimulation current (µA)" come from the field's verbose_name.
     list_display = (
         "id", "case", "session_date", "duration_minutes", "stimulation_current",
-        "device", "performed_by", "created_at",
+        "device", "performed_by", "logged_late", "created_at",
     )
-    list_filter = ("case__status", "case__diagnosis_type", "device__clinic")
+    list_filter = ("logged_late", "case__status", "case__diagnosis_type", "device__clinic")
     search_fields = (
         "=case__id", "case__patient__username", "case__patient__first_name",
         "case__patient__last_name", "device__serial_number",
@@ -25,5 +25,21 @@ class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin)
     list_select_related = ("case__patient", "device", "performed_by")
     fields = (
         "case", "session_date", "duration_minutes", "stimulation_current", "device",
-        "performed_by", "device_parameters", "doctor_notes", "created_at",
+        "performed_by", "device_parameters", "doctor_notes", "logged_late", "created_at",
     )
+
+
+@admin.register(MissedSessionAnswer)
+class MissedSessionAnswerAdmin(ExportActionsMixin, admin.ModelAdmin):
+    """The patient's answers; deleting one makes the app ask again (that day only)."""
+
+    list_display = ("id", "case", "day", "answered_at")
+    list_filter = ("case__status",)
+    search_fields = ("=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name")
+    date_hierarchy = "day"
+    ordering = ("-day", "-id")
+    readonly_fields = ("case", "day", "answered_at")
+    list_select_related = ("case__patient",)
+
+    def has_add_permission(self, request):
+        return False

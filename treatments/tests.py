@@ -9,7 +9,7 @@ from rest_framework.test import APITestCase
 from cases.models import Case, CaseStatus
 from config.testing import CareWorldMixin, results
 
-from .models import TreatmentSession
+from .models import MissedSessionAnswer, TreatmentSession
 
 SESSIONS = "/api/sessions/"
 
@@ -102,7 +102,7 @@ class PatientSessionRuleTests(CareWorldMixin, APITestCase):
     def test_daily_limit_rechecked_under_lock(self):
         # طلب متزامن: فحص validate مرّ (False)، لكن الطلب الآخر حفظ قبله
         # فيرى create() الجلسة داخل القفل (True) ويرفض.
-        with mock.patch("treatments.serializers.patient_logged_today", side_effect=[False, True]):
+        with mock.patch("treatments.serializers.session_exists_on", side_effect=[False, True]):
             response = self.client_for(self.patient_1).post(SESSIONS, payload(self.case_1), format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(TreatmentSession.objects.filter(case=self.case_1).count(), 1)
@@ -200,3 +200,110 @@ class StimulationCurrentTests(CareWorldMixin, APITestCase):
         self.assertIn("stimulation_current", form.base_fields)
         self.assertIn("stimulation_current", model_admin.list_display)
         self.assertEqual(form.base_fields["stimulation_current"].label, "Stimulation current (µA)")
+
+
+YESTERDAY = f"{SESSIONS}yesterday/"
+
+
+class YesterdaySessionTests(CareWorldMixin, APITestCase):
+    """A session the patient forgot to record: yesterday only, by the server's
+    Baghdad date (BAGHDAD_MORNING is 2026-10-08)."""
+
+    def setUp(self):
+        TreatmentSession.objects.all().delete()
+        Case.objects.update(created_at=datetime(2026, 10, 1, 9, 0, tzinfo=dt_timezone.utc))
+        self.freeze(BAGHDAD_MORNING)
+
+    def freeze(self, now):
+        patcher = mock.patch("django.utils.timezone.now", return_value=now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, day=None, user=None, **extra):
+        data = payload(self.case_1, stimulation_current="1500", **extra)
+        if day:
+            data["for_date"] = day
+        return self.client_for(user or self.patient_1).post(SESSIONS, data, format="json")
+
+    def ask(self, user=None):
+        response = self.client_for(user or self.patient_1).get(YESTERDAY, {"case": self.case_1.pk})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(str(response.data["day"]), "2026-10-07")
+        return response.data["ask"]
+
+    def answer_no(self, day="2026-10-07", user=None):
+        return self.client_for(user or self.patient_1).post(
+            YESTERDAY, {"case": self.case_1.pk, "day": day}, format="json"
+        ).status_code
+
+    def test_saved_on_yesterday_and_marked(self):
+        self.assertTrue(self.ask())
+        response = self.post("2026-10-07")
+        self.assertEqual(response.status_code, 201, response.data)
+        session = TreatmentSession.objects.get()
+        self.assertEqual(timezone.localdate(session.session_date), date(2026, 10, 7))
+        self.assertEqual((session.logged_late, str(session.stimulation_current)), (True, "1500.00"))
+        self.assertEqual((session.created_at, session.performed_by), (BAGHDAD_MORNING, self.patient_1))
+        self.assertFalse(self.ask())
+        seen = results(self.client_for(self.doctor_a).get(SESSIONS))[0]
+        self.assertTrue(seen["logged_late"])
+
+    def test_one_session_per_calendar_day(self):
+        self.assertEqual(self.post("2026-10-07").status_code, 201)
+        self.assertEqual(self.post("2026-10-07").status_code, 400)
+        today = self.post()  # today's session is still possible, once
+        self.assertEqual((today.status_code, today.data["logged_late"]), (201, False))
+        self.assertEqual(self.post("2026-10-08").status_code, 400)
+        self.assertEqual(TreatmentSession.objects.count(), 2)
+
+    def test_todays_session_first_then_yesterdays(self):
+        self.assertEqual(self.post("2026-10-08").status_code, 201)
+        self.assertFalse(TreatmentSession.objects.get().logged_late)
+        self.assertEqual(self.post("2026-10-07").status_code, 201)
+
+    def test_older_and_future_days_are_rejected(self):
+        for day in ("2026-10-06", "2026-09-07", "2026-10-09", "yesterday"):
+            response = self.post(day)
+            self.assertEqual(response.status_code, 400, day)
+            self.assertIn("for_date", response.data)
+        self.assertFalse(TreatmentSession.objects.exists())
+
+    def test_left_open_past_midnight(self):
+        # 00:30 on the 9th in Baghdad: the 7th is two days ago now
+        self.freeze(datetime(2026, 10, 8, 21, 30, tzinfo=dt_timezone.utc))
+        self.assertEqual(self.post("2026-10-07").status_code, 400)
+        self.assertEqual(self.answer_no(), 400)
+
+    def test_not_before_registration_and_not_on_a_closed_case(self):
+        Case.objects.update(created_at=datetime(2026, 10, 7, 21, 30, tzinfo=dt_timezone.utc))  # the 8th, 00:30
+        self.assertFalse(self.ask())
+        self.assertEqual(self.post("2026-10-07").status_code, 400)
+        Case.objects.update(created_at=datetime(2026, 10, 7, 20, 30, tzinfo=dt_timezone.utc))
+        self.assertTrue(self.ask())
+        Case.objects.update(status=CaseStatus.CLOSED)
+        self.assertFalse(self.ask())
+        self.assertEqual(self.post("2026-10-07").status_code, 400)
+
+    def test_no_is_remembered(self):
+        self.assertEqual(self.answer_no(), 201)
+        self.assertEqual(self.answer_no(), 201)  # another device
+        self.assertEqual(MissedSessionAnswer.objects.get().day, date(2026, 10, 7))
+        self.assertFalse(self.ask())
+        # "Yes" on a device that still shows the question
+        self.assertEqual(self.post("2026-10-07").status_code, 201)
+        self.assertFalse(MissedSessionAnswer.objects.exists())
+        self.assertEqual(self.answer_no(), 400)
+
+    def test_no_only_about_yesterday(self):
+        for day in ("2026-10-06", "2026-10-08", ""):
+            self.assertEqual(self.answer_no(day), 400, day)
+
+    def test_permissions(self):
+        for user in (self.doctor_a, self.engineer):
+            self.assertEqual(self.client_for(user).get(YESTERDAY, {"case": self.case_1.pk}).status_code, 403)
+            self.assertEqual(self.answer_no(user=user), 403)
+        self.assertEqual(self.client_for(self.patient_2).get(YESTERDAY, {"case": self.case_1.pk}).status_code, 404)
+        self.assertEqual(self.client_for(self.patient_2).get(YESTERDAY).status_code, 404)
+        self.assertEqual(self.answer_no(user=self.patient_2), 400)
+        self.assertEqual(self.post("2026-10-07", user=self.patient_2).status_code, 400)
+        self.assertFalse(MissedSessionAnswer.objects.exists())

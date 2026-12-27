@@ -47,8 +47,10 @@ ACCOUNTS = (
     ("test_admin", "", "Local", "Admin", {"is_staff": True, "is_superuser": True}, "Django admin only"),
 )
 
-# Days ago without a session (0 = today, so "end session" can be tried)
-SKIPPED_DAYS = {0, 4, 9, 10, 17, 23, 30}
+# Days ago without a session: today, so "end session" can be tried, and
+# yesterday, so the app asks about it. LATE_DAYS were recorded a day later.
+LATE_DAYS = {5, 14}
+SKIPPED_DAYS = {0, 1, 4, 9, 10, 17, 23, 30}
 
 # Most severe first: black, red, yellow, blue (cases/attack_types.py)
 SEVERE, IMPAIRED, PRESERVED, MYOCLONIC = SEIZURE_TYPES = (
@@ -173,11 +175,15 @@ class Command(BaseCommand):
             if days_ago in SKIPPED_DAYS:
                 continue
             day = REGISTERED_DAYS_AGO - days_ago
+            late = days_ago in LATE_DAYS
             session = TreatmentSession.objects.create(
-                case=case, device=case.device, performed_by=patient, session_date=self._at(days_ago, "20:30"),
+                case=case, device=case.device, performed_by=patient, logged_late=late,
+                session_date=self._at(days_ago, "12:00" if late else "20:30"),
                 stimulation_current=Decimal(900 + 35 * day) + Decimal(day % 4) * Decimal("0.25"),
             )
-            TreatmentSession.objects.filter(pk=session.pk).update(created_at=session.session_date)
+            TreatmentSession.objects.filter(pk=session.pk).update(
+                created_at=self._at(days_ago - 1, "09:10") if late else session.session_date
+            )
 
         for days_ago, clock, approximate, seconds, medication, logged_after, seizure_type in ATTACKS:
             occurred_at = self._at(days_ago, clock)

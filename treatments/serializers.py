@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, time, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -11,17 +12,37 @@ from .models import (
     STIMULATION_CURRENT_DECIMALS,
     STIMULATION_CURRENT_MAX_DIGITS,
     STIMULATION_CURRENT_MIN,
+    MissedSessionAnswer,
     TreatmentSession,
 )
 
 DAILY_LIMIT_MESSAGE = "تم تسجيل الجلسة اليومية بالفعل اليوم. حاول مرة أخرى غداً."
+YESTERDAY_LIMIT_MESSAGE = "جلسة يوم أمس مسجّلة بالفعل."
+ONLY_YESTERDAY_MESSAGE = "يمكن تسجيل جلسة اليوم أو يوم أمس فقط."
 
 
-def patient_logged_today(case) -> bool:
-    """نعتمد على وقت السيرفر (created_at) وليس أي تاريخ يرسله العميل."""
-    return TreatmentSession.objects.filter(
-        case=case, created_at__date=timezone.localdate()
-    ).exists()
+def session_exists_on(case, day) -> bool:
+    """At most one session per calendar day (Baghdad, the server's clock)."""
+    return TreatmentSession.objects.filter(case=case, session_date__date=day).exists()
+
+
+def yesterday():
+    return timezone.localdate() - timedelta(days=1)
+
+
+def can_be_logged_late(case, day) -> bool:
+    """Only yesterday, not before the case was registered, on an open case."""
+    return day == yesterday() and day >= timezone.localdate(case.created_at) and case.status != CaseStatus.CLOSED
+
+
+def ask_about_yesterday(case) -> bool:
+    """Whether the app shows "you did not record yesterday's session"."""
+    day = yesterday()
+    return (
+        can_be_logged_late(case, day)
+        and not session_exists_on(case, day)
+        and not MissedSessionAnswer.objects.filter(case=case, day=day).exists()
+    )
 
 
 class PlainDecimalField(serializers.DecimalField):
@@ -39,6 +60,11 @@ class PlainDecimalField(serializers.DecimalField):
 
 class TreatmentSessionSerializer(serializers.ModelSerializer):
     performed_by_name = serializers.SerializerMethodField()
+    # The day of the session, sent only for yesterday's session. It must be
+    # today or yesterday by the server's clock: a dialog left open past
+    # midnight is rejected instead of being saved on another day. session_date
+    # stays ignored: every older app sends it, from the phone's clock.
+    for_date = serializers.DateField(write_only=True, required=False)
     # Optional for older apps; the current app always sends it. Returned as a
     # string ("1.50", DRF default), null for sessions without a value.
     stimulation_current = PlainDecimalField(
@@ -63,6 +89,8 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
             "performed_by",
             "performed_by_name",
             "session_date",
+            "for_date",
+            "logged_late",
             "duration_minutes",
             "device_parameters",
             "doctor_notes",
@@ -70,7 +98,7 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         # device يُؤخذ دائماً من جهاز الحالة نفسها (case.device)، وليس من الطلب
-        read_only_fields = ["id", "device", "performed_by", "created_at"]
+        read_only_fields = ["id", "device", "performed_by", "logged_late", "created_at"]
 
     def get_performed_by_name(self, obj):
         if not obj.performed_by:
@@ -84,7 +112,7 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
         1. الحالة يجب أن تكون حالته (scoped_cases).
         2. لا جلسات على حالة مغلقة.
         3. لا يمكنه إرسال doctor_notes — هذا الحقل خاص بملاحظات الطبيب.
-        4. جلسة واحدة في اليوم فقط (زر "إنهاء الجلسة اليومية"). يُعاد
+        4. اليوم أو يوم أمس فقط (for_date)، وجلسة واحدة لكل يوم. يُعاد
            الفحص داخل قفل في create() لمنع طلبين متزامنين.
         """
         user = self.context["request"].user
@@ -101,9 +129,18 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "لا يمكن للمريض تعديل الحقول التالية: doctor_notes"
             )
-        if patient_logged_today(case):
-            raise serializers.ValidationError(DAILY_LIMIT_MESSAGE)
+        day = attrs.setdefault("for_date", timezone.localdate())
+        if day != timezone.localdate() and not can_be_logged_late(case, day):
+            raise serializers.ValidationError({"for_date": ONLY_YESTERDAY_MESSAGE})
+        self._check_free(case, day)
         return attrs
+
+    @staticmethod
+    def _check_free(case, day):
+        if session_exists_on(case, day):
+            raise serializers.ValidationError(
+                DAILY_LIMIT_MESSAGE if day == timezone.localdate() else YESTERDAY_LIMIT_MESSAGE
+            )
 
     def create(self, validated_data):
         # نسجّل تلقائياً من نفّذ الجلسة، وعلى أي جهاز (جهاز الحالة نفسها).
@@ -112,9 +149,36 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
         case = validated_data["case"]
         validated_data["performed_by"] = self.context["request"].user
         validated_data["device"] = case.device
-        validated_data["session_date"] = timezone.now()
+        day = validated_data.pop("for_date")
+        late = day != timezone.localdate()
+        validated_data["logged_late"] = late
+        validated_data["session_date"] = (
+            timezone.make_aware(datetime.combine(day, time(12))) if late else timezone.now()
+        )
         with transaction.atomic():
             Case.objects.select_for_update().get(pk=case.pk)
-            if patient_logged_today(case):
-                raise serializers.ValidationError(DAILY_LIMIT_MESSAGE)
+            self._check_free(case, day)
+            if late:  # "No" on one device, then "Yes" on another
+                MissedSessionAnswer.objects.filter(case=case, day=day).delete()
             return super().create(validated_data)
+
+
+class MissedSessionAnswerSerializer(serializers.Serializer):
+    """POST /api/sessions/yesterday/: "No, I had no session on [day]"."""
+
+    case = serializers.PrimaryKeyRelatedField(queryset=Case.objects.all())
+    day = serializers.DateField()
+
+    def validate(self, attrs):
+        case, day = attrs["case"], attrs["day"]
+        if not scoped_cases(self.context["request"].user).filter(pk=case.pk).exists():
+            raise serializers.ValidationError({"case": "لا يمكنك الإجابة لحالة لا تخصك."})
+        if not can_be_logged_late(case, day):
+            raise serializers.ValidationError({"day": "الإجابة ممكنة عن يوم أمس فقط."})
+        if session_exists_on(case, day):
+            raise serializers.ValidationError(YESTERDAY_LIMIT_MESSAGE)
+        return attrs
+
+    def create(self, validated_data):
+        # Answered twice (two devices): the first answer stays
+        return MissedSessionAnswer.objects.get_or_create(**validated_data)[0]

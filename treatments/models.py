@@ -59,14 +59,43 @@ class TreatmentSession(models.Model):
         help_text="Stimulation current used in this session, in microamps, µA (> 0, at most 2 decimals)",
     )
 
+    # The patient recorded yesterday's session today. session_date is then noon
+    # of that day (the real time is not known), created_at the recording time.
+    logged_late = models.BooleanField(
+        default=False, db_default=False,
+        help_text="Recorded by the patient one day after the session (the time of day is not known)",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-session_date", "-id"]
         indexes = [
-            # قاعدة "جلسة واحدة يومياً" (case + created_at__date) وجلسات الحالة
-            models.Index(fields=["case", "created_at"], name="session_case_created_idx"),
+            # One session per Baghdad day of session_date (session_exists_on)
+            models.Index(fields=["case", "session_date"], name="session_case_date_idx"),
         ]
 
     def __str__(self) -> str:
         return f"Session {self.session_date:%Y-%m-%d} - Case #{self.case_id}"
+
+
+class MissedSessionAnswer(models.Model):
+    """
+    The patient's "No, I had no session yesterday" for a day without a
+    recorded session; the app does not ask again about that day, on any of
+    the patient's devices. "Yes" is not stored here: it is the session itself
+    (TreatmentSession.logged_late).
+    """
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="missed_session_answers")
+    day = models.DateField(help_text="The day without a session (Baghdad)")
+    answered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-day", "-id"]
+        verbose_name = '"No session yesterday" answer'
+        verbose_name_plural = '"No session yesterday" answers'
+        constraints = [models.UniqueConstraint(fields=["case", "day"], name="unique_missed_session_answer")]
+
+    def __str__(self) -> str:
+        return f"No session on {self.day} - Case #{self.case_id}"

@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from accounts.models import User, UserRole
 from treatments.models import TreatmentSession
+from treatments.serializers import ask_about_yesterday
 
 from .attack_types import AttackTypes
 from .management.commands.seed_local_test import PASSWORD
@@ -52,8 +53,10 @@ class SeedLocalTestTests(TestCase):
         self.assertEqual({types.of(a) for a in attacks}, {*types.ranked, types.unclassified, types.removed})
         self.assertTrue(any((a.created_at - a.occurred_at).days >= 2 for a in attacks))  # back-dated
         self.assertGreater(case.sessions.count(), 20)
-        # Today is free, so the patient can end a session
-        self.assertFalse(TreatmentSession.objects.filter(created_at__date=timezone.localdate()).exists())
+        # Today is free, so the patient can end a session, and yesterday is asked about
+        self.assertFalse(TreatmentSession.objects.filter(session_date__date=timezone.localdate()).exists())
+        self.assertTrue(ask_about_yesterday(case))
+        self.assertEqual(TreatmentSession.objects.filter(logged_late=True).count(), 2)
         self.assertEqual(case.device.clinic.engineers()[0].username, "test_engineer")
         self.assertTrue(User.objects.get(username="test_manager").is_manager)
 

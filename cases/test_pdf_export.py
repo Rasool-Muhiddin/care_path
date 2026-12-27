@@ -146,6 +146,12 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(monthly[0][:7], ["Oct 2026", 3, 5, 1, 2, 1, 1])
         self.report(self.case_1, *self.range())  # and with the real list
 
+    def test_sessions_logged_late(self):
+        last = self.case_1.sessions.order_by("session_date").first()
+        self.case_1.sessions.filter(pk=last.pk).update(logged_late=True)
+        details, _ = self.report(self.case_1, *self.range())
+        self.assertRegex(details["Sessions"], r"^\d+ \(1 logged late: 2026-10-05\)$")
+
     def test_confirmed_days(self):
         first, last = self.range()
         confirmation = AttackLogConfirmation.objects.create(case=self.case_1, had_unlogged=False)

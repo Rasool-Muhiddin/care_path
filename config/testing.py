@@ -78,7 +78,8 @@ class CareWorldMixin:
             session_date=timezone.now(),
         )
         # جلسات قديمة (قبل يومين) حتى لا تحجز "جلسة اليوم" للمرضى
-        TreatmentSession.objects.update(created_at=timezone.now() - timedelta(days=2))
+        two_days_ago = timezone.now() - timedelta(days=2)
+        TreatmentSession.objects.update(created_at=two_days_ago, session_date=two_days_ago)
 
     def client_for(self, user=None):
         client = APIClient()

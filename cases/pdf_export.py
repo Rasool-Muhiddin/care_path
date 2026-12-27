@@ -571,6 +571,12 @@ def _confirmed_days(case, first, last):
     return sum(1 for i in range(past) if first + timedelta(days=i) in covered), past
 
 
+def _sessions_total(sessions):
+    """The number, and the days whose session was recorded a day later."""
+    late = [_date(timezone.localdate(s.session_date)) for s in sessions if s.logged_late]
+    return f"{len(sessions)} ({len(late)} logged late: {', '.join(late)})" if late else len(sessions)
+
+
 def _statistics_section(pdf, case, sessions, attacks, types, first, last):
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
     shown = types.shown_for(attacks)
@@ -594,7 +600,7 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last):
     pdf.section("Statistics")
     pdf.subsection("Period summary", f"{_date(first)} to {_date(last)}")
     rows = [
-        ("Sessions", len(sessions)),
+        ("Sessions", _sessions_total(sessions)),
         ("Attacks", len(attacks)),
         ("Average attacks / month", per_month),
         ("Average attack duration", duration),

@@ -24,7 +24,7 @@ class SessionInline(admin.TabularInline):
 
     model = TreatmentSession
     extra = 0
-    fields = ("session_date", "duration_minutes", "stimulation_current", "device", "performed_by", "doctor_notes", "created_at")
+    fields = ("session_date", "duration_minutes", "stimulation_current", "device", "performed_by", "doctor_notes", "logged_late", "created_at")
     readonly_fields = ("created_at",)
     autocomplete_fields = ("device", "performed_by")
     ordering = ("-session_date", "-id")

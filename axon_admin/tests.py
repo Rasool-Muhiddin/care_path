@@ -19,7 +19,7 @@ from chat.models import ChatMessage, DiscussionMessage, DiscussionReadState
 from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, DeviceType
 from notifications.models import DeviceToken
-from treatments.models import TreatmentSession
+from treatments.models import MissedSessionAnswer, TreatmentSession
 
 PROJECT_APPS = ("accounts", "devices", "cases", "treatments", "chat", "app_updates", "notifications")
 
@@ -45,6 +45,9 @@ class AdminWorldMixin(CareWorldMixin):
             severity=5, took_medication=True,
         )
         cls.confirmation = AttackLogConfirmation.objects.create(case=cls.case_1, had_unlogged=False)
+        cls.no_session = MissedSessionAnswer.objects.create(
+            case=cls.case_1, day=timezone.localdate() - timedelta(days=1),
+        )
         cls.visit = CaseVisit.objects.create(case=cls.case_1, created_by=cls.doctor_a, side_effects="None")
         cls.chat = ChatMessage.objects.create(case=cls.case_1, sender=cls.patient_1, text="hello doctor")
         cls.room = DiscussionMessage.objects.create(sender=cls.doctor_a, text="room text")
@@ -71,7 +74,7 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
     def test_changelists_and_change_pages_load(self):
         objects = [
             self.patient_1, self.doctor_a, self.engineer, self.case_1, self.orphan_case, self.session_1,
-            self.attack, self.confirmation, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.read_state, self.version, self.push,
+            self.attack, self.confirmation, self.no_session, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.read_state, self.version, self.push,
             self.clinic, self.dtype, self.device_1, self.device_free,
         ]
         for obj in objects:
@@ -159,6 +162,7 @@ class DashboardTests(AdminWorldMixin, TestCase):
         TreatmentSession.objects.filter(pk=self.session_2.pk).update(
             session_date=timezone.now() - timedelta(days=10)
         )
+        TreatmentSession.objects.filter(pk=self.session_1.pk).update(session_date=timezone.now())
         d = dashboard_stats()
         self.assertEqual((d["patients"], d["doctors"], d["engineers"]), (4, 2, 2))
         self.assertEqual((d["active_cases"], d["closed_cases"]), (3, 0))

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_type.dart';
@@ -98,6 +100,34 @@ void main() {
     expect(isBaghdadToday(startOfToday.subtract(const Duration(minutes: 1))), isFalse);
     expect(isBaghdadToday(startOfToday.add(const Duration(hours: 23, minutes: 59))), isTrue);
     expect(isBaghdadToday(startOfToday.add(const Duration(hours: 24))), isFalse);
+  });
+
+  group('session green', () {
+    double contrast(Color a, Color b) {
+      final (la, lb) = (a.computeLuminance(), b.computeLuminance());
+      return ((la > lb ? la : lb) + 0.05) / ((la > lb ? lb : la) + 0.05);
+    }
+
+    test('is pale, readable, and not the green of a seizure type', () {
+      expect(contrast(sessionColor, onSessionColor), greaterThan(7)); // WCAG AAA
+      final green = HSLColor.fromColor(SeverityColor.green.color);
+      expect(HSLColor.fromColor(sessionColor).lightness - green.lightness, greaterThan(0.3));
+      // Every badge stands out through its dark outline
+      for (final c in SeverityColor.values) {
+        expect(contrast(c.color, sessionColor) > 1.8 || contrast(onSessionColor, sessionColor) > 7, isTrue);
+      }
+    });
+
+    test('the current chart does not use it: a green line would read as a seizure type', () {
+      expect(currentLineColor, isNot(sessionColor));
+      expect(HSLColor.fromColor(currentLineColor).saturation, lessThan(0.3));
+    });
+
+    test('is the same in the PDF calendar', () {
+      final fill = RegExp(r'_SESSION_FILL = \((\d+), (\d+), (\d+)\)')
+          .firstMatch(File('cases/pdf_export.py').readAsStringSync())!;
+      expect(Color.fromARGB(255, int.parse(fill[1]!), int.parse(fill[2]!), int.parse(fill[3]!)), sessionColor);
+    });
   });
 
   testWidgets('month/year picker jumps to another year', (tester) async {
@@ -275,6 +305,30 @@ void main() {
         expect(find.text(line), findsOneWidget);
       }
     });
+
+    for (final staff in [true, false]) {
+      testWidgets('session days are pale green with dark text (${staff ? 'staff' : 'patient'})', (tester) async {
+        await pump(tester, [session(1, 20, 2100)], [
+          attack(1, utc(20), type: SeizureType.generalizedTonic), // green
+          attack(2, utc(22), type: SeizureType.generalizedTonic),
+        ], staff: staff);
+        expect(fillOf(tester, '20'), sessionColor);
+        expect(tester.widget<Text>(find.text('20')).style!.color, onSessionColor);
+        expect(fillOf(tester, '22'), isNull);
+        if (!staff) return;
+        expect(tester.widget<Text>(find.text('2100')).style!.color, onSessionColor);
+        AttackTypeBadge badgeOn(String day) =>
+            tester.widget<AttackTypeBadge>(find.descendant(of: cellOf(day), matching: badge()));
+        expect(badgeOn('20').onLight, isTrue);
+        expect(badgeOn('22').onLight, isFalse);
+
+        // Selected: a dark ring, a white one would not show on the pale fill
+        await tester.tap(find.text('20'));
+        await tester.pump();
+        final border = (tester.widget<Container>(cellOf('20')).decoration as BoxDecoration).border! as Border;
+        expect(border.top.color, onSessionColor);
+      });
+    }
 
     testWidgets('counted on the Baghdad day it happened, not the day it was logged', (tester) async {
       await pump(tester, const [], [

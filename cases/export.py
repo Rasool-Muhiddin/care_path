@@ -39,7 +39,8 @@ _HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
 _SECTION_FONT = Font(bold=True, size=12, color="1F3A5F")
 _TITLE_FONT = Font(bold=True, size=14)
 _WRAP = Alignment(wrap_text=True, vertical="top")
-# Chart series that are not a seizure type: no color a type could have
+# Chart series that are not a seizure type: no color a type could have. Sessions
+# stay neutral here: their bar stands next to the one of a green seizure type.
 _SESSIONS_COLOR, _ALL_ATTACKS_COLOR = "CBD5E1", "8B5CF6"
 
 

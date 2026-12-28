@@ -33,7 +33,6 @@ class StaffSessionCalendar extends ConsumerWidget {
             sessions: sessions,
             attacks: attacks,
             types: AttackTypes.of(caseModel),
-            accent: sessionColor,
             strings: SessionCalendarStrings.en,
             showCurrent: true,
           );

@@ -28,7 +28,7 @@ class CurrentVsAttacksChart extends StatefulWidget {
   /// The colors of the case (AttackTypes.legendFor)
   final List<AttackType> legend;
 
-  static const Color currentColor = sessionColor;
+  static const Color currentColor = currentLineColor;
   static const double pointRadius = 5;
   static const double pieRadius = 9;
 

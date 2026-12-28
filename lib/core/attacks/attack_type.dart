@@ -7,9 +7,17 @@ import 'severity_color.dart';
 
 export 'severity_color.dart';
 
-/// Session days and the current line on staff screens. Neutral: green, blue
-/// and the rest are seizure types there.
-const Color sessionColor = Color(0xFFCBD5E1);
+/// Fill of a session day in every calendar (doctor, engineer, patient; the PDF
+/// has the same in cases/pdf_export.py). Opaque and much paler than
+/// [SeverityColor.green], the badge of a green seizure type, which can sit on
+/// it. Text on it is [onSessionColor].
+const Color sessionColor = Color(0xFFBBF7D0);
+const Color onSessionColor = Color(0xFF111827);
+
+/// The line and the points without attacks in the current chart. A neutral
+/// light slate: no seizure type has it, and it is much lighter than the grey
+/// of attacks without a type.
+const Color currentLineColor = Color(0xFFCBD5E1);
 
 /// What an attack is shown as. [severityColor]: null = grey.
 @immutable

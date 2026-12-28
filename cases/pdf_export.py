@@ -61,9 +61,9 @@ _RLM, _LRM = "\u200f", "\u200e"  # invisible right-to-left / left-to-right marks
 # around them; the bidi algorithm does not need them.
 _DIRECTION_MARKS = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
-# Session days: neutral, as in the app's staff calendar. Green, blue and the
-# rest are seizure types there; the grey of attacks without a type is darker.
-_SESSION_FILL = (211, 219, 230)
+# Session days: the app's sessionColor (#BBF7D0, lib/core/attacks/attack_type.dart),
+# much paler than the badge of a green seizure type (attack_types.py).
+_SESSION_FILL = (187, 247, 208)
 _OUTSIDE_FILL = (246, 246, 246)
 _OUTSIDE_TEXT = (165, 170, 176)
 _GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days

@@ -113,7 +113,6 @@ class SessionCalendar extends StatefulWidget {
     super.key,
     required this.sessions,
     required this.strings,
-    this.accent = AppAccent.patient,
     this.showCurrent = false,
     this.attacks,
     this.types,
@@ -121,7 +120,6 @@ class SessionCalendar extends StatefulWidget {
 
   final List<SessionModel> sessions;
   final SessionCalendarStrings strings;
-  final Color accent;
 
   /// Doctor and engineer: taller day cells with the day's attacks above the
   /// day number (one count per seizure type, in its color, only for types
@@ -248,7 +246,6 @@ class _SessionCalendarState extends State<SessionCalendar> {
             attacks: widget.showCurrent && widget.attacks != null ? _attacksByDay[_selectedKey] ?? const [] : null,
             types: widget.types,
             strings: s,
-            accent: widget.accent,
           ),
         ],
       ],
@@ -317,7 +314,6 @@ class _SessionCalendarState extends State<SessionCalendar> {
                 label: s.monthNames[m - 1],
                 isCurrent: _pickerYear == _year && m == _month,
                 hasSessions: _byDay.keys.any((k) => k ~/ 100 == _pickerYear * 100 + m),
-                accent: widget.accent,
                 onTap: () => _goTo(_pickerYear, m),
               ),
           ],
@@ -372,11 +368,6 @@ class _SessionCalendarState extends State<SessionCalendar> {
     return Column(children: rows);
   }
 
-  /// Staff: the neutral [sessionColor] is much lighter than the patient's
-  /// green, so less of it keeps the white numbers readable.
-  double _fillAlpha({bool selected = false}) =>
-      widget.showCurrent ? (selected ? 0.42 : 0.26) : (selected ? 0.85 : 0.45);
-
   static const int _countsPerRow = 3;
 
   /// A day of the visible month has more types than fit in one row; all its
@@ -394,11 +385,12 @@ class _SessionCalendarState extends State<SessionCalendar> {
     final dayAttacks = _attacksByDay[key] ?? const <AttackEventModel>[];
     final isSelected = key == _selectedKey;
     final isToday = key == todayKey;
-    final accent = widget.accent;
+    // The outline has to show on the pale session fill as well
+    final ink = hasSession ? onSessionColor : Colors.white;
     final dayText = Text(
       '$day',
       style: TextStyle(
-        color: hasSession ? Colors.white : Colors.white70,
+        color: hasSession ? onSessionColor : Colors.white70,
         fontWeight: hasSession || isToday ? FontWeight.w700 : FontWeight.normal,
         fontSize: 13,
       ),
@@ -414,12 +406,12 @@ class _SessionCalendarState extends State<SessionCalendar> {
         child: Container(
           height: cellHeight,
           decoration: BoxDecoration(
-            color: hasSession ? accent.withValues(alpha: _fillAlpha(selected: isSelected)) : null,
+            color: hasSession ? sessionColor : null,
             borderRadius: BorderRadius.circular(10),
             border: isSelected
-                ? Border.all(color: Colors.white, width: 1.6)
+                ? Border.all(color: ink, width: 2)
                 : isToday
-                    ? Border.all(color: Colors.white54)
+                    ? Border.all(color: ink.withValues(alpha: 0.54))
                     : null,
           ),
           child: Stack(
@@ -441,7 +433,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
                   // Staff cells: beside the day number, clear of the attack count
                   top: !widget.showCurrent ? 1 : (_hasTwoCountRows ? 47 : 27),
                   end: 3,
-                  child: Text('$count', style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
+                  child: Text('$count', style: const TextStyle(color: onSessionColor, fontSize: 9, fontWeight: FontWeight.w700)),
                 ),
             ],
           ),
@@ -459,7 +451,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
     required List<AttackEventModel> attacks,
     required String? current,
   }) {
-    const currentStyle = TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600, height: 1.2);
+    const currentStyle = TextStyle(color: onSessionColor, fontSize: 10, fontWeight: FontWeight.w600, height: 1.2);
     final counts = widget.types!.dayCounts(attacks);
     Widget line(Widget? child, {int flex = 1}) => Expanded(
           flex: flex,
@@ -487,7 +479,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
                             children: [
                               for (final (i, (type, count)) in counts.skip(r).take(_countsPerRow).indexed) ...[
                                 if (i > 0) const SizedBox(width: 1.5),
-                                AttackTypeBadge(type, '$count', compact: counts.length > 1),
+                                AttackTypeBadge(type, '$count', compact: counts.length > 1, onLight: current != null),
                               ],
                             ],
                           ),
@@ -524,7 +516,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Row(mainAxisSize: MainAxisSize.min, children: [
-          swatch(widget.accent.withValues(alpha: _fillAlpha())),
+          swatch(sessionColor),
           const SizedBox(width: 6),
           Text(s.legendSession, style: legendText),
         ]),
@@ -550,7 +542,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
         if (!_picking)
           Text(
             s.sessionsInMonth(_sessionsInVisibleMonth),
-            style: TextStyle(color: widget.accent, fontSize: 12, fontWeight: FontWeight.w700),
+            style: const TextStyle(color: sessionColor, fontSize: 12, fontWeight: FontWeight.w700),
           ),
       ],
     );
@@ -562,14 +554,12 @@ class _PickerCell extends StatelessWidget {
     required this.label,
     required this.isCurrent,
     required this.hasSessions,
-    required this.accent,
     required this.onTap,
   });
 
   final String label;
   final bool isCurrent;
   final bool hasSessions;
-  final Color accent;
   final VoidCallback onTap;
 
   @override
@@ -582,7 +572,7 @@ class _PickerCell extends StatelessWidget {
         decoration: BoxDecoration(
           color: isCurrent ? Colors.white.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.05),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: hasSessions ? accent.withValues(alpha: 0.7) : Colors.white12),
+          border: Border.all(color: hasSessions ? sessionColor.withValues(alpha: 0.7) : Colors.white12),
         ),
         child: Text(
           label,
@@ -609,7 +599,6 @@ class _DayDetails extends StatelessWidget {
     required this.attacks,
     required this.types,
     required this.strings,
-    required this.accent,
   });
 
   final int dayKey;
@@ -619,7 +608,6 @@ class _DayDetails extends StatelessWidget {
   final List<AttackEventModel>? attacks;
   final AttackTypes? types;
   final SessionCalendarStrings strings;
-  final Color accent;
 
   static String _dateTime(DateTime d) {
     final t = toBaghdad(d);
@@ -658,7 +646,7 @@ class _DayDetails extends StatelessWidget {
             children: [
               Icon(
                 sessions.isEmpty ? Icons.event_busy : Icons.event_available,
-                color: sessions.isEmpty ? Colors.white60 : accent,
+                color: sessions.isEmpty ? Colors.white60 : sessionColor,
                 size: 18,
               ),
               const SizedBox(width: 8),

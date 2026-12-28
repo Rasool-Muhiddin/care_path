@@ -7,6 +7,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
@@ -197,7 +198,7 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
 
                 const SizedBox(height: 28),
                 sessionsAsync.when(
-                  loading: () => const SizedBox.shrink(),
+                  loading: () => const Skeleton(child: SkeletonHeader()),
                   error: (_, __) => const SizedBox.shrink(),
                   data: (sessions) => SectionHeader(
                     titleStyle: _Txt.sectionTitleMedium,
@@ -222,10 +223,7 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                 ),
                 const SizedBox(height: 10),
                 sessionsAsync.when(
-                  loading: () => const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                  ),
+                  loading: () => const SkeletonCalendar(staff: true),
                   error: (e, _) => _InlineStatePanel(
                     icon: Icons.error_outline,
                     color: AppAccent.unlinked,

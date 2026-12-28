@@ -8,6 +8,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import '../models/device_model.dart';
@@ -314,7 +315,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                   ),
                   const SizedBox(height: 4),
                   patientsAsync.when(
-                    loading: () => const LinearProgressIndicator(color: Colors.white),
+                    loading: () => const SkeletonField(),
                     error: (e, _) => _InlineErrorPanel(
                       message: 'Failed to load patients: $e',
                       onRetry: () => ref.invalidate(patientsListProvider),
@@ -354,7 +355,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                   _sectionTitle('Device (optional)', icon: Icons.memory_outlined, color: AppAccent.device),
                   const SizedBox(height: 8),
                   devicesAsync.when(
-                    loading: () => const LinearProgressIndicator(color: Colors.white),
+                    loading: () => const SkeletonField(),
                     error: (e, _) => _InlineErrorPanel(
                       message: 'Failed to load devices: $e',
                       onRetry: () => ref.invalidate(devicesListProvider(null)),

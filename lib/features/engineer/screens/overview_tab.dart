@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../doctor/models/case_model.dart';
 import '../../doctor/models/patient_model.dart';
 import '../engineer_providers.dart';
@@ -59,7 +60,16 @@ class OverviewTab extends ConsumerWidget {
         cases.isLoading ||
         devices.isLoading ||
         clinics.isLoading) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white));
+      return const SkeletonPage(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+        children: [
+          SkeletonHeader(),
+          SkeletonStats(count: 6),
+          SizedBox(height: 28),
+          SkeletonHeader(),
+          SkeletonRows(count: 4),
+        ],
+      );
     }
     final error = doctors.hasError
         ? doctors.error

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/glass_container.dart';
+import '../../core/widgets/skeleton.dart';
 import '../doctor/models/case_model.dart';
 import 'case_visit_model.dart';
 import 'visit_repository.dart';
@@ -22,7 +23,7 @@ class VisitsEntryCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(caseVisitsProvider(latestVisitQuery(caseModel.id))).when(
-          loading: () => 'Loading…',
+          loading: () => null,
           error: (_, __) => 'Could not load the visits',
           data: (page) => page.visits.isEmpty
               ? 'No visits recorded yet'
@@ -47,7 +48,13 @@ class VisitsEntryCard extends ConsumerWidget {
                   children: [
                     const Text('Visits', style: AppText.sectionTitle),
                     const SizedBox(height: 2),
-                    Text(summary, style: AppText.sectionSubtitle),
+                    if (summary == null)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Skeleton(child: Bone(width: 170, height: 10)),
+                      )
+                    else
+                      Text(summary, style: AppText.sectionSubtitle),
                   ],
                 ),
               ),

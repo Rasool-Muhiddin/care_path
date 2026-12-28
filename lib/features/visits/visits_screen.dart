@@ -9,6 +9,7 @@ import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/auto_direction.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
+import '../../core/widgets/skeleton.dart';
 import '../doctor/models/case_model.dart';
 import 'case_visit_model.dart';
 import 'visit_form_screen.dart';
@@ -140,7 +141,16 @@ class _VisitsScreenState extends ConsumerState<VisitsScreen> {
                 ),
                 Expanded(
                   child: visits.when(
-                    loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+                    loading: () => const SkeletonPage(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        SkeletonTextCard(lines: 5),
+                        SizedBox(height: 12),
+                        SkeletonTextCard(lines: 5),
+                        SizedBox(height: 12),
+                        SkeletonTextCard(lines: 5),
+                      ],
+                    ),
                     error: (e, _) => ErrorView(
                       message: 'Failed to load visits: $e',
                       onRetry: () => ref.invalidate(caseVisitsProvider),

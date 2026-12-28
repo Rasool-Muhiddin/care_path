@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
@@ -138,10 +139,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 10),
                   sessionsAsync.when(
-                    loading: () => const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                    ),
+                    loading: () => const SkeletonCalendar(staff: true),
                     error: (e, _) => GlassContainer(
                       padding: const EdgeInsets.all(14),
                       child: Text('Failed to load sessions: $e', style: AppText.error),

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../engineer_providers.dart';
 import '../models/engineer_device_model.dart';
 import 'device_details_screen.dart';
@@ -40,7 +41,7 @@ class DevicesTab extends ConsumerWidget {
         backgroundColor: Colors.white,
         onRefresh: () async => ref.invalidate(devicesListProvider),
         child: devicesAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+          loading: () => const SkeletonPage.list(),
           error: (error, _) => ErrorView(
             message: error.toString(),
             onRetry: () => ref.invalidate(devicesListProvider),

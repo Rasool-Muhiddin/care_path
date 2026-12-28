@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../engineer_providers.dart';
 import '../models/clinic_model.dart';
 import '../models/device_type_model.dart';
@@ -128,7 +129,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                   const Text('Device Type', style: _Txt.sectionTitle),
                   const SizedBox(height: 8),
                   deviceTypesAsync.when(
-                    loading: () => const LinearProgressIndicator(color: Colors.white),
+                    loading: () => const SkeletonField(),
                     error: (e, _) => Text('Failed to load device types: $e',
                         style: const TextStyle(color: Colors.redAccent)),
                     data: (types) {
@@ -169,7 +170,7 @@ class _AddDeviceScreenState extends ConsumerState<AddDeviceScreen> {
                   const Text('Clinic (optional)', style: _Txt.sectionTitle),
                   const SizedBox(height: 8),
                   clinicsAsync.when(
-                    loading: () => const LinearProgressIndicator(color: Colors.white),
+                    loading: () => const SkeletonField(),
                     error: (e, _) => Text('Failed to load clinics: $e',
                         style: const TextStyle(color: Colors.redAccent)),
                     data: (clinics) {

@@ -12,6 +12,7 @@ import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/attack_list.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/session_calendar.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../chat/logic/chat_notifier.dart';
 import '../../doctor/models/case_model.dart' show CaseModel, CaseStatus;
 import '../models/session_model.dart';
@@ -261,7 +262,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                 Text('مرحباً $username', style: AppText.headline),
                 const SizedBox(height: 12),
                 caseAsync.when(
-                  loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+                  loading: () => const SkeletonTextCard(),
                   error: (error, _) => _ErrorView(
                     message: error.toString(),
                     onRetry: () => ref.invalidate(myCaseProvider),
@@ -273,13 +274,13 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                 ),
                 const SizedBox(height: 16),
                 caseAsync.when(
-                  loading: () => const SizedBox.shrink(),
+                  loading: () => const Skeleton(child: Bone(height: 52, radius: 14)),
                   // خطأ تحميل الحالة معروض مرة واحدة بأعلى الشاشة مع زر إعادة المحاولة
                   error: (_, __) => const SizedBox.shrink(),
                   data: (myCase) {
                     if (myCase == null) return const SizedBox.shrink();
                     return sessionsAsync.when(
-                      loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+                      loading: () => const Skeleton(child: Bone(height: 52, radius: 14)),
                       // خطأ الجلسات معروض في قسم "جلساتي" بالأسفل مع زر إعادة المحاولة
                       error: (_, __) => const SizedBox.shrink(),
                       data: (sessions) {
@@ -349,7 +350,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                 ],
                 const SizedBox(height: 16),
                 caseAsync.when(
-                  loading: () => const SizedBox.shrink(),
+                  loading: () => const SkeletonStats(),
                   // خطأ تحميل الحالة معروض مرة واحدة بأعلى الشاشة مع زر إعادة المحاولة
                   error: (_, __) => const SizedBox.shrink(),
                   data: (myCase) {
@@ -374,10 +375,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                   ),
                   const SizedBox(height: 10),
                   attacksAsync.when(
-                    loading: () => const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                    ),
+                    loading: () => const SkeletonRows(),
                     error: (error, _) => _ErrorView(
                       message: error.toString(),
                       onRetry: () => ref.invalidate(caseAttacksProvider(loadedCase.id)),
@@ -427,10 +425,7 @@ class _PatientHomeScreenState extends ConsumerState<PatientHomeScreen> {
                 ),
                 const SizedBox(height: 10),
                 sessionsAsync.when(
-                  loading: () => const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                  ),
+                  loading: () => const SkeletonCalendar(),
                   error: (error, _) => _ErrorView(
                     message: error.toString(),
                     onRetry: () => ref.invalidate(mySessionsProvider),

@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/time/baghdad_time.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import 'case_details_screen.dart';
@@ -126,8 +127,7 @@ class _DoctorHomeScreenState extends ConsumerState<DoctorHomeScreen> {
                   child: RefreshIndicator(
                     onRefresh: () async => reload(),
                     child: casesAsync.when(
-                      loading: () =>
-                          const Center(child: CircularProgressIndicator(color: Colors.white)),
+                      loading: () => const SkeletonPage.list(),
                       error: (error, _) => ErrorView(
                         message: error.toString(),
                         onRetry: reload,
@@ -435,7 +435,7 @@ class _CaseTile extends ConsumerWidget {
                         Text(caseModel.diagnosisType.label, style: AppText.tileSubtitle),
                         const Text(' • ', style: TextStyle(color: Colors.white38)),
                         sessionsAsync.when(
-                          loading: () => const Text('...', style: AppText.tileSubtitle),
+                          loading: () => const Skeleton(child: Bone(width: 64, height: 10)),
                           error: (_, __) => const Text('Sessions: —', style: AppText.tileSubtitle),
                           data: (sessions) {
                             final completedToday = sessions.any((s) => isBaghdadToday(s.sessionDate));

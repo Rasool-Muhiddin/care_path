@@ -6,6 +6,7 @@ import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/auto_direction.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../chat/data/engineer_conversation_model.dart';
 import '../../chat/logic/engineer_inbox_notifier.dart';
 
@@ -49,7 +50,11 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                 ),
                 Expanded(
                   child: ref.watch(linkedPatientsProvider).when(
-                        loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+                        loading: () => const SkeletonPage.list(
+                          header: false,
+                          separate: true,
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                        ),
                         error: (e, _) => ErrorView(
                           message: 'Failed to load patients: $e',
                           onRetry: () => ref.invalidate(linkedPatientsProvider),

@@ -6,6 +6,7 @@ import '../../../core/models/supervising_engineers.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../engineer_providers.dart';
 import '../models/clinic_model.dart';
 import 'add_clinic_dialog.dart';
@@ -45,7 +46,7 @@ class ClinicsTab extends ConsumerWidget {
         backgroundColor: Colors.white,
         onRefresh: () async => ref.invalidate(clinicsListProvider),
         child: clinicsAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+          loading: () => const SkeletonPage.list(),
           error: (error, _) => ErrorView(
             message: error.toString(),
             onRetry: () => ref.invalidate(clinicsListProvider),

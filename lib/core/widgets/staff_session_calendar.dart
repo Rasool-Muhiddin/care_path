@@ -7,6 +7,7 @@ import '../../features/doctor/models/case_model.dart';
 import '../../features/patient/models/session_model.dart';
 import '../theme/app_theme.dart';
 import 'session_calendar.dart';
+import 'skeleton.dart';
 
 /// The session calendar on the doctor's and engineer's case screens: session
 /// days with their stimulation current, plus the attacks per day by type.
@@ -27,6 +28,8 @@ class StaffSessionCalendar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final attacksAsync = ref.watch(caseAttacksProvider(caseModel.id));
     final attacks = attacksAsync.valueOrNull;
+    // Attacks alone also fill the calendar: not "no sessions" until they are known
+    if (sessions.isEmpty && attacksAsync.isLoading && attacks == null) return const SkeletonCalendar(staff: true);
     final calendar = sessions.isEmpty && (attacks ?? const []).isEmpty
         ? empty
         : SessionCalendar(

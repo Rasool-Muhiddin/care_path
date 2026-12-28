@@ -5,6 +5,7 @@ import '../../../core/auth/auth_state.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../engineer_providers.dart';
 import '../models/device_type_model.dart';
 import 'add_device_type_dialog.dart';
@@ -44,7 +45,7 @@ class DeviceTypesTab extends ConsumerWidget {
         backgroundColor: Colors.white,
         onRefresh: () async => ref.invalidate(deviceTypesListProvider),
         child: typesAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator(color: Colors.white)),
+          loading: () => const SkeletonPage.list(),
           error: (error, _) => ErrorView(
             message: error.toString(),
             onRetry: () => ref.invalidate(deviceTypesListProvider),

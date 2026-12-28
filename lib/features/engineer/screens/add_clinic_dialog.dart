@@ -5,6 +5,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../engineer_providers.dart';
 import '../models/clinic_model.dart';
 import '../models/engineer_model.dart';
@@ -159,7 +160,7 @@ class _AddClinicDialogState extends ConsumerState<_AddClinicDialog> {
                 ),
                 const SizedBox(height: 8),
                 engineersAsync.when(
-                  loading: () => const LinearProgressIndicator(color: Colors.white),
+                  loading: () => const SkeletonLines(3),
                   error: (e, _) => Text('Failed to load engineers: $e', style: AppText.error),
                   data: (engineers) => _EngineersChecklist(
                     engineers: engineers,

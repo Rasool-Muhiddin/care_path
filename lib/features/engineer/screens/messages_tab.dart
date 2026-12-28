@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/glass_container.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../chat/data/engineer_conversation_model.dart';
 import '../../chat/logic/chat_notifier.dart';
 import '../../chat/logic/engineer_inbox_notifier.dart';
@@ -90,7 +91,7 @@ class MessagesTab extends ConsumerWidget {
   Widget _buildBody(BuildContext context, WidgetRef ref, EngineerInboxState state, bool mine) {
     final notifier = ref.read(engineerInboxProvider(mine).notifier);
     if (state.isLoading && state.items.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white));
+      return const SkeletonPage.list(header: false, separate: true, padding: EdgeInsets.fromLTRB(14, 8, 14, 0));
     }
     if (state.error != null && state.items.isEmpty) {
       return ErrorView(message: state.error.toString(), onRetry: notifier.refresh);
@@ -118,16 +119,7 @@ class MessagesTab extends ConsumerWidget {
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
           if (index == state.items.length) {
-            return const Padding(
-              padding: EdgeInsets.all(12),
-              child: Center(
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
-                ),
-              ),
-            );
+            return const SkeletonRows(count: 1, separate: true); // the next page
           }
           final conversation = state.items[index];
           return _ConversationTile(

@@ -13,6 +13,7 @@ import '../../core/widgets/current_vs_attacks_chart.dart';
 import '../../core/widgets/glass_container.dart';
 import '../../core/widgets/ltr_scope.dart';
 import '../../core/widgets/sessions_vs_attacks_chart.dart';
+import '../../core/widgets/skeleton.dart';
 import '../doctor/models/case_model.dart';
 import '../patient/models/session_model.dart';
 import '../patient/models/stimulation_current.dart';
@@ -150,7 +151,19 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
     if (error != null) {
       body = ErrorView(message: error.toString(), onRetry: _refresh);
     } else if (!sessions.hasValue || !attacks.hasValue || !confirmations.hasValue) {
-      body = const Center(child: CircularProgressIndicator(color: Colors.white));
+      body = const SkeletonPage(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+        children: [
+          SkeletonHeader(),
+          Bone(height: 44, radius: 14),
+          SizedBox(height: 28),
+          SkeletonStats(count: 4),
+          SizedBox(height: 24),
+          SkeletonChart(),
+          SizedBox(height: 24),
+          SkeletonChart(),
+        ],
+      );
     } else {
       final analysis = AttackAnalysis(
         caseCreatedAt: c.createdAt,
@@ -480,10 +493,7 @@ class AttackSummaryCard extends ConsumerWidget {
     final c = caseModel;
     final attacksAsync = ref.watch(caseAttacksProvider(c.id));
     Widget stats = attacksAsync.when(
-      loading: () => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 12),
-        child: Center(child: CircularProgressIndicator(color: Colors.white)),
-      ),
+      loading: () => const SkeletonStats(),
       error: (e, _) => Text('Failed to load attacks: $e', style: AppText.error),
       data: (attacks) {
         final analysis = AttackAnalysis(

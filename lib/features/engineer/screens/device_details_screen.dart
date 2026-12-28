@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../doctor/models/case_model.dart' show CaseStatus;
 import '../engineer_providers.dart';
 import '../models/case_summary_model.dart';
@@ -78,10 +79,7 @@ class _DeviceDetailsScreenState extends ConsumerState<DeviceDetailsScreen> {
                   const Text('Linked Cases', style: _Txt.sectionTitleMedium),
                   const SizedBox(height: 8),
                   casesAsync.when(
-                    loading: () => const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator(color: Colors.white)),
-                    ),
+                    loading: () => const SkeletonRows(count: 2, separate: true),
                     error: (e, _) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       child: Text('Failed to load cases: $e',

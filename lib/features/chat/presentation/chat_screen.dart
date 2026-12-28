@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart'; // عدّل المسار إذا كان مختلفًا
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/permissions/user_role.dart';
@@ -11,6 +12,7 @@ import '../../doctor/models/case_model.dart';
 import '../data/engineer_conversation_model.dart';
 import '../logic/chat_notifier.dart';
 import '../logic/engineer_inbox_notifier.dart';
+import 'chat_message_list.dart';
 import 'voice_message_widgets.dart';
 
 /// Chat-only background: a deep teal-to-navy gradient with a soft glow
@@ -98,10 +100,13 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _controller = TextEditingController();
   InquiryType? _selectedInquiryType;
-  bool _isSending = false;
+
+  // قيم مستقلة لا setState: الكتابة والإرسال يعيدان بناء شريط الكتابة وحده،
+  // لا الرسائل المعروضة.
+  final _isSending = ValueNotifier(false);
 
   /// زر الميكروفون يظهر مكان زر الإرسال حين يكون الحقل فارغاً
-  bool _hasText = false;
+  final _hasText = ValueNotifier(false);
   final _recorder = VoiceRecorderController();
 
   // المشغّل يُنشأ عند أول رسالة صوتية معروضة فقط
@@ -112,10 +117,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _controller.addListener(() {
-      final hasText = _controller.text.trim().isNotEmpty;
-      if (hasText != _hasText) setState(() => _hasText = hasText);
-    });
+    _controller.addListener(() => _hasText.value = _controller.text.trim().isNotEmpty);
   }
 
   /// تغيير القناة يلغي أي تسجيل جارٍ ويوقف التشغيل: الرسالة الصوتية تخص
@@ -157,9 +159,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ? (inquiryType == InquiryType.technical ? 'إلى: المهندس' : 'إلى: $doctorLabel')
         : null;
     final conversation = ChatConversation(widget.caseId, inquiryType);
-    final state = ref.watch(chatProvider(conversation));
+    // الرسائل نفسها تراقبها القائمة وحدها (_buildMessages)
+    final caseStatus = ref.watch(chatProvider(conversation).select((s) => s.caseStatus));
     // الحالة المغلقة لا تقبل رسائل (الخادم يرفض بـ 403)؛ القراءة تبقى متاحة
-    final isCaseClosed = (state.caseStatus ?? widget.initialCaseStatus) == CaseStatus.closed;
+    final isCaseClosed = (caseStatus ?? widget.initialCaseStatus) == CaseStatus.closed;
     // صار للقراءة فقط أثناء التسجيل (أُغلقت الحالة أو تغيّر مهندس العيادة):
     // لا يبقى تسجيل بلا واجهة
     if ((isCaseClosed || isEngineerMedicalReadOnly || isEngineerTechnicalReadOnly) && _recorder.isActive) {
@@ -210,64 +213,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               if (recipientLabel != null) _RecipientBanner(label: recipientLabel),
               Expanded(
-                child: state.isLoading && state.messages.isEmpty
-                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
-                    : NotificationListener<ScrollUpdateNotification>(
-                        // التمرير لأعلى حتى بداية القائمة يحمّل الرسائل الأقدم
-                        onNotification: (notification) {
-                          final delta = notification.scrollDelta ?? 0;
-                          if (delta < 0 && notification.metrics.pixels <= 80) {
-                            ref.read(chatProvider(conversation).notifier).loadOlder();
-                          }
-                          return false;
-                        },
-                        child: ListView.builder(
-                          padding: const EdgeInsets.all(12),
-                          // صف إضافي في الأعلى ما دام في الخادم رسائل أقدم
-                          itemCount: state.messages.length + (state.hasOlder ? 1 : 0),
-                          itemBuilder: (context, index) {
-                            if (state.hasOlder && index == 0) {
-                              return _LoadOlderRow(
-                                isLoading: state.isLoadingOlder,
-                                label: isStaff ? 'Load earlier messages' : 'عرض الرسائل الأقدم',
-                                onPressed: () => ref.read(chatProvider(conversation).notifier).loadOlder(),
-                              );
-                            }
-                            final msg = state.messages[index - (state.hasOlder ? 1 : 0)];
-                            return Align(
-                              alignment: msg.isMine ? Alignment.centerRight : Alignment.centerLeft,
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
-                                child: Container(
-                                  margin: const EdgeInsets.symmetric(vertical: 4),
-                                  child: GlassContainer(
-                                    borderRadius: 14,
-                                    opacity: msg.isMine ? 0.22 : 0.10,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        if (!msg.isMine) Text(msg.senderName, style: _Txt.senderName),
-                                        if (msg.isVoice)
-                                          VoiceMessageContent(
-                                            message: msg,
-                                            playback: _playback,
-                                            onError: _showPlaybackError,
-                                          )
-                                        else
-                                          Text(
-                                            msg.text,
-                                            style: msg.isMine ? _Txt.bubbleTextMine : _Txt.bubbleTextTheirs,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
+                child: Consumer(
+                  // قناة أخرى = قائمة جديدة تبدأ من آخر رسالة
+                  key: ValueKey(conversation),
+                  builder: (context, ref, _) => _buildMessages(ref, conversation, isStaff: isStaff),
+                ),
               ),
               if (isCaseClosed)
                 _ReadOnlyBar(
@@ -287,12 +237,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 Padding(
                   padding: const EdgeInsets.all(8.0),
                   child: ListenableBuilder(
-                    listenable: _recorder,
+                    listenable: Listenable.merge([_recorder, _isSending, _hasText]),
                     builder: (context, _) => _recorder.isActive
                         ? VoiceRecordingBar(
                             recorder: _recorder,
                             isStaff: isStaff,
-                            isSending: _isSending,
+                            isSending: _isSending.value,
                             onCancel: _recorder.discard,
                             onSend: _sendVoice,
                           )
@@ -315,16 +265,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     onSubmitted: (_) => _send(),
                                   ),
                                 ),
-                                if (_hasText)
+                                if (_hasText.value)
                                   IconButton(
                                     icon: const Icon(Icons.send, color: Colors.white),
-                                    onPressed: _isSending ? null : _send,
+                                    onPressed: _isSending.value ? null : _send,
                                   )
                                 else
                                   IconButton(
                                     icon: const Icon(Icons.mic, color: Colors.white),
                                     tooltip: isStaff ? 'Record a voice message' : 'تسجيل رسالة صوتية',
-                                    onPressed: _isSending ? null : _startRecording,
+                                    onPressed: _isSending.value ? null : _startRecording,
                                   ),
                               ],
                             ),
@@ -341,14 +291,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return isStaff ? LtrScope(child: content) : content;
   }
 
+  Widget _buildMessages(WidgetRef ref, ChatConversation conversation, {required bool isStaff}) {
+    final state = ref.watch(chatProvider(conversation));
+    if (state.isLoading && state.messages.isEmpty) return const SkeletonChat();
+    return ChatMessageList<ChatMessageModel>(
+      messages: state.messages,
+      idOf: (m) => m.id,
+      isMine: (m) => m.isMine,
+      hasOlder: state.hasOlder,
+      isLoadingOlder: state.isLoadingOlder,
+      onLoadOlder: ref.read(chatProvider(conversation).notifier).loadOlder,
+      loadOlderLabel: isStaff ? 'Load earlier messages' : 'تحميل الرسائل السابقة',
+      itemBuilder: (context, msg) => ChatBubble(
+        isMine: msg.isMine,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!msg.isMine) Text(msg.senderName, style: _Txt.senderName),
+            if (msg.isVoice)
+              VoiceMessageContent(message: msg, playback: _playback, onError: _showPlaybackError)
+            else
+              Text(msg.text, style: msg.isMine ? _Txt.bubbleTextMine : _Txt.bubbleTextTheirs),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// يُمسح الحقل فقط بعد نجاح الإرسال؛ عند الفشل يبقى النص كما هو
   /// ليعيد المستخدم المحاولة، ويظهر سبب الخطأ.
   Future<void> _send() async {
     final text = _controller.text;
     final target = _sendTarget();
-    if (_isSending || text.trim().isEmpty || target == null) return;
+    if (_isSending.value || text.trim().isEmpty || target == null) return;
 
-    setState(() => _isSending = true);
+    _isSending.value = true;
     try {
       await ref.read(chatProvider(target).notifier).send(text);
       // لا نمسح ما كتبه المستخدم أثناء الإرسال — فقط النص الذي أُرسل
@@ -356,7 +333,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       _showSendError(e);
     } finally {
-      if (mounted) setState(() => _isSending = false);
+      if (mounted) _isSending.value = false;
     }
   }
 
@@ -391,7 +368,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// ليعيد المستخدم المحاولة بزر الإرسال، ويظهر سبب الخطأ.
   Future<void> _sendVoice() async {
     final target = _sendTarget();
-    if (_isSending || target == null) return;
+    if (_isSending.value || target == null) return;
     await _recorder.stop();
     if (!mounted) return;
     final path = _recorder.path;
@@ -405,14 +382,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return;
     }
 
-    setState(() => _isSending = true);
+    _isSending.value = true;
     try {
       await ref.read(chatProvider(target).notifier).sendVoice(path);
       await _recorder.discard();
     } catch (e) {
       _showSendError(e);
     } finally {
-      if (mounted) setState(() => _isSending = false);
+      if (mounted) _isSending.value = false;
     }
   }
 
@@ -446,38 +423,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     _controller.dispose();
+    _isSending.dispose();
+    _hasText.dispose();
     _recorder.dispose();
     _playbackInstance?.dispose();
     super.dispose();
-  }
-}
-
-/// أعلى المحادثة: زر لتحميل الرسائل الأقدم، أو مؤشر تحميل أثناء جلبها.
-class _LoadOlderRow extends StatelessWidget {
-  const _LoadOlderRow({required this.isLoading, required this.label, required this.onPressed});
-
-  final bool isLoading;
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Center(
-        child: isLoading
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
-              )
-            : TextButton.icon(
-                onPressed: onPressed,
-                icon: const Icon(Icons.history, size: 16, color: Colors.white70),
-                label: Text(label, style: _Txt.readOnly),
-              ),
-      ),
-    );
   }
 }
 

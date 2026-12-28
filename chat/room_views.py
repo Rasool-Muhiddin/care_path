@@ -4,12 +4,14 @@ Access: IsRoomMember (all doctors, all engineers, superuser; never patients).
 Paging and polling follow CaseMessagesView:
 - no params: the newest ROOM_PAGE_SIZE messages (screen opens at the bottom)
 - ?before_id=<id>: the ROOM_PAGE_SIZE messages older than it (scroll up)
+- ?page_size=<n>: a smaller page in both cases (ROOM_PAGE_SIZE is the maximum)
 - ?after_id=<id>: every newer message (polling)
 Messages are always returned oldest to newest. The response is an object:
-    {"messages": [...], "deleted_ids": [...], "server_time": "<iso>"}
-deleted_ids lists messages deleted since ?deleted_since=<server_time of the
-previous poll>, so open screens drop them too. Opening or polling the room
-(not ?before_id) marks it read up to the newest message.
+    {"messages": [...], "has_older": bool, "deleted_ids": [...], "server_time": "<iso>"}
+has_older is null in a poll. deleted_ids lists messages deleted since
+?deleted_since=<server_time of the previous poll>, so open screens drop them
+too. Opening or polling the room (not ?before_id) marks it read up to the
+newest message, also when only a part of the history was loaded.
 """
 
 from functools import partial
@@ -24,7 +26,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from config.drf import int_query_param
+from config.drf import int_query_param, latest_page
 
 from .models import DiscussionMessage, DiscussionReadState
 from .notifications import notify_room_in_background
@@ -83,9 +85,9 @@ class RoomMessagesView(generics.ListCreateAPIView):
         queryset = self.get_queryset()
         is_poll = int_query_param(request, 'after_id') is not None
         if is_poll:
-            messages = list(queryset.order_by('id'))
+            messages, has_older = list(queryset.order_by('id')), None
         else:
-            messages = list(queryset.order_by('-id')[:ROOM_PAGE_SIZE])[::-1]
+            messages, has_older = latest_page(request, queryset, ROOM_PAGE_SIZE)
 
         deleted_ids = []
         deleted_since = parse_datetime(request.query_params.get('deleted_since') or '')
@@ -102,6 +104,7 @@ class RoomMessagesView(generics.ListCreateAPIView):
 
         return Response({
             'messages': self.get_serializer(messages, many=True).data,
+            'has_older': has_older,
             'deleted_ids': deleted_ids,
             'server_time': server_time.isoformat(),
         })

@@ -10,21 +10,26 @@ import 'voice_platform.dart';
 
 /// صفحة رسائل من الخادم. [caseStatus] null إن لم يرسل الخادم الـ header.
 class ChatPage {
-  const ChatPage(this.messages, this.caseStatus);
+  const ChatPage(this.messages, this.caseStatus, {this.hasOlder = false});
   final List<ChatMessageModel> messages;
   final CaseStatus? caseStatus;
+
+  /// هل توجد رسائل أقدم من هذه الصفحة؟ لا معنى له في الـ polling.
+  final bool hasOlder;
 }
 
 class ChatRepository {
   final ApiClient _apiClient;
   ChatRepository(this._apiClient);
 
-  /// حجم صفحة تاريخ المحادثة في الخادم (chat.views.CHAT_PAGE_SIZE)
-  static const pageSize = 50;
+  /// عدد الرسائل عند فتح المحادثة، ثم مع كل ضغطة "تحميل الرسائل السابقة"
+  /// (وكذلك غرفة النقاش). الحد الأعلى في الخادم chat.views.CHAT_PAGE_SIZE.
+  static const firstPageSize = 10;
+  static const olderPageSize = 20;
 
-  /// بلا معاملات: آخر [pageSize] رسالة (أول فتح للشاشة).
+  /// بلا معاملات: آخر [firstPageSize] رسائل (أول فتح للشاشة).
   /// [afterId]: كل الرسائل الأحدث من هذا الـ id (polling تزايدي).
-  /// [beforeId]: الـ [pageSize] رسالة الأقدم منه (التمرير للأعلى).
+  /// [beforeId]: الـ [olderPageSize] رسالة الأقدم منه.
   /// الرد دائماً من الأقدم للأحدث، ومعه حالة الحالة (header X-Case-Status)
   /// كي تخفي الشاشة حقل الكتابة فور إغلاق الحالة.
   Future<ChatPage> getMessages(
@@ -33,6 +38,7 @@ class ChatRepository {
     int? afterId,
     int? beforeId,
   }) async {
+    final pageSize = beforeId == null ? firstPageSize : olderPageSize;
     try {
       final response = await _apiClient.raw.get(
         ApiEndpoints.caseMessages(caseId),
@@ -40,12 +46,17 @@ class ChatRepository {
           'inquiry_type': inquiryType.apiValue,
           if (afterId != null) 'after_id': afterId,
           if (beforeId != null) 'before_id': beforeId,
+          if (afterId == null) 'page_size': pageSize,
         },
       );
       final status = response.headers.value('x-case-status');
+      final messages = (response.data as List).map((e) => ChatMessageModel.fromJson(e)).toList();
+      final hasOlder = response.headers.value('x-has-older');
       return ChatPage(
-        (response.data as List).map((e) => ChatMessageModel.fromJson(e)).toList(),
+        messages,
         status == null ? null : CaseStatus.fromApiValue(status),
+        // خادم أقدم لا يرسل الـ header: صفحة ممتلئة تعني غالباً وجود أقدم منها
+        hasOlder: hasOlder == null ? messages.length >= pageSize : hasOlder == 'true',
       );
     } on DioException catch (e) {
       throw _apiClient.mapError(e);

@@ -90,6 +90,22 @@ class RoomPagingTests(RoomTestMixin, APITestCase):
         polled = client.get(ROOM, {"after_id": messages[-1].pk}).data["messages"]
         self.assertEqual([m["id"] for m in polled], [new.pk])
 
+    def test_page_size_and_has_older(self):
+        messages = [self.say(self.doctor_a, f"m{i}") for i in range(30)]
+        client = self.client_for(self.engineer)
+        first = client.get(ROOM, {"page_size": 10}).data
+        self.assertEqual([m["id"] for m in first["messages"]], [m.pk for m in messages[-10:]])
+        self.assertIs(first["has_older"], True)
+        self.assertEqual(self.unread(self.engineer), 0)  # the whole room, not one page
+
+        older = client.get(ROOM, {"page_size": 20, "before_id": messages[20].pk}).data
+        self.assertEqual([m["id"] for m in older["messages"]], [m.pk for m in messages[:20]])
+        self.assertIs(older["has_older"], False)
+
+        poll = client.get(ROOM, {"after_id": messages[5].pk, "page_size": 10}).data
+        self.assertEqual(len(poll["messages"]), 24)
+        self.assertIsNone(poll["has_older"])
+
     def test_deleted_messages_hidden_and_reported_to_pollers(self):
         keep, gone = self.say(self.doctor_a, "keep"), self.say(self.doctor_a, "gone")
         client = self.client_for(self.engineer)

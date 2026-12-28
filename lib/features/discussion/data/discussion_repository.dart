@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../chat/data/chat_repository.dart';
 import '../../chat/data/voice_platform.dart';
 import 'discussion_message_model.dart';
 
@@ -11,39 +12,45 @@ import 'discussion_message_model.dart';
 /// deleted since the last poll, and the server time to send back as
 /// deleted_since next time.
 class RoomPage {
-  const RoomPage(this.messages, this.deletedIds, this.serverTime);
+  const RoomPage(this.messages, this.deletedIds, this.serverTime, {this.hasOlder = false});
   final List<DiscussionMessageModel> messages;
   final List<int> deletedIds;
   final String? serverTime;
+
+  /// Messages older than this page exist (meaningless for a poll)
+  final bool hasOlder;
 }
 
 class DiscussionRepository {
   DiscussionRepository(this._client);
   final ApiClient _client;
 
-  /// Server page size (chat.room_views.ROOM_PAGE_SIZE)
-  static const pageSize = 50;
-
-  /// No params: the newest [pageSize] messages. [afterId]: every newer
-  /// message (polling). [beforeId]: the [pageSize] older ones (scroll up).
+  /// No params: the newest [ChatRepository.firstPageSize] messages. [afterId]:
+  /// every newer message (polling). [beforeId]: the
+  /// [ChatRepository.olderPageSize] older ones.
   /// [deletedSince]: server_time of the previous response.
   Future<RoomPage> getMessages({int? afterId, int? beforeId, String? deletedSince}) async {
+    final pageSize = beforeId == null ? ChatRepository.firstPageSize : ChatRepository.olderPageSize;
     try {
       final response = await _client.raw.get(
         ApiEndpoints.roomMessages,
         queryParameters: {
           if (afterId != null) 'after_id': afterId,
           if (beforeId != null) 'before_id': beforeId,
+          if (afterId == null) 'page_size': pageSize,
           if (deletedSince != null) 'deleted_since': deletedSince,
         },
       );
       final data = response.data as Map<String, dynamic>;
+      final messages = (data['messages'] as List)
+          .map((e) => DiscussionMessageModel.fromJson(e as Map<String, dynamic>))
+          .toList();
       return RoomPage(
-        (data['messages'] as List)
-            .map((e) => DiscussionMessageModel.fromJson(e as Map<String, dynamic>))
-            .toList(),
+        messages,
         (data['deleted_ids'] as List? ?? const []).cast<int>(),
         data['server_time'] as String?,
+        // An older server does not say: a full page probably has more before it
+        hasOlder: data['has_older'] as bool? ?? messages.length >= pageSize,
       );
     } on DioException catch (e) {
       throw _client.mapError(e);

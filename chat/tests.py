@@ -204,6 +204,51 @@ class ChatHistoryPagingTests(CareWorldMixin, APITestCase):
         oldest = self.get(before_id=older[0]["id"])
         self.assertEqual([m["id"] for m in oldest], self.ids[:-2 * CHAT_PAGE_SIZE])  # آخر 20 فقط
 
+    def test_page_size(self, _notify):
+        client = self.client_for(self.doctor_a)
+        first = client.get(messages_url(self.case_1), {"page_size": 10})
+        self.assertEqual([m["id"] for m in first.data], self.ids[-10:])
+        self.assertEqual(first["X-Has-Older"], "true")
+        older = client.get(messages_url(self.case_1), {"page_size": 20, "before_id": first.data[0]["id"]})
+        self.assertEqual([m["id"] for m in older.data], self.ids[-30:-10])
+        self.assertEqual(older["X-Has-Older"], "true")
+        # Exactly the last 20: nothing older, although the page is full
+        last = client.get(messages_url(self.case_1), {"page_size": 20, "before_id": self.ids[20]})
+        self.assertEqual([m["id"] for m in last.data], self.ids[:20])
+        self.assertEqual(last["X-Has-Older"], "false")
+
+    def test_page_size_is_bounded_and_validated(self, _notify):
+        self.assertEqual(len(self.get(page_size=1000)), CHAT_PAGE_SIZE)
+        self.assertEqual(len(self.get(page_size=0)), 1)
+        response = self.client_for(self.doctor_a).get(messages_url(self.case_1), {"page_size": "x"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_poll_ignores_page_size(self, _notify):
+        response = self.client_for(self.doctor_a).get(
+            messages_url(self.case_1), {"after_id": self.ids[10], "page_size": 10}
+        )
+        self.assertEqual([m["id"] for m in response.data], self.ids[11:])
+        self.assertNotIn("X-Has-Older", response)
+
+    def test_opening_a_small_page_reads_the_whole_conversation(self, _notify):
+        client = self.client_for(self.doctor_a)
+        unread = lambda: client.get("/api/chat/unread-count/").data["total_unread"]
+        self.assertEqual(unread(), 120)
+        self.get(page_size=10)
+        self.assertEqual(unread(), 0)
+        ChatMessage.objects.create(case=self.case_1, sender=self.patient_1, text="new")
+        self.get(page_size=20, before_id=self.ids[-10])  # older page: the new message stays unread
+        self.assertEqual(unread(), 1)
+        self.get(after_id=self.ids[-1])
+        self.assertEqual(unread(), 0)
+
+    def test_reopening_does_not_rewrite_read_messages(self, _notify):
+        self.get()
+        with mock.patch("django.db.models.query.QuerySet.update", autospec=True) as update:
+            self.get()
+        (unread,), _ = update.call_args
+        self.assertEqual(unread.count(), 0)
+
     def test_after_id_still_returns_everything_newer(self, _notify):
         data = self.get(after_id=self.ids[10])
         self.assertEqual([m["id"] for m in data], self.ids[11:])

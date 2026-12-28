@@ -6,6 +6,7 @@
 - AtomicSaveMixin: يحفظ داخل transaction.atomic حتى يُلغى الـ savepoint
   عند IntegrityError وتبقى بقية الطلب (والاختبارات) سليمة.
 - DefaultPagination: ترقيم صفحات افتراضي لكل القوائم.
+- latest_page: صفحة المحادثات (?page_size= مع ?before_id=).
 - int_query_param / uuid_query_param / date_query_param: قراءة معاملات
   الفلترة (?case=, ?device=, ?date=, ...) مع إرجاع 400 عند قيمة غير صالحة بدل 500.
 """
@@ -86,6 +87,16 @@ def int_query_param(request, name):
     if value < 0:
         raise ValidationError({name: "يجب أن يكون رقماً صحيحاً."})
     return value
+
+
+def latest_page(request, queryset, max_size):
+    """(messages oldest to newest, has_older): the newest ?page_size= rows of
+    [queryset] (default and at most [max_size]). For chats, which page
+    backwards by id (?before_id=). One extra row is read to answer has_older."""
+    size = int_query_param(request, "page_size")
+    size = max_size if size is None else min(max(size, 1), max_size)
+    rows = list(queryset.order_by("-id")[: size + 1])
+    return rows[:size][::-1], len(rows) > size
 
 
 def uuid_query_param(request, name):

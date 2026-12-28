@@ -55,6 +55,19 @@ class ChatState {
         isLoadingOlder: isLoadingOlder ?? this.isLoadingOlder,
         caseStatus: caseStatus ?? this.caseStatus,
       );
+
+  /// [messages] بالهوية: القائمة لا تُستبدل إلا إن تغيّرت (ChatNotifier._merge)
+  @override
+  bool operator ==(Object other) =>
+      other is ChatState &&
+      identical(other.messages, messages) &&
+      other.isLoading == isLoading &&
+      other.hasOlder == hasOlder &&
+      other.isLoadingOlder == isLoadingOlder &&
+      other.caseStatus == caseStatus;
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(messages), isLoading, hasOlder, isLoadingOlder, caseStatus);
 }
 
 class ChatNotifier extends StateNotifier<ChatState> {
@@ -81,6 +94,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
         .listen((_) => _load(silent: true));
   }
 
+  /// polling بلا جديد (كل 8 ثوانٍ) لا يعيد بناء الشاشة
+  @override
+  bool updateShouldNotify(ChatState old, ChatState current) => old != current;
+
   Future<void> _load({bool silent = false}) async {
     if (_isLoading) {
       // طلب جارٍ بدأ قبل وصول الرسالة الجديدة ربما — نعيد مرة بعد انتهائه
@@ -105,8 +122,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
       state = state.copyWith(
         messages: _merge(state.messages, fetched),
         isLoading: false,
-        // أول تحميل يرجع آخر صفحة فقط؛ صفحة ممتلئة تعني غالباً وجود أقدم منها
-        hasOlder: isFirstPage ? fetched.length >= ChatRepository.pageSize : null,
+        // أول تحميل يرجع آخر صفحة فقط
+        hasOlder: isFirstPage ? page.hasOlder : null,
         // أُغلقت الحالة أثناء فتح المحادثة: الشاشة تخفي حقل الكتابة في هذا التحديث
         caseStatus: page.caseStatus,
       );
@@ -127,13 +144,13 @@ class ChatNotifier extends StateNotifier<ChatState> {
     List<ChatMessageModel> existing,
     List<ChatMessageModel> incoming,
   ) {
-    if (incoming.isEmpty) return existing;
     final knownIds = existing.map((m) => m.id).toSet();
-    return [...existing, ...incoming.where((m) => !knownIds.contains(m.id))]
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final fresh = incoming.where((m) => !knownIds.contains(m.id)).toList();
+    if (fresh.isEmpty) return existing;
+    return [...existing, ...fresh]..sort((a, b) => a.id.compareTo(b.id));
   }
 
-  /// يحمّل الصفحة الأقدم من أول رسالة معروضة (عند التمرير لأعلى المحادثة).
+  /// يحمّل الصفحة الأقدم من أول رسالة معروضة (زر "تحميل الرسائل السابقة").
   Future<void> loadOlder() async {
     if (!state.hasOlder || state.isLoadingOlder || state.messages.isEmpty) return;
     state = state.copyWith(isLoadingOlder: true);
@@ -146,12 +163,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
       if (!mounted) return;
       state = state.copyWith(
         messages: _merge(state.messages, page.messages),
-        hasOlder: page.messages.length >= ChatRepository.pageSize,
+        hasOlder: page.hasOlder,
         isLoadingOlder: false,
         caseStatus: page.caseStatus,
       );
     } catch (_) {
-      // فشل مؤقت: يمكن المحاولة مجدداً بالتمرير للأعلى مرة أخرى
+      // فشل مؤقت: يمكن المحاولة مجدداً بالضغط على الزر مرة أخرى
       if (mounted) state = state.copyWith(isLoadingOlder: false);
     }
   }

@@ -214,7 +214,10 @@ class VoicePlaybackController extends ChangeNotifier {
 }
 
 /// محتوى فقاعة الرسالة الصوتية: تشغيل/إيقاف، شريط التقدّم، والمدة.
-class VoiceMessageContent extends StatelessWidget {
+///
+/// التشغيل يُبلّغ بالموضع عدة مرات في الثانية؛ لا تُبنى من جديد إلا الفقاعة
+/// التي تغيّرت حالتها، لا كل الرسائل الصوتية المعروضة.
+class VoiceMessageContent extends StatefulWidget {
   const VoiceMessageContent({
     super.key,
     required this.message,
@@ -227,78 +230,121 @@ class VoiceMessageContent extends StatelessWidget {
   final ValueChanged<Object> onError;
 
   @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: playback,
-      builder: (context, _) {
-        final id = message.id;
-        final isLoading = playback.loadingId == id;
-        final isPlaying = playback.isPlaying(id);
-        final total = playback.durationOf(id) ?? Duration(seconds: message.durationSeconds ?? 0);
-        final position = playback.positionOf(id);
-        final progress = total.inMilliseconds == 0
-            ? 0.0
-            : (position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+  State<VoiceMessageContent> createState() => _VoiceMessageContentState();
+}
 
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: isLoading
-                  ? const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : IconButton(
-                      padding: EdgeInsets.zero,
-                      icon: Icon(
-                        isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                        color: Colors.white,
-                        size: 34,
-                      ),
-                      onPressed: () => playback.toggle(message).catchError(onError),
-                    ),
-            ),
-            SizedBox(
-              width: 150,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape: SliderComponentShape.noOverlay,
-                      activeTrackColor: Colors.white,
-                      inactiveTrackColor: Colors.white30,
-                      thumbColor: Colors.white,
-                      disabledActiveTrackColor: Colors.white,
-                      disabledInactiveTrackColor: Colors.white30,
-                      disabledThumbColor: Colors.white70,
-                    ),
-                    child: Slider(
-                      value: progress,
-                      onChanged: playback.isCurrent(id) ? (v) => playback.seek(id, total * v) : null,
-                    ),
+typedef _Playback = ({bool isLoading, bool isCurrent, bool isPlaying, Duration position, Duration? duration});
+
+class _VoiceMessageContentState extends State<VoiceMessageContent> {
+  late _Playback _shown = _read();
+
+  _Playback _read() {
+    final playback = widget.playback;
+    final id = widget.message.id;
+    return (
+      isLoading: playback.loadingId == id,
+      isCurrent: playback.isCurrent(id),
+      isPlaying: playback.isPlaying(id),
+      position: playback.positionOf(id),
+      duration: playback.durationOf(id),
+    );
+  }
+
+  void _onPlayback() {
+    final now = _read();
+    if (now != _shown) setState(() => _shown = now);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.playback.addListener(_onPlayback);
+  }
+
+  @override
+  void didUpdateWidget(VoiceMessageContent old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.playback, widget.playback)) {
+      old.playback.removeListener(_onPlayback);
+      widget.playback.addListener(_onPlayback);
+    }
+    _shown = _read();
+  }
+
+  @override
+  void dispose() {
+    widget.playback.removeListener(_onPlayback);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final message = widget.message;
+    final playback = widget.playback;
+    final id = message.id;
+    final (:isLoading, :isCurrent, :isPlaying, :position, :duration) = _shown;
+    final total = duration ?? Duration(seconds: message.durationSeconds ?? 0);
+    final progress = total.inMilliseconds == 0
+        ? 0.0
+        : (position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 36,
+          height: 36,
+          child: isLoading
+              ? const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : IconButton(
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                    color: Colors.white,
+                    size: 34,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Text(
-                      position > Duration.zero
-                          ? '${formatVoiceDuration(position)} / ${formatVoiceDuration(total)}'
-                          : formatVoiceDuration(total),
-                      style: const TextStyle(color: Colors.white70, fontSize: 11),
-                    ),
-                  ),
-                ],
+                  onPressed: () => playback.toggle(message).catchError(widget.onError),
+                ),
+        ),
+        SizedBox(
+          width: 150,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                  overlayShape: SliderComponentShape.noOverlay,
+                  activeTrackColor: Colors.white,
+                  inactiveTrackColor: Colors.white30,
+                  thumbColor: Colors.white,
+                  disabledActiveTrackColor: Colors.white,
+                  disabledInactiveTrackColor: Colors.white30,
+                  disabledThumbColor: Colors.white70,
+                ),
+                child: Slider(
+                  value: progress,
+                  onChanged: isCurrent ? (v) => playback.seek(id, total * v) : null,
+                ),
               ),
-            ),
-          ],
-        );
-      },
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  position > Duration.zero
+                      ? '${formatVoiceDuration(position)} / ${formatVoiceDuration(total)}'
+                      : formatVoiceDuration(total),
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

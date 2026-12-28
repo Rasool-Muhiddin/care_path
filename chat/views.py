@@ -12,7 +12,7 @@ from django.db.models.functions import Coalesce
 from accounts.models import UserRole
 from accounts.permissions import IsEngineer, is_engineer_manager
 from cases.models import Case
-from config.drf import int_query_param
+from config.drf import int_query_param, latest_page
 from devices.models import engineers_prefetch
 from devices.serializers import engineer_fields
 from .models import ChatMessage
@@ -30,7 +30,8 @@ from .permissions import (
 from .notifications import notify_in_background
 from .voice import CONTENT_TYPE as VOICE_CONTENT_TYPE
 
-# أول فتح للمحادثة (أو ?before_id=) يرجع آخر 50 رسالة فقط
+# أول فتح للمحادثة (أو ?before_id=) بلا ?page_size= يرجع آخر 50 رسالة، وهو
+# الحد الأعلى لـ page_size أيضاً. الإصدارات حتى 0.1.17 لا ترسل page_size.
 CHAT_PAGE_SIZE = 50
 
 
@@ -42,7 +43,9 @@ class CaseMessagesView(generics.ListCreateAPIView):
     # ترقيم خاص بالمحادثة (لا DEFAULT_PAGINATION_CLASS):
     # - بلا معاملات: آخر CHAT_PAGE_SIZE رسالة (أول فتح للشاشة).
     # - ?before_id=<id>: الـ CHAT_PAGE_SIZE رسالة الأقدم منها (التمرير للأعلى).
-    # - ?after_id=<id>: كل الرسائل الأحدث منها (polling).
+    # - ?page_size=<n>: عدد رسائل الصفحة في الحالتين أعلاه.
+    # - ?after_id=<id>: كل الرسائل الأحدث منها (polling)، بلا حد.
+    # الـ header "X-Has-Older" (true/false) في الصفحات فقط: هل توجد رسائل أقدم.
     # الرد دائماً قائمة مرتّبة من الأقدم للأحدث.
     # الـ header "X-Case-Status" يحمل حالة الحالة (in_treatment / closed) مع كل
     # polling، فتخفي الشاشة حقل الكتابة فور إغلاق الحالة دون طلب إضافي.
@@ -95,11 +98,12 @@ class CaseMessagesView(generics.ListCreateAPIView):
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset()
+        headers = {'X-Case-Status': self.get_case().status}
         if int_query_param(request, 'after_id') is not None:
             messages = list(queryset.order_by('id'))
         else:
-            # آخر صفحة: نأخذ الأحدث ثم نعكسها لتبقى من الأقدم للأحدث
-            messages = list(queryset.order_by('-id')[:CHAT_PAGE_SIZE])[::-1]
+            messages, has_older = latest_page(request, queryset, CHAT_PAGE_SIZE)
+            headers['X-Has-Older'] = 'true' if has_older else 'false'
         data = self.get_serializer(messages, many=True).data
 
         # عند فتح الشاشة، علّم رسائل الطرف الآخر كمقروءة. المدير يطّلع على
@@ -107,13 +111,16 @@ class CaseMessagesView(generics.ListCreateAPIView):
         # والمهندس غير المسؤول عن المحادثة (ومنه المدير في محادثة غيره) لا
         # يعلّم شيئاً كي يبقى العدّاد ظاهراً لدى المهندسين المسؤولين (is_read
         # واحد للرسالة: فتحها من أحدهم يصفّر العدّاد لديهم كلهم).
-        unread = queryset.exclude(sender=request.user)
+        # الفتح يعلّم القناة كلها، لا الصفحة المعروضة فقط، وإلا بقي العدّاد
+        # ظاهراً لمن لديه رسائل غير مقروءة أكثر من صفحة. و is_read=False كي لا
+        # يُعاد كتابة كل صفوف المحادثة في كل فتح.
+        unread = queryset.filter(is_read=False).exclude(sender=request.user)
         if getattr(request.user, 'role', None) == UserRole.ENGINEER:
             if not engineer_owns_chat(request.user, self.get_case()):
                 unread = unread.none()
             unread = unread.filter(inquiry_type=InquiryType.TECHNICAL)
         unread.update(is_read=True)
-        return Response(data, headers={'X-Case-Status': self.get_case().status})
+        return Response(data, headers=headers)
 
 
 class UnreadCountView(APIView):

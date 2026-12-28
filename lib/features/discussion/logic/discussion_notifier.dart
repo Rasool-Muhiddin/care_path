@@ -38,6 +38,19 @@ class DiscussionState {
         isLoadingOlder: isLoadingOlder ?? this.isLoadingOlder,
         loadFailed: loadFailed ?? this.loadFailed,
       );
+
+  /// [messages] by identity: the list is replaced only when it changes
+  @override
+  bool operator ==(Object other) =>
+      other is DiscussionState &&
+      identical(other.messages, messages) &&
+      other.isLoading == isLoading &&
+      other.hasOlder == hasOlder &&
+      other.isLoadingOlder == isLoadingOlder &&
+      other.loadFailed == loadFailed;
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(messages), isLoading, hasOlder, isLoadingOlder, loadFailed);
 }
 
 /// The discussion room screen's messages: opens at the newest page, polls
@@ -59,10 +72,17 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
   /// from someone else saved just before ours is never skipped).
   int? _lastPolledId;
   String? _serverTime;
+
+  /// Oldest id loaded so far, also when that message has since been deleted
+  int? _oldestId;
   bool _isLoading = false;
   bool _reloadQueued = false;
 
   static const _pollInterval = Duration(seconds: 8);
+
+  /// A poll without news (every 8 s) does not rebuild the screen
+  @override
+  bool updateShouldNotify(DiscussionState old, DiscussionState current) => old != current;
 
   Future<void> _load({bool silent = false}) async {
     if (_isLoading) {
@@ -81,13 +101,14 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
       if (!mounted) return;
       for (final message in page.messages) {
         if (_lastPolledId == null || message.id > _lastPolledId!) _lastPolledId = message.id;
+        if (_oldestId == null || message.id < _oldestId!) _oldestId = message.id;
       }
       _serverTime = page.serverTime ?? _serverTime;
       state = state.copyWith(
         messages: _merge(_without(state.messages, page.deletedIds), page.messages),
         isLoading: false,
         loadFailed: false,
-        hasOlder: isFirstPage ? page.messages.length >= DiscussionRepository.pageSize : null,
+        hasOlder: isFirstPage ? page.hasOlder : null,
       );
     } catch (_) {
       if (!silent && mounted) state = state.copyWith(isLoading: false, loadFailed: true);
@@ -103,6 +124,7 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
   static List<DiscussionMessageModel> _without(List<DiscussionMessageModel> messages, List<int> ids) {
     if (ids.isEmpty) return messages;
     final gone = ids.toSet();
+    if (!messages.any((m) => gone.contains(m.id))) return messages;
     return messages.where((m) => !gone.contains(m.id)).toList();
   }
 
@@ -110,21 +132,23 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
     List<DiscussionMessageModel> existing,
     List<DiscussionMessageModel> incoming,
   ) {
-    if (incoming.isEmpty) return existing;
     final known = existing.map((m) => m.id).toSet();
-    return [...existing, ...incoming.where((m) => !known.contains(m.id))]
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final fresh = incoming.where((m) => !known.contains(m.id)).toList();
+    if (fresh.isEmpty) return existing;
+    return [...existing, ...fresh]..sort((a, b) => a.id.compareTo(b.id));
   }
 
   Future<void> loadOlder() async {
-    if (!state.hasOlder || state.isLoadingOlder || state.messages.isEmpty) return;
+    final before = _oldestId;
+    if (!state.hasOlder || state.isLoadingOlder || before == null) return;
     state = state.copyWith(isLoadingOlder: true);
     try {
-      final page = await _repo.getMessages(beforeId: state.messages.first.id);
+      final page = await _repo.getMessages(beforeId: before);
       if (!mounted) return;
+      if (page.messages.isNotEmpty) _oldestId = page.messages.first.id;
       state = state.copyWith(
         messages: _merge(state.messages, page.messages),
-        hasOlder: page.messages.length >= DiscussionRepository.pageSize,
+        hasOlder: page.hasOlder,
         isLoadingOlder: false,
       );
     } catch (_) {

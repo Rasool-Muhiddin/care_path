@@ -292,6 +292,7 @@ class _AttackStatisticsScreenState extends ConsumerState<AttackStatisticsScreen>
           child: SessionsVsAttacksChart(
             periods: periods,
             granularity: granularity,
+            types: types,
             baselinePerMonth: c.monthlyEpisodeCount,
           ),
         ),

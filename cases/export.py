@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta
 from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart.shapes import GraphicalProperties
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -95,13 +96,13 @@ def _color_as(cell, attack_type):
     cell.font = Font(bold=True, color=attack_type.text_color)
 
 
-def _header_row(ws, row, headers, types=()):
+def _header_row(ws, row, headers, types=(), start=1):
     """[types]: the AttackTypes among [headers]; shown in their color, and the
     row gets room for their long names."""
     by_label = {t.label: t for t in types}
     if by_label:
         ws.row_dimensions[row].height = 62
-    for col, title in enumerate(headers, start=1):
+    for col, title in enumerate(headers, start=start):
         cell = ws.cell(row=row, column=col, value=title)
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
@@ -520,6 +521,50 @@ _COMPARISON_AFTER = (
 )
 
 
+# Columns from the stacked chart to its helper table, which stays out of sight
+# to the right of the charts
+_CHART_DATA_OFFSET = 18
+
+
+def _stacked_bars(ws, periods, shown, column):
+    """Sessions next to the attacks stacked by seizure type. Excel has no chart
+    that is both grouped and stacked, so this is a stacked chart over a helper
+    table at [column] with three rows per period: the sessions, the attacks by
+    type, and an empty one as the gap. [periods]: (label, sessions, counts of
+    [shown]). The label is a text: Excel would put dates on a time axis and
+    draw the three rows of a period on top of each other."""
+    ws.cell(row=1, column=column, value="Data of the bar chart").font = _SECTION_FONT
+    _header_row(ws, 2, ["Period", "Sessions", *(t.label for t in shown)], shown, start=column)
+    row = 3
+    for label, sessions, counts in periods:
+        for values in ([sessions], [None, *counts], []):
+            for c, value in enumerate([label, *values], start=column):
+                ws.cell(row=row, column=c, value=value or None)
+            row += 1
+    last_row = row - 1
+
+    bars = BarChart()
+    bars.type, bars.grouping, bars.overlap, bars.gapWidth = "col", "stacked", 100, 0
+    bars.add_data(
+        Reference(ws, min_col=column + 1, max_col=column + 1 + len(shown), min_row=2, max_row=last_row),
+        titles_from_data=True,
+    )
+    for series, color in zip(bars.series, (_SESSIONS_COLOR, *(t.color for t in shown))):
+        series.graphicalProperties = GraphicalProperties(solidFill=color)
+        series.graphicalProperties.line.solidFill = "FFFFFF"  # separates the segments
+    bars.set_categories(Reference(ws, min_col=column, min_row=3, max_row=last_row))
+    # One label per period, not one per row
+    bars.x_axis.tickLblSkip = bars.x_axis.tickMarkSkip = 3
+    return bars
+
+
+def _show_labels(chart):
+    """openpyxl hides the axes and lets the title and legend cover the bars"""
+    chart.x_axis.delete = chart.y_axis.delete = False
+    chart.title.overlay = chart.legend.overlay = False
+    chart.x_axis.title.overlay = chart.y_axis.title.overlay = False
+
+
 def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     ws = wb.create_sheet("Comparison")
     shown = types.shown_for(attacks)
@@ -555,23 +600,30 @@ def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     chart_column = get_column_letter(len(columns) + 2)
     last_count = len(_COMPARISON_BEFORE) + len(shown)
 
-    bars = BarChart()
-    bars.type = "col"
+    if shown:
+        rows = monthly if len(monthly) > 1 else weekly
+        first_type = len(_COMPARISON_BEFORE)
+        bars = _stacked_bars(
+            ws, [(f"{r[0]:%Y-%m}" if rows is monthly else r[0].isoformat(), r[2],
+                  r[first_type:first_type + len(shown)]) for r in rows], shown,
+            len(columns) + 2 + _CHART_DATA_OFFSET,
+        )
+    else:
+        bars = BarChart()
+        bars.type = "col"
+        bars.add_data(Reference(ws, min_col=3, max_col=4, min_row=header, max_row=last_row), titles_from_data=True)
+        for series, color in zip(bars.series, (_SESSIONS_COLOR, _ALL_ATTACKS_COLOR)):
+            series.graphicalProperties.solidFill = color
+        bars.set_categories(periods)
     bars.title = f"Sessions vs attacks per {label}"
     bars.y_axis.title = "Count"
     bars.x_axis.title = f"{label.capitalize()} starting"
-    bars.add_data(
-        Reference(ws, min_col=3, max_col=last_count, min_row=header, max_row=last_row), titles_from_data=True,
-    )
-    # Sessions, all attacks, then one bar per seizure type
-    for series, color in zip(bars.series, (_SESSIONS_COLOR, _ALL_ATTACKS_COLOR, *(t.color for t in shown))):
-        series.graphicalProperties.solidFill = color
-    bars.set_categories(periods)
     bars.x_axis.number_format = DATE_FMT
     # Taller with seizure types: their long names are in the legend
     bars.height, bars.width = (11, 24) if shown else (8, 18)
     if shown:
         bars.legend.position = "b"
+    _show_labels(bars)
     ws.add_chart(bars, f"{chart_column}2")
 
     line = LineChart()
@@ -585,6 +637,7 @@ def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     line.set_categories(periods)
     line.x_axis.number_format = DATE_FMT
     line.height, line.width = 8, 18
+    _show_labels(line)
     ws.add_chart(line, f"{chart_column}22")
 
 

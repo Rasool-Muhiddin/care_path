@@ -1,7 +1,7 @@
 import 'package:axon/core/attacks/attack_models.dart';
 import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_stats.dart';
-import 'package:axon/core/attacks/severity_color.dart';
+import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/core/widgets/attack_type_badge.dart';
 import 'package:axon/core/widgets/sessions_vs_attacks_chart.dart';
@@ -9,6 +9,7 @@ import 'package:axon/features/attack_stats/attack_statistics_screen.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
 import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/patient/models/session_model.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -165,10 +166,106 @@ void main() {
             today: DateTime.utc(2026, 3, 15),
           ).periods(DateTime.utc(2026, 1, 1), DateTime.utc(2026, 3, 16), StatsGranularity.monthly),
           granularity: StatsGranularity.monthly,
+          types: AttackTypes.of(_case),
         ),
       ),
     ));
     expect(find.textContaining('Baseline'), findsNothing);
+  });
+
+  group('sessions vs attacks bars', () {
+    AttackEventModel attack(int month, [SeizureType? type]) => AttackEventModel(
+          id: 1,
+          caseId: 7,
+          occurredAt: DateTime.utc(2026, month, 10, 9),
+          timeIsApproximate: false,
+          durationSeconds: 60,
+          tookMedication: false,
+          seizureType: type?.apiValue,
+          createdAt: DateTime.utc(2026, month, 10, 9),
+        );
+    final attacks = [
+      attack(2),
+      attack(2, SeizureType.typicalAbsence),
+      attack(2, SeizureType.generalizedTc),
+      attack(2, SeizureType.generalizedTc),
+      attack(2, SeizureType.generalizedTonic), // not a type of the case
+      attack(3, SeizureType.typicalAbsence),
+    ];
+
+    Future<List<BarChartRodData>> pump(WidgetTester tester, CaseModel c) async {
+      tester.view.physicalSize = const Size(360, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final end = DateTime.utc(2026, 4);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SessionsVsAttacksChart(
+              periods: AttackAnalysis(
+                caseCreatedAt: DateTime.utc(2026),
+                sessions: const [],
+                attacks: attacks,
+                confirmations: const [],
+                today: DateTime.utc(2026, 3, 31),
+              ).periods(DateTime.utc(2026), end, StatsGranularity.monthly),
+              granularity: StatsGranularity.monthly,
+              types: AttackTypes.of(c),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return [for (final g in tester.widget<BarChart>(find.byType(BarChart)).data.barGroups) g.barRods[1]];
+    }
+
+    testWidgets('epilepsy: one segment per type in its color, grey on top; legend and tapped period', (tester) async {
+      final bars = await pump(tester, _epilepsy);
+      final grey = AttackTypes.removed.color;
+      expect([for (final b in bars) b.toY], [0, 5, 1]);
+      expect([
+        for (final b in bars) [for (final s in b.rodStackItems) (s.fromY, s.toY, s.color)],
+      ], [
+        <Object>[],
+        [
+          (0.0, 2.0, SeverityColor.black.color),
+          (2.0, 3.0, SeverityColor.green.color),
+          (3.0, 5.0, grey),
+        ],
+        [(0.0, 1.0, SeverityColor.green.color)],
+      ]);
+      expect(bars[1].rodStackItems.first.borderSide.width, greaterThan(0));
+      expect(find.text('Attacks'), findsNothing);
+      for (final label in ['Sessions', 'Generalized tonic clonic seizure', 'Typical absence seizure', 'Unclassified / removed type']) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+
+      await tester.tapAt(tester.getCenter(find.byType(BarChart)) + const Offset(14, 0)); // February
+      await tester.pump();
+      expect(find.text('Feb 2026'), findsOneWidget);
+      expect(find.text('Sessions: 0'), findsOneWidget);
+      expect(find.text('Attacks: 5'), findsOneWidget);
+      expect([
+        for (final r in tester.widgetList<AttackTypeRow>(find.byType(AttackTypeRow)))
+          (r.type.colorLabel, r.type.label, (r.trailing.last as Text).data),
+      ], [
+        ('Black', 'Generalized tonic clonic seizure', '2'),
+        ('Green', 'Typical absence seizure', '1'),
+        ('Grey', 'Unclassified / removed type', '2'),
+      ]);
+      await tester.tapAt(tester.getCenter(find.byType(BarChart)) + const Offset(14, 0));
+      await tester.pump();
+      expect(find.text('Attacks: 5'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('migraine: one color, no types', (tester) async {
+      final bars = await pump(tester, _case);
+      expect([for (final b in bars) b.toY], [0, 5, 1]);
+      expect(bars.expand((b) => b.rodStackItems), isEmpty);
+      expect(find.text('Attacks'), findsOneWidget);
+      expect(find.textContaining('nclassified'), findsNothing);
+    });
   });
 
   testWidgets('statistics screen lays out at phone size without overflow', (tester) async {

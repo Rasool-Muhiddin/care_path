@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 from openpyxl import load_workbook
+from openpyxl.utils import column_index_from_string
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -316,10 +317,21 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(october[2:7], (3, 5, 1, 2, 2))
         self.assertEqual(october[8:10], (1.5, 12345.67))
         columns = [[str(s.val.numRef.f).split("$")[1] for s in chart.series] for chart in ws._charts]
-        self.assertEqual(columns, [["C", "D", "E", "F", "G"], ["H", "I", "J"]])
-        colors = [s.graphicalProperties.solidFill.srgbClr for s in ws._charts[0].series]
-        self.assertEqual(colors[2:], ["111111", "D32F2F", "8B95A5"])
-        self.assertEqual(len(set(colors)), 5)
+        self.assertEqual(columns[1], ["H", "I", "J"])
+        # Stacked: sessions, then one segment per type; from the helper table
+        bars = ws._charts[0]
+        self.assertEqual((bars.grouping, bars.overlap), ("stacked", 100))
+        fills = [s.graphicalProperties.solidFill.srgbClr for s in bars.series]
+        self.assertEqual(fills[1:], ["111111", "D32F2F", "8B95A5"])
+        self.assertEqual(len(set(fills)), 4)
+        first = column_index_from_string(columns[0][0])
+        data = list(ws.iter_rows(min_row=2, min_col=first - 1, max_col=first + 3, values_only=True))
+        self.assertEqual(data[0], ("Period", "Sessions", *names))
+        self.assertEqual([r[1:] for r in data[1:4]], [
+            (3, None, None, None), (None, 1, 2, 2), (None, None, None, None),
+        ])
+        self.assertEqual([r[0] for r in data[1:7]], ["2026-10"] * 3 + ["2026-11"] * 3)  # text, not dates
+        self.assertFalse(bars.x_axis.delete or bars.y_axis.delete)
 
     def test_comparison_tables_and_charts(self):
         ws = self.workbook("?from=2026-10-01&to=2026-11-30")["Comparison"]

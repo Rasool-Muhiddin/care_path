@@ -649,6 +649,47 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
         case = self.created(seizure_type_colors=self.THREE)
         self.assertEqual(self.client_for(self.engineer).get(case_url(case)).data["seizure_type_colors"], self.THREE)
 
+    # --- The description for the patient ---
+
+    @staticmethod
+    def described(types, **texts):
+        return [{**t, **({"patient_description": texts[t["color"]]} if texts.get(t["color"]) else {})} for t in types]
+
+    def test_description_is_stored_per_type_and_read_by_everyone_on_the_case(self):
+        text = "رجفة قوية\nفي الذراعين (أقل من دقيقة)."
+        case = self.created(seizure_type_colors=self.described(self.THREE, black=f"  {text}\x0b "))
+        expected = self.described(self.THREE, black=text)
+        self.assertEqual(case.seizure_type_colors, expected)
+        for user in (self.patient_4, self.doctor_a, self.engineer):
+            self.assertEqual(self.client_for(user).get(case_url(case)).data["seizure_type_colors"], expected)
+
+    def test_app_0_1_18_keeps_the_descriptions(self):
+        case = self.created(seizure_type_colors=self.described(self.THREE, black="A", green="C"))
+        # Sent as 0.1.18 does: codes and colors only. The text follows the type, not the color
+        recolored = colors(black="typical_absence", red="focal_impaired", blue="generalized_tc", green="myoclonic_tc")
+        response = self.patch(case, seizure_type_colors=recolored, treatment_plan="x")
+        self.assertEqual(response.data["seizure_type_colors"], self.described(recolored, black="C", blue="A"))
+        # And up to 0.1.16: codes only
+        response = self.patch(case, seizure_types=["generalized_tc"])
+        self.assertEqual(response.data["seizure_type_colors"], self.described(colors(blue="generalized_tc"), blue="A"))
+        self.assertEqual(self.patch(case, treatment_plan="y").data["seizure_type_colors"], response.data["seizure_type_colors"])
+
+    def test_change_and_remove_a_description(self):
+        case = self.created(seizure_type_colors=self.described(self.THREE, black="A", red="B", green="C"))
+        sent = [dict(t) for t in self.THREE]
+        sent[0]["patient_description"], sent[1]["patient_description"] = "new", ""
+        self.assertEqual(
+            self.patch(case, seizure_type_colors=sent).data["seizure_type_colors"],
+            self.described(self.THREE, black="new", green="C"),
+        )
+
+    def test_description_length(self):
+        self.created(seizure_type_colors=self.described(self.THREE, red="ن" * 200))
+        self.patient_4.cases_as_patient.all().delete()
+        self.assert_rejected(self.create(seizure_type_colors=self.described(self.THREE, red="ن" * 201)), "seizure_type_colors")
+        bad = [{**self.THREE[0], "patient_description": ["x"]}]
+        self.assert_rejected(self.create(seizure_type_colors=bad), "seizure_type_colors")
+
     # --- App versions up to 0.1.16 send only a list of codes ---
 
     def test_older_app_creates_a_case(self):
@@ -687,7 +728,8 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
             self.case_1.clean()
         self.case_1.diagnosis_type = "epilepsy"
         self.case_1.clean()
-        for bad in (["nope"], colors(black="nope"), colors(black="unclassified", red="unclassified")):
+        for bad in (["nope"], colors(black="nope"), colors(black="unclassified", red="unclassified"),
+                    self.described(self.THREE, black="x" * 201), [{**self.THREE[0], "patient_description": 5}]):
             self.case_1.seizure_type_colors = bad
             with self.assertRaises(ValidationError):
                 self.case_1.clean()

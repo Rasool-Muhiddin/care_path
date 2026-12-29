@@ -1,5 +1,9 @@
 import '../../../core/attacks/severity_color.dart';
 
+/// Characters of a description for the patient (MAX_PATIENT_DESCRIPTION in
+/// cases/attack_types.py), counted like the server does: in code points.
+const int maxPatientDescription = 200;
+
 /// Seizure types of an epilepsy case (Case.seizure_type_colors).
 ///
 /// Mirrors SeizureType in cases/models.py, which is the single source of the
@@ -45,7 +49,7 @@ enum SeizureType {
 Map<SeizureType, SeverityColor> bySeverity(Map<SeizureType, SeverityColor> colors) =>
     Map.fromEntries(colors.entries.toList()..sort((a, b) => a.value.index - b.value.index));
 
-/// Case.seizure_type_colors: [{"code", "color"}]
+/// Case.seizure_type_colors: [{"code", "color", "patient_description"}]
 Map<SeizureType, SeverityColor> seizureColorsFromJson(Object? json) => bySeverity({
       if (json is List)
         for (final item in json.cast<Map<String, dynamic>>())
@@ -54,7 +58,35 @@ Map<SeizureType, SeverityColor> seizureColorsFromJson(Object? json) => bySeverit
             type: color,
     });
 
-List<Map<String, String>> seizureColorsToJson(Map<SeizureType, SeverityColor> colors) => [
+/// What the patient reads next to the color of each type; types without a
+/// description are left out.
+Map<SeizureType, String> seizureDescriptionsFromJson(Object? json) => {
+      if (json is List)
+        for (final item in json.cast<Map<String, dynamic>>())
+          if ((SeizureType.fromApiValue('${item['code']}'), item['patient_description'])
+              case (final type?, final String text) when text.isNotEmpty)
+            type: text,
+    };
+
+/// [descriptions]: only the ones to write ('' removes it). The server keeps the
+/// stored description of every other type.
+List<Map<String, String>> seizureColorsToJson(
+  Map<SeizureType, SeverityColor> colors, [
+  Map<SeizureType, String> descriptions = const {},
+]) =>
+    [
       for (final MapEntry(key: type, value: color) in bySeverity(colors).entries)
-        {'code': type.apiValue, 'color': color.name},
+        {
+          'code': type.apiValue,
+          'color': color.name,
+          if (descriptions[type] case final text?) 'patient_description': text.trim(),
+        },
     ];
+
+/// The descriptions in [edited] that differ from [stored]. Sending only these
+/// keeps a description that was changed elsewhere (the Django admin) while
+/// this case was open.
+Map<SeizureType, String> changedDescriptions(Map<SeizureType, String> edited, Map<SeizureType, String> stored) => {
+      for (final MapEntry(key: type, value: text) in edited.entries)
+        if (text.trim() != (stored[type] ?? '')) type: text,
+    };

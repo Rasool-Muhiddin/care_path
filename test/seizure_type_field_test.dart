@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const tc = SeizureType.generalizedTc, absence = SeizureType.typicalAbsence, focal = SeizureType.focalPreserved;
 
+  final descriptions = <SeizureType, String>{};
+  setUp(descriptions.clear);
+
   Future<Map<SeizureType, SeverityColor?> Function()> pump(
       WidgetTester tester, Map<SeizureType, SeverityColor?> initial) async {
     tester.view.physicalSize = const Size(360, 900);
@@ -17,7 +20,12 @@ void main() {
       home: Scaffold(
         body: StatefulBuilder(
           builder: (_, setState) => SingleChildScrollView(
-            child: SeizureTypeField(selected: types, onChanged: (v) => setState(() => types = v)),
+            child: SeizureTypeField(
+              selected: types,
+              onChanged: (v) => setState(() => types = v),
+              descriptions: descriptions,
+              onDescriptionChanged: (type, text) => descriptions[type] = text,
+            ),
           ),
         ),
       ),
@@ -54,6 +62,27 @@ void main() {
     await tester.pump();
     expect(types(), {tc: null, absence: SeverityColor.black});
     expect(types().keys, [tc, absence]); // the rows stay in place
+  });
+
+  testWidgets('a description per type: follows the text direction, limited like on the server', (tester) async {
+    descriptions[absence] = 'شرود لثوانٍ';
+    await pump(tester, {tc: SeverityColor.black, absence: SeverityColor.green});
+    Finder field(SeizureType t) =>
+        find.descendant(of: find.byKey(ValueKey((t, 'description'))), matching: find.byType(TextField));
+    TextField widget(SeizureType t) => tester.widget<TextField>(field(t));
+    expect(widget(absence).controller!.text, 'شرود لثوانٍ');
+    expect((widget(absence).textDirection, widget(tc).textDirection), (TextDirection.rtl, TextDirection.ltr));
+
+    await tester.enterText(field(tc), 'رجفة قوية\nفي الذراعين.');
+    await tester.pump();
+    expect(widget(tc).textDirection, TextDirection.rtl);
+    expect(descriptions[tc], 'رجفة قوية\nفي الذراعين.');
+
+    // An Arabic letter with a vowel mark is two characters on the server
+    await tester.enterText(field(tc), 'نَ' * 150);
+    await tester.pump();
+    expect(descriptions[tc]!.runes.length, 200);
+    expect(find.text('200 / 200'), findsOneWidget);
   });
 
   testWidgets('selecting types keeps the colors, new ones have none yet, at most five', (tester) async {

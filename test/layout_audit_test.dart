@@ -63,6 +63,9 @@ DateTime _daysAgo(int d, [int hour = 12]) {
 /// The five types with the longest names
 final _longTypes = ([...SeizureType.values]..sort((a, b) => b.label.length - a.label.length)).take(5).toList();
 
+/// 200 characters, the maximum
+final _longDescription = 'رجفة قوية في الذراعين والساقين مع فقدان الوعي لدقيقة أو أكثر. ' * 4;
+
 CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreatment}) => CaseModel(
       id: 7,
       patientId: 1,
@@ -79,6 +82,7 @@ CaseModel _case(DiagnosisType diagnosis, {CaseStatus status = CaseStatus.inTreat
       diagnosisType: diagnosis,
       diseaseType: diagnosis == DiagnosisType.migraine ? 'with_aura' : 'combined',
       seizureColors: diagnosis == DiagnosisType.migraine ? const {} : inColorOrder(_longTypes),
+      seizureDescriptions: {for (final t in _longTypes.take(4)) t: _longDescription.substring(0, 200)},
       status: status,
       monthlyEpisodeCount: 12,
       episodeDurationMinutes: 300,

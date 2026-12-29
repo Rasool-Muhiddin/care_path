@@ -226,6 +226,10 @@ class _LogAttackDialogState extends ConsumerState<_LogAttackDialog> {
       content: SingleChildScrollView(
         child: AttackColorPicker(
           colors: _types.keys.toList(),
+          descriptions: {
+            for (final MapEntry(key: color, value: type) in _types.entries)
+              if (widget.myCase.seizureDescriptions[type] case final text?) color: text,
+          },
           selected: _color,
           onSelected: (color) => setState(() => _color = color),
         ),

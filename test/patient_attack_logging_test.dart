@@ -41,7 +41,9 @@ class _FakeAttackRepository extends AttackRepository {
 }
 
 CaseModel _case(DiagnosisType diagnosis,
-        {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment, Map<SeizureType, SeverityColor> types = const {}}) =>
+        {DateTime? createdAt, CaseStatus status = CaseStatus.inTreatment,
+        Map<SeizureType, SeverityColor> types = const {},
+        Map<SeizureType, String> descriptions = const {}}) =>
     CaseModel(
       id: 7,
       patientId: 1,
@@ -49,6 +51,7 @@ CaseModel _case(DiagnosisType diagnosis,
       deviceSetupParameters: const {},
       diagnosisType: diagnosis,
       seizureColors: types,
+      seizureDescriptions: descriptions,
       status: status,
       initialEvaluation: '',
       treatmentPlan: '',
@@ -242,6 +245,40 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_question), findsNothing);
       expect(find.text('متى بدأت النوبة؟'), findsOneWidget);
+    });
+
+    testWidgets('shows the description next to its color, still no type names', (tester) async {
+      final long = 'رجفة قوية في الذراعين والساقين مع فقدان الوعي لدقيقة أو أكثر. ' * 3;
+      await _openDialog(
+        tester,
+        _case(DiagnosisType.epilepsy, types: types, descriptions: {
+          SeizureType.focalToBilateralTc: long,
+          SeizureType.typicalAbsence: 'شرود لثوانٍ',
+        }),
+      );
+      expect(tester.takeException(), isNull);
+      Finder inRow(SeverityColor c, String text) =>
+          find.descendant(of: find.byKey(ValueKey(c)), matching: find.text(text));
+      expect(inRow(SeverityColor.black, long), findsOneWidget);
+      expect(inRow(SeverityColor.green, 'شرود لثوانٍ'), findsOneWidget);
+      // Red has none: just the color
+      expect(
+        tester.widgetList<Text>(find.descendant(
+          of: find.byKey(const ValueKey(SeverityColor.red)),
+          matching: find.byType(Text),
+        )).map((t) => t.data),
+        [SeverityColor.red.arabicLabel],
+      );
+      for (final t in types.keys) {
+        expect(find.textContaining(t.label), findsNothing);
+      }
+      await tester.ensureVisible(find.text('شرود لثوانٍ'));
+      await tester.tap(find.text('شرود لثوانٍ')); // the text selects too
+      await tester.pump();
+      expect(
+        tester.widgetList<AttackColorCircle>(find.byType(AttackColorCircle)).singleWhere((c) => c.selected).color,
+        SeverityColor.green,
+      );
     });
 
     testWidgets('sends the code of the color; can be changed; asked again for the next attack', (tester) async {

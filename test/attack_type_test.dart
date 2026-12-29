@@ -99,6 +99,22 @@ void main() {
     expect(update.toJson().containsKey('seizure_types'), isFalse);
   });
 
+  test('descriptions: read per type; only the changed ones are sent', () {
+    final json = [
+      {'code': 'typical_absence', 'color': 'green', 'patient_description': 'شرود'},
+      {'code': 'generalized_tc', 'color': 'red'},
+    ];
+    final stored = seizureDescriptionsFromJson(json);
+    expect(stored, {absence: 'شرود'});
+    expect(seizureDescriptionsFromJson(null), isEmpty);
+    expect(changedDescriptions({absence: 'شرود ', tc: ''}, stored), isEmpty);
+    expect(changedDescriptions({absence: '', tc: 'x'}, stored), {absence: '', tc: 'x'});
+    expect(seizureColorsToJson(seizureColorsFromJson(json), {absence: '', SeizureType.focalImpaired: 'not selected'}), [
+      {'code': 'generalized_tc', 'color': 'red'},
+      {'code': 'typical_absence', 'color': 'green', 'patient_description': ''},
+    ]);
+  });
+
   test('older servers do not send a type', () {
     final json = {
       'id': 1, 'case': 7, 'occurred_at': '2026-10-01T09:00:00Z', 'duration_seconds': 60,

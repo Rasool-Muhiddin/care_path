@@ -15,9 +15,14 @@ from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMi
 from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
-from .attack_types import AttackTypes, SeverityColor
+from .attack_types import (
+    MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, AttackTypes, SeverityColor, without_description,
+)
 from .export import build_case_workbook_bytes, export_filename
-from .models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, SeizureType
+from .models import (
+    AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, DiagnosisType, SeizureType,
+    clean_seizure_types,
+)
 
 
 class SessionInline(admin.TabularInline):
@@ -76,52 +81,96 @@ class ActivityFilter(admin.SimpleListFilter):
         return queryset.filter(_recent=True)
 
 
-class SeizureTypeColorsWidget(forms.MultiWidget):
-    """One list of seizure types per color, most severe color first."""
+class PatientDescriptionFilter(admin.SimpleListFilter):
+    """Epilepsy cases by whether every seizure type has its description."""
 
-    def __init__(self):
-        choices = [("", "— not used —"), *SeizureType.choices]
-        super().__init__({c.key: forms.Select(choices=choices) for c in SeverityColor})
+    title = "patient descriptions"
+    parameter_name = "descriptions"
 
-    def decompress(self, value):
-        codes = {item["color"]: item["code"] for item in value or []}
-        return [codes.get(c.key, "") for c in SeverityColor]
+    def lookups(self, request, model_admin):
+        return (("missing", "Missing patient descriptions"), ("complete", "Complete"), ("no_types", "No seizure types set"))
 
-    def render(self, name, value, attrs=None, renderer=None):
-        # The stored value, or after a form error the codes as submitted
-        if not value or isinstance(value[0], dict):
-            value = self.decompress(value)
-        return format_html("<div>{}</div>", format_html_join("", (
-            '<p style="margin:0 0 6px"><label for="{0}" style="display:inline-block;width:70px;padding:2px 8px;'
-            'margin-right:8px;border-radius:4px;background:#{1};color:#{2}">{3}</label>{4}</p>'
-        ), (
-            (f"id_{name}_{c.key}", c.color, c.text_color, c.label,
-             widget.render(f"{name}_{c.key}", code, {"id": f"id_{name}_{c.key}"}, renderer))
-            for c, widget, code in zip(SeverityColor, self.widgets, value)
-        )))
+    def queryset(self, request, queryset):
+        if self.value() not in ("missing", "complete", "no_types"):
+            return queryset
+        # In Python: the types are a JSON list, and there are few epilepsy cases
+        wanted = [
+            pk for pk, types in Case.objects.filter(diagnosis_type=DiagnosisType.EPILEPSY).order_by()
+            .values_list("pk", "seizure_type_colors")
+            if self.value() == ("no_types" if not types else "missing" if without_description(types) else "complete")
+        ]
+        return queryset.filter(pk__in=wanted)
 
 
-class SeizureTypeColorsField(forms.MultiValueField):
-    """Case.seizure_type_colors. A color cannot be used twice by design; the
-    other rules are in Case.clean()."""
+class SeizureTypesWidget(forms.Widget):
+    """The seizure types of a case as a table: type, color, description for the
+    patient, remove. Always one row per possible type (five), so the empty
+    rows add types without any script."""
 
-    def __init__(self, **kwargs):
-        choices = [("", ""), *SeizureType.choices]
-        super().__init__(
-            [forms.ChoiceField(choices=choices, required=False) for _ in SeverityColor],
-            widget=SeizureTypeColorsWidget(), required=False, **kwargs,
+    template_name = "admin/axon_seizure_types.html"
+    columns = ("code", "color", "patient_description", "remove")
+
+    def format_value(self, value):
+        return list(value or [])
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        rows = context["widget"]["value"]
+        context.update(
+            rows=[{"index": i, **(rows[i] if i < len(rows) else {})} for i in range(MAX_SEIZURE_TYPES)],
+            types=SeizureType.choices,
+            colors=list(SeverityColor),
+            max_length=MAX_PATIENT_DESCRIPTION,
         )
+        return context
 
-    def compress(self, codes):
-        return [{"code": code, "color": c.key} for c, code in zip(SeverityColor, codes) if code]
+    def value_from_datadict(self, data, files, name):
+        rows = [{c: data.get(f"{name}-{i}-{c}", "") for c in self.columns} for i in range(MAX_SEIZURE_TYPES)]
+        return [row for row in rows if any(row.values())]
+
+    def value_omitted_from_data(self, data, files, name):
+        # All rows empty = remove every type; not on the form = leave them
+        return f"{name}-0-code" not in data
+
+    def id_for_label(self, id_):
+        return f"{id_}-0-code"
+
+
+class SeizureTypesField(forms.Field):
+    """Case.seizure_type_colors from SeizureTypesWidget. Only what a row needs
+    is checked here; the rules shared with the app are in Case.clean()."""
+
+    widget = SeizureTypesWidget
+
+    def clean(self, rows):
+        types, errors = [], []
+        for number, row in enumerate(rows or [], start=1):
+            if row.get("remove"):
+                continue
+            if not row["code"]:
+                errors.append(f"Row {number}: choose a seizure type, or tick Remove.")
+            elif not row["color"]:
+                errors.append(f"Row {number}: choose a color for {dict(SeizureType.choices).get(row['code'], row['code'])}.")
+            types.append({c: row[c] for c in ("code", "color", "patient_description")})
+        if errors:
+            raise forms.ValidationError(errors)
+        return types
+
+    def has_changed(self, initial, rows):
+        try:
+            return clean_seizure_types(self.clean(rows)) != clean_seizure_types(initial or [])
+        except (forms.ValidationError, ValueError):  # ValueError: not one of the colors
+            return True
 
 
 class CaseAdminForm(forms.ModelForm):
-    seizure_type_colors = SeizureTypeColorsField(
-        label="Seizure types and colors",
+    seizure_type_colors = SeizureTypesField(
+        label="Seizure types",
+        required=False,
         help_text=(
-            "Epilepsy only. Black is the most severe, green the least severe. The patient sees only the colors; "
-            "changing one also recolors the attacks already logged."
+            "Epilepsy only, each type and each color once. Black is the most severe, green the least severe. When "
+            "logging an attack the patient sees only the color and the description, never the type. Changing a "
+            "color also recolors the attacks already logged."
         ),
     )
 
@@ -131,10 +180,10 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     form = CaseAdminForm
     list_display = (
         "id", "patient_link", "age", "gender", "doctor", "diagnosis_type", "status", "device_link",
-        "sessions", "attacks", "created_at",
+        "sessions", "attacks", "patient_descriptions", "created_at",
     )
     list_display_links = ("id",)
-    list_filter = ("status", "diagnosis_type", "gender", ActivityFilter, "device__clinic", "device__clinic__responsible_engineers", "doctor")
+    list_filter = ("status", "diagnosis_type", PatientDescriptionFilter, "gender", ActivityFilter, "device__clinic", "device__clinic__responsible_engineers", "doctor")
     search_fields = (
         "=id", "patient__username", "patient__first_name", "patient__last_name", "patient__phone_number",
         "doctor__username", "doctor__first_name", "doctor__last_name", "device__serial_number",
@@ -185,6 +234,21 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     @admin.display(description="attacks", ordering="_attacks")
     def attacks(self, obj):
         return obj._attacks
+
+    @admin.display(description="patient descriptions")
+    def patient_descriptions(self, obj):
+        """How many of the seizure types have a description for the patient"""
+        if obj.diagnosis_type != DiagnosisType.EPILEPSY:
+            return "—"
+        types = obj.seizure_type_colors or []
+        if not types:
+            return "No types set"
+        missing = len(without_description(types))
+        if not missing:
+            return f"✓ {len(types)} of {len(types)}"
+        return format_html(
+            '<strong style="color:var(--error-fg)">✗ {} of {}</strong>', len(types) - missing, len(types),
+        )
 
     @admin.display(description="linked info")
     def linked_info(self, obj):

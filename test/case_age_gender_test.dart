@@ -181,12 +181,15 @@ void main() {
 
   Finder dot(SeizureType t, SeverityColor c) => find.byKey(ValueKey((t, c)));
 
+  Finder description(SeizureType t) =>
+      find.descendant(of: find.byKey(ValueKey((t, 'description'))), matching: find.byType(TextField));
+
   testWidgets('Edit Case: every seizure type needs a color before saving', (tester) async {
     final repository = await _pump(tester, _editOpener(CaseModel.fromJson(_json({
       'diagnosis_type': 'epilepsy',
       'seizure_type_colors': [
         {'code': 'generalized_tc', 'color': 'black'},
-        {'code': 'typical_absence', 'color': 'yellow'},
+        {'code': 'typical_absence', 'color': 'yellow', 'patient_description': 'old'},
       ],
     }))));
     await tester.tap(find.text('open'));
@@ -204,9 +207,12 @@ void main() {
     expect(find.text(seizureColorMissing), findsOneWidget);
 
     await tap(dot(SeizureType.typicalAbsence, SeverityColor.green));
+    await tester.enterText(description(SeizureType.generalizedTc), 'رجفة');
+    await tester.pumpAndSettle(); // the form scrolls to the focused field
     await tap(find.text('Save Changes'));
+    // The unchanged description is not sent: the server keeps its own
     expect(repository.updated.single['seizure_type_colors'], [
-      {'code': 'generalized_tc', 'color': 'black'},
+      {'code': 'generalized_tc', 'color': 'black', 'patient_description': 'رجفة'},
       {'code': 'typical_absence', 'color': 'green'},
     ]);
   });
@@ -228,9 +234,10 @@ void main() {
     await tester.scrollUntilVisible(green, -300, scrollable: find.byType(Scrollable).first);
     await tester.tap(green);
     await tester.pumpAndSettle();
+    await tester.enterText(description(SeizureType.focalPreserved), 'خدر في اليد');
     await _saveCase(tester);
     expect(repository.created.single['seizure_type_colors'], [
-      {'code': 'focal_preserved', 'color': 'green'},
+      {'code': 'focal_preserved', 'color': 'green', 'patient_description': 'خدر في اليد'},
     ]);
   });
 }

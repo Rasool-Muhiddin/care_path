@@ -1,0 +1,26 @@
+{# SeizureTypesWidget (cases/admin.py). The color list takes the chosen color. #}
+<table class="axon-seizure-types" id="{{ widget.attrs.id }}" style="width:100%;max-width:1000px">
+  <thead><tr>
+    <th style="width:34%">Seizure type</th><th style="width:110px">Color</th>
+    <th>Description for patient (at most {{ max_length }} characters)</th><th style="width:60px">Remove</th>
+  </tr></thead>
+  <tbody>
+  {% for row in rows %}{% with n=widget.name|add:"-" %}
+    <tr>
+      <td><select name="{{ n }}{{ row.index }}-code" id="{{ widget.attrs.id }}-{{ row.index }}-code" aria-label="Seizure type" style="width:100%">
+        <option value="">{% if row.code %}—{% else %}— add a type —{% endif %}</option>
+        {% for code, label in types %}<option value="{{ code }}"{% if code == row.code %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}</select></td>
+      <td><select name="{{ n }}{{ row.index }}-color" id="{{ widget.attrs.id }}-{{ row.index }}-color" aria-label="Color"
+          style="{% for c in colors %}{% if c.key == row.color %}background:#{{ c.color }};color:#{{ c.text_color }}{% endif %}{% endfor %}"
+          onchange="this.style.cssText = this.selectedOptions[0].style.cssText">
+        <option value="">—</option>
+        {% for c in colors %}<option value="{{ c.key }}" style="background:#{{ c.color }};color:#{{ c.text_color }}"{% if c.key == row.color %} selected{% endif %}>{{ c.label }}</option>
+        {% endfor %}</select></td>
+      <td><textarea name="{{ n }}{{ row.index }}-patient_description" id="{{ widget.attrs.id }}-{{ row.index }}-patient_description" aria-label="Description for patient"
+          dir="auto" rows="2" maxlength="{{ max_length }}" style="width:100%;box-sizing:border-box;font-size:14px">{{ row.patient_description }}</textarea></td>
+      <td style="text-align:center"><input type="checkbox" name="{{ n }}{{ row.index }}-remove" aria-label="Remove"{% if row.remove %} checked{% endif %}{% if not row.code and not row.color and not row.patient_description %} hidden{% endif %}></td>
+    </tr>
+  {% endwith %}{% endfor %}
+  </tbody>
+</table>

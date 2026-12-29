@@ -118,6 +118,10 @@ class CaseModel {
   /// Epilepsy only (empty for migraine and when not known yet): each type with
   /// the color the doctor gave it, most severe color first.
   final Map<SeizureType, SeverityColor> seizureColors;
+
+  /// What the patient reads next to the color of a type, where the doctor
+  /// wrote something
+  final Map<SeizureType, String> seizureDescriptions;
   final CaseStatus status;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
@@ -148,6 +152,7 @@ class CaseModel {
     required this.diagnosisType,
     this.diseaseType,
     this.seizureColors = const {},
+    this.seizureDescriptions = const {},
     required this.status,
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
@@ -183,6 +188,7 @@ class CaseModel {
           ? json['disease_type'] as String?
           : null,
       seizureColors: seizureColorsFromJson(json['seizure_type_colors']),
+      seizureDescriptions: seizureDescriptionsFromJson(json['seizure_type_colors']),
       status: CaseStatus.fromApiValue(json['status'] as String),
       monthlyEpisodeCount: json['monthly_episode_count'] as int?,
       episodeDurationMinutes: json['episode_duration_minutes'] as int?,
@@ -211,6 +217,7 @@ class NewCasePayload {
   final DiagnosisType diagnosisType;
   final String? diseaseType;
   final Map<SeizureType, SeverityColor> seizureColors;
+  final Map<SeizureType, String> seizureDescriptions;
   final int? monthlyEpisodeCount;
   final int? episodeDurationMinutes;
   final String symptoms;
@@ -229,6 +236,7 @@ class NewCasePayload {
     required this.diagnosisType,
     this.diseaseType,
     this.seizureColors = const {},
+    this.seizureDescriptions = const {},
     this.monthlyEpisodeCount,
     this.episodeDurationMinutes,
     this.symptoms = '',
@@ -248,7 +256,8 @@ class NewCasePayload {
         'diagnosis_type': diagnosisType.apiValue,
         if (diseaseType != null) 'disease_type': diseaseType,
         // Epilepsy only (the server rejects seizure types for migraine)
-        if (diagnosisType == DiagnosisType.epilepsy) 'seizure_type_colors': seizureColorsToJson(seizureColors),
+        if (diagnosisType == DiagnosisType.epilepsy)
+          'seizure_type_colors': seizureColorsToJson(seizureColors, seizureDescriptions),
         if (monthlyEpisodeCount != null) 'monthly_episode_count': monthlyEpisodeCount,
         if (episodeDurationMinutes != null) 'episode_duration_minutes': episodeDurationMinutes,
         'symptoms': symptoms,
@@ -274,6 +283,9 @@ class CaseUpdatePayload {
   /// null = not sent (the case isn't epilepsy)
   final Map<SeizureType, SeverityColor>? seizureColors;
 
+  /// Only the changed ones (changedDescriptions)
+  final Map<SeizureType, String> seizureDescriptions;
+
   const CaseUpdatePayload({
     required this.status,
     required this.treatmentPlan,
@@ -282,6 +294,7 @@ class CaseUpdatePayload {
     this.age,
     this.gender,
     this.seizureColors,
+    this.seizureDescriptions = const {},
   });
 
   Map<String, dynamic> toJson() => {
@@ -291,6 +304,7 @@ class CaseUpdatePayload {
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
         if (age != null) 'age': age,
         if (gender != null) 'gender': gender!.apiValue,
-        if (seizureColors != null) 'seizure_type_colors': seizureColorsToJson(seizureColors!),
+        if (seizureColors != null)
+          'seizure_type_colors': seizureColorsToJson(seizureColors!, seizureDescriptions),
       };
 }

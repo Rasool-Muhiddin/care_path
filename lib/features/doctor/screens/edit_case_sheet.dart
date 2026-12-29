@@ -97,6 +97,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   late Gender? _gender;
   late final TextEditingController _ageController;
   late Map<SeizureType, SeverityColor?> _seizureTypes;
+  late final Map<SeizureType, String> _descriptions = {...widget.caseModel.seizureDescriptions};
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
   late final TextEditingController _totalSessionsController;
@@ -161,6 +162,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
               // Epilepsy only; not sent for migraine
               seizureColors: _isEpilepsy ? chosenSeizureColors(_seizureTypes) : null,
+              seizureDescriptions: changedDescriptions(_descriptions, widget.caseModel.seizureDescriptions),
             ),
           );
       if (mounted) Navigator.of(context).pop(updated);
@@ -249,6 +251,11 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
                 SeizureTypeField(
                   selected: _seizureTypes,
                   enabled: !_isSaving,
+                  descriptions: _descriptions,
+                  onDescriptionChanged: (type, text) {
+                    _descriptions[type] = text;
+                    _markChanged();
+                  },
                   onChanged: (value) => setState(() {
                     _seizureTypes = value;
                     _hasUnsavedChanges = true;

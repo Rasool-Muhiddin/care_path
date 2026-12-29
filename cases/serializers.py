@@ -8,7 +8,10 @@ from accounts.models import UserRole
 from devices.models import engineers_of_device
 from devices.serializers import engineer_fields
 
-from .attack_types import COLOR_KEYS, MAX_SEIZURE_TYPES, assign_colors, by_severity, case_type_codes
+from .attack_types import (
+    COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, assign_colors, by_severity, case_type_codes,
+    keep_descriptions,
+)
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
     ATTACK_FUTURE_TOLERANCE,
@@ -29,10 +32,15 @@ from .models import (
 
 
 class SeizureTypeColorSerializer(serializers.Serializer):
-    """One seizure type of a case and the color the doctor gave it."""
+    """One seizure type of a case, the color the doctor gave it and what the
+    patient reads next to that color. Reading: no patient_description = none.
+    Writing: left out = unchanged, "" = removed (keep_descriptions)."""
 
     code = serializers.ChoiceField(choices=SeizureType.choices)
     color = serializers.ChoiceField(choices=COLOR_KEYS)
+    patient_description = serializers.CharField(
+        max_length=MAX_PATIENT_DESCRIPTION, allow_blank=True, required=False,
+    )
 
 
 class CaseSerializer(serializers.ModelSerializer):
@@ -55,7 +63,7 @@ class CaseSerializer(serializers.ModelSerializer):
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
     completed_sessions_count = serializers.SerializerMethodField()
     remaining_sessions_count = serializers.SerializerMethodField()
-    # Epilepsy only, optional: [{"code", "color"}], most severe color first.
+    # Epilepsy only, optional: [{"code", "color", "patient_description"}], most severe color first.
     # The other rules (no type or color twice, ...) are in validate().
     seizure_type_colors = serializers.ListField(child=SeizureTypeColorSerializer(), allow_empty=True, required=False)
     # Without the colors, for app versions up to 0.1.16. Reading: the codes,
@@ -241,7 +249,9 @@ class CaseSerializer(serializers.ModelSerializer):
         elif codes is not None and "seizure_type_colors" not in attrs:
             attrs["seizure_type_colors"] = assign_colors(codes, getattr(self.instance, "seizure_type_colors", None))
         if "seizure_type_colors" in attrs:
-            attrs["seizure_type_colors"] = [dict(item) for item in attrs["seizure_type_colors"]]
+            attrs["seizure_type_colors"] = keep_descriptions(
+                attrs["seizure_type_colors"], getattr(self.instance, "seizure_type_colors", None),
+            )
             problem = seizure_type_colors_error(attrs["seizure_type_colors"], diagnosis)
             if problem:
                 raise serializers.ValidationError({"seizure_type_colors": problem})

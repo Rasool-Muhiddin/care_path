@@ -135,6 +135,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   DiagnosisType _selectedDiagnosis = DiagnosisType.migraine;
   String _selectedDiseaseType = diseaseTypeChoicesFor(DiagnosisType.migraine).first.$1;
   Map<SeizureType, SeverityColor?> _seizureTypes = const {};
+  final Map<SeizureType, String> _descriptions = {};
   _DurationUnit _durationUnit = _DurationUnit.minutes;
   bool _isSubmitting = false;
 
@@ -195,6 +196,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               diagnosisType: _selectedDiagnosis,
               diseaseType: _selectedDiseaseType,
               seizureColors: _selectedDiagnosis == DiagnosisType.epilepsy ? chosenSeizureColors(_seizureTypes)! : const {},
+              seizureDescriptions: changedDescriptions(_descriptions, const {}),
               monthlyEpisodeCount: int.tryParse(_monthlyEpisodeCountController.text.trim()),
               episodeDurationMinutes: episodeDurationMinutes,
               symptoms: _symptomsController.text.trim(),
@@ -436,6 +438,8 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                       selected: _seizureTypes,
                       enabled: !_isSubmitting,
                       onChanged: (value) => setState(() => _seizureTypes = value),
+                      descriptions: _descriptions,
+                      onDescriptionChanged: (type, text) => _descriptions[type] = text,
                     ),
                     const SizedBox(height: 20),
                   ],

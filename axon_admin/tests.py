@@ -236,30 +236,107 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         found = self.client.get(changelist(Case) + "?gender__exact=male").context["cl"].queryset
         self.assertEqual([c.pk for c in found], [self.case_1.pk])
 
-    def test_seizure_types_and_colors(self):
-        page = self.client.get(change(self.case_1))
-        for color in ("black", "red", "yellow", "blue", "green"):
-            self.assertContains(page, f'name="seizure_type_colors_{color}"')
-        epilepsy = {"diagnosis_type": "epilepsy", "disease_type": "focal"}
+    def types_data(self, *rows):
+        """Rows of the seizure type table: (code, color, description[, remove])"""
+        data = {}
+        for i in range(5):
+            code, color, text, *remove = rows[i] if i < len(rows) else ("", "", "")
+            data.update({f"seizure_type_colors-{i}-code": code, f"seizure_type_colors-{i}-color": color,
+                         f"seizure_type_colors-{i}-patient_description": text})
+            if remove:
+                data[f"seizure_type_colors-{i}-remove"] = "on"
+        return data
+
+    def make_epilepsy(self, *types):
         AttackEvent.objects.filter(case=self.case_1).delete()  # migraine attacks have a severity
+        self.case_1.diagnosis_type, self.case_1.disease_type = "epilepsy", "focal"
+        self.case_1.seizure_type_colors = list(types)
+        self.case_1.save()
 
-        def post(**types):
-            types = {f"seizure_type_colors_{color}": code for color, code in types.items()}
-            return self.client.post(change(self.case_1), self.form_data(self.case_1, **epilepsy, **types))
+    def save_types(self, *rows, **changes):
+        return self.client.post(change(self.case_1), self.form_data(self.case_1, **self.types_data(*rows), **changes))
 
-        self.assertEqual(post(green="typical_absence", black="generalized_tc").status_code, 302)
+    def stored_types(self):
         self.case_1.refresh_from_db()
-        self.assertEqual(self.case_1.seizure_type_colors, [
-            {"code": "generalized_tc", "color": "black"}, {"code": "typical_absence", "color": "green"},
+        return self.case_1.seizure_type_colors
+
+    def test_seizure_types_table(self):
+        self.make_epilepsy()
+        # Add; the order is by severity, line breaks are single characters
+        self.assertEqual(self.save_types(
+            ("typical_absence", "green", "شرود\r\nلثوانٍ"), ("generalized_tc", "black", ""),
+        ).status_code, 302)
+        self.assertEqual(self.stored_types(), [
+            {"code": "generalized_tc", "color": "black"},
+            {"code": "typical_absence", "color": "green", "patient_description": "شرود\nلثوانٍ"},
         ])
         self.assertEqual(self.case_1.seizure_types, ["generalized_tc", "typical_absence"])
-        self.assertContains(self.client.get(change(self.case_1)), '<option value="typical_absence" selected>', count=1)
+        page = self.client.get(change(self.case_1))
+        self.assertContains(page, '<option value="typical_absence" selected>', count=1)
+        self.assertContains(page, "شرود\nلثوانٍ</textarea>")
+        self.assertContains(page, 'dir="auto"', count=5)
 
-        self.assertContains(post(green="typical_absence", red="typical_absence"), "selected only once")
-        self.assertIn("seizure_type_colors", post(red="made_up").context["adminform"].form.errors)
-        epilepsy = {}
-        self.case_1.diagnosis_type = "migraine"
-        self.assertContains(post(red="typical_absence"), "only be set for epilepsy")
+        # Description added, type and color changed: at once in the patient's app
+        self.save_types(("generalized_tonic", "red", "تصلّب"), ("typical_absence", "green", "شرود"))
+        from rest_framework.test import APIClient
+
+        api = APIClient()
+        api.force_authenticate(self.patient_1)
+        expected = [
+            {"code": "generalized_tonic", "color": "red", "patient_description": "تصلّب"},
+            {"code": "typical_absence", "color": "green", "patient_description": "شرود"},
+        ]
+        self.assertEqual(api.get(f"/api/cases/{self.case_1.pk}/").data["seizure_type_colors"], expected)
+
+        # Remove by the check box, or by emptying the row
+        self.save_types(("generalized_tonic", "red", "تصلّب", True), ("typical_absence", "green", "شرود"))
+        self.assertEqual(self.stored_types(), expected[1:])
+        self.assertEqual(self.save_types().status_code, 302)
+        self.assertEqual(self.stored_types(), [])
+
+    def test_seizure_types_table_errors(self):
+        stored = {"code": "generalized_tc", "color": "black", "patient_description": "A"}
+        self.make_epilepsy(stored)
+        for rows, message in (
+            ([("typical_absence", "green", ""), ("typical_absence", "red", "")], "selected only once"),
+            ([("typical_absence", "green", ""), ("generalized_tc", "green", "")], "one seizure type only"),
+            ([("typical_absence", "", "x")], "Row 1: choose a color for Typical absence seizure."),
+            ([("", "red", "x")], "Row 1: choose a seizure type"),
+            ([("made_up", "red", "")], "known seizure type and color"),
+            ([("typical_absence", "purple", "")], "known seizure type and color"),
+            ([("typical_absence", "red", "ن" * 201)], "at most 200 characters"),
+        ):
+            with self.subTest(rows):
+                response = self.save_types(*rows)
+                self.assertContains(response, message)
+                self.assertContains(response, rows[0][2] + "</textarea>")  # the input is kept
+                self.assertEqual(self.stored_types(), [stored])
+        response = self.save_types(("typical_absence", "red", ""), diagnosis_type="migraine", disease_type="")
+        self.assertContains(response, "only be set for epilepsy")
+
+    def test_saving_a_form_without_the_table_keeps_the_types(self):
+        types = [{"code": "generalized_tc", "color": "black", "patient_description": "A"}]
+        self.make_epilepsy(*types)
+        self.assertEqual(self.client.post(change(self.case_1), self.form_data(self.case_1)).status_code, 302)
+        self.assertEqual(self.stored_types(), types)
+
+    def test_missing_descriptions_column_and_filter(self):
+        absence, tonic = {"code": "typical_absence", "color": "green"}, {"code": "generalized_tonic", "color": "red"}
+        self.make_epilepsy({**absence, "patient_description": "x"}, tonic)
+        self.case_2.diagnosis_type = "epilepsy"
+        self.case_2.seizure_type_colors = [{**absence, "patient_description": "x"}]
+        self.case_2.save()
+
+        def listed(value):
+            response = self.client.get(changelist(Case) + f"?descriptions={value}")
+            return [c.pk for c in response.context["cl"].queryset]
+
+        self.assertEqual(listed("missing"), [self.case_1.pk])
+        self.assertEqual(listed("complete"), [self.case_2.pk])
+        self.assertEqual(listed("no_types"), [self.orphan_case.pk])
+        page = self.client.get(changelist(Case))
+        for text in ("✗ 1 of 2", "✓ 1 of 1", "No types set", "Missing patient descriptions"):
+            self.assertContains(page, text)
 
     def test_device_of_another_active_case_is_a_form_error(self):
         response = self.client.post(change(self.case_1), self.form_data(self.case_1, device=self.device_2.pk))

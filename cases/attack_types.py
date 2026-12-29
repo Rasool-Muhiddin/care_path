@@ -8,6 +8,9 @@ that order. The patient picks a color when logging an attack and the attack
 stores the type's code (AttackEvent.seizure_type), never the color: changing a
 type's color therefore also recolors its earlier attacks.
 
+The patient never sees the names of the types, only the colors, each with the
+doctor's own words for it (the optional "patient_description" of a type).
+
 Attacks without a type are "Unclassified", attacks whose type the doctor has
 since removed from the case are "Removed type"; both are grey. Migraine cases
 have no types at all.
@@ -43,6 +46,7 @@ class SeverityColor(Enum):
 
 COLOR_KEYS = tuple(c.key for c in SeverityColor)  # most severe first
 MAX_SEIZURE_TYPES = len(COLOR_KEYS)  # one type per color
+MAX_PATIENT_DESCRIPTION = 200  # characters; the app has the same limit (seizure_type.dart)
 
 GREY_LABEL, GREY, GREY_TEXT = "Grey", "8B95A5", "111827"
 UNCLASSIFIED_LABEL = "Unclassified"
@@ -68,6 +72,11 @@ def by_severity(type_colors) -> list[dict]:
     return sorted(type_colors or [], key=lambda item: COLOR_KEYS.index(item["color"]))
 
 
+def without_description(type_colors) -> list[dict]:
+    """The types of a case that the patient sees as a color only."""
+    return [item for item in type_colors or [] if not item.get("patient_description")]
+
+
 def assign_colors(codes, current) -> list[dict]:
     """Colors for a list of codes sent without colors (app versions up to
     0.1.16): types already in [current] keep their color, each new type gets
@@ -75,6 +84,14 @@ def assign_colors(codes, current) -> list[dict]:
     kept = {item["code"]: item["color"] for item in current or [] if item["code"] in codes}
     free = iter(key for key in COLOR_KEYS if key not in kept.values())
     return by_severity([{"code": code, "color": kept.get(code) or next(free)} for code in codes])
+
+
+def keep_descriptions(type_colors, current) -> list[dict]:
+    """[type_colors] as sent by an app: a type sent without
+    "patient_description" (every app up to 0.1.18; later ones when the doctor
+    did not change it) keeps the one it has in [current]. "" removes it."""
+    stored = {item["code"]: item.get("patient_description", "") for item in current or []}
+    return [{"patient_description": stored.get(item["code"], ""), **item} for item in type_colors]
 
 
 def case_type_codes(case) -> list[str]:

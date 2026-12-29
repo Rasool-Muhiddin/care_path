@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/attacks/severity_color.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/auto_direction.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
 import '../models/seizure_type.dart';
@@ -14,14 +16,27 @@ Map<SeizureType, SeverityColor>? chosenSeizureColors(Map<SeizureType, SeverityCo
 
 /// "Seizure Type" field (epilepsy cases only), used in New Case and Edit Case:
 /// [showSeizureTypeDialog] selects the types, then the doctor gives each one a
-/// color. A color can be used once; the patient sees only the colors when
-/// logging an attack. The rows keep their place while colors are changed.
+/// color and, optionally, a description for the patient. A color can be used
+/// once; the patient sees the color and the description when logging an
+/// attack, never the type. The rows keep their place while colors are changed.
 class SeizureTypeField extends StatelessWidget {
-  const SeizureTypeField({super.key, required this.selected, required this.onChanged, this.enabled = true});
+  const SeizureTypeField({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+    required this.descriptions,
+    required this.onDescriptionChanged,
+    this.enabled = true,
+  });
 
   /// null = no color chosen yet
   final Map<SeizureType, SeverityColor?> selected;
   final ValueChanged<Map<SeizureType, SeverityColor?>> onChanged;
+
+  /// Read when a type's row appears; its text field keeps the text after that.
+  /// May have types that are not [selected] (their text comes back with them).
+  final Map<SeizureType, String> descriptions;
+  final void Function(SeizureType type, String text) onDescriptionChanged;
   final bool enabled;
 
   Future<void> _open(BuildContext context) async {
@@ -46,7 +61,7 @@ class SeizureTypeField extends StatelessWidget {
             const Text(
               'Choose a color for each type: black = most severe, green = least severe. '
               'Each color can be used once; tap a chosen color again to free it. '
-              'The patient sees only the colors.',
+              'The patient sees only the color and your description, never the name of the type.',
               style: hint,
             ),
           for (final MapEntry(key: type, value: color) in selected.entries)
@@ -62,6 +77,13 @@ class SeizureTypeField extends StatelessWidget {
                   ),
                   if (color == null)
                     const Text('Choose a color', style: TextStyle(color: AppAccent.caseC, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  _DescriptionField(
+                    key: ValueKey((type, 'description')),
+                    initial: descriptions[type] ?? '',
+                    enabled: enabled,
+                    onChanged: (text) => onDescriptionChanged(type, text),
+                  ),
                 ],
               ),
             ),
@@ -86,6 +108,71 @@ class SeizureTypeField extends StatelessWidget {
         usedByAnother: c != current && selected.containsValue(c),
         onTap: enabled ? () => onChanged({...selected, type: c == current ? null : c}) : null,
       );
+}
+
+/// "Description for patient" of one type. The writing direction follows the
+/// text, so Arabic reads correctly on this English screen.
+class _DescriptionField extends StatefulWidget {
+  const _DescriptionField({super.key, required this.initial, required this.enabled, required this.onChanged});
+
+  final String initial;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_DescriptionField> createState() => _DescriptionFieldState();
+}
+
+class _DescriptionFieldState extends State<_DescriptionField> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: _controller,
+        enabled: widget.enabled,
+        minLines: 2,
+        maxLines: 5,
+        keyboardType: TextInputType.multiline,
+        inputFormatters: [_CodePointLimit(maxPatientDescription)],
+        textDirection: directionOf(_controller.text),
+        style: const TextStyle(color: Colors.white, fontSize: 13.5),
+        cursorColor: Colors.white,
+        decoration: glassInputDecoration('Description for patient (optional)').copyWith(
+          isDense: true,
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          hintText: 'Shown to the patient next to this color',
+          hintTextDirection: TextDirection.ltr,
+          hintStyle: const TextStyle(color: Colors.white38, fontSize: 12.5),
+          counterText: '${_controller.text.runes.length} / $maxPatientDescription',
+          counterStyle: const TextStyle(color: Colors.white54, fontSize: 11),
+        ),
+        onChanged: (text) {
+          setState(() {}); // direction and counter
+          widget.onChanged(text);
+        },
+      );
+}
+
+/// Like TextField.maxLength, but counts code points as the server does:
+/// maxLength counts an Arabic letter and its vowel marks as one.
+class _CodePointLimit extends TextInputFormatter {
+  _CodePointLimit(this.max);
+  final int max;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (newValue.text.runes.length <= max) return newValue;
+    if (oldValue.text.runes.length >= max) return oldValue;
+    // A long paste: keep what fits
+    final text = String.fromCharCodes(newValue.text.runes.take(max));
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 }
 
 /// A color to choose. Selected = white ring and check mark; used by another

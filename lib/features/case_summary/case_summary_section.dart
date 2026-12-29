@@ -11,6 +11,7 @@ import '../../core/widgets/attack_type_badge.dart';
 import '../../core/widgets/auto_direction.dart';
 import '../../core/widgets/glass_container.dart';
 import '../doctor/models/case_model.dart';
+import '../doctor/models/seizure_type.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _date(DateTime d) {
@@ -61,8 +62,8 @@ class CaseSummarySection extends StatelessWidget {
             _Row('Diagnosis', c.diagnosisType.label),
             _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
             if (c.diagnosisType == DiagnosisType.epilepsy)
-              if (AttackTypes.of(c).assigned case final types when types.isNotEmpty)
-                _TypesRow(types)
+              if (c.seizureColors.isNotEmpty)
+                _TypesRow(c)
               else
                 const _Row('Seizure types', '—'),
             _Row('Average attacks / month', c.monthlyEpisodeCount?.toString() ?? '—'),
@@ -145,10 +146,29 @@ class _Part extends StatelessWidget {
   }
 }
 
-/// The seizure types with the colors the doctor chose, most severe first.
+/// The seizure types with the colors the doctor chose, most severe first, and
+/// under each what the patient reads next to its color.
 class _TypesRow extends StatelessWidget {
-  const _TypesRow(this.types);
-  final List<AttackType> types;
+  const _TypesRow(this.caseModel);
+  final CaseModel caseModel;
+
+  Widget? _description(SeizureType type) {
+    final text = caseModel.seizureDescriptions[type];
+    if (text == null) return null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 2),
+        const Text('For the patient:', style: _Txt.caption),
+        Text(
+          text,
+          textDirection: directionOf(text),
+          textAlign: TextAlign.left,
+          style: _Txt.value.copyWith(color: Colors.white70, fontWeight: FontWeight.w400),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -162,10 +182,14 @@ class _TypesRow extends StatelessWidget {
               flex: 3,
               child: Column(
                 children: [
-                  for (final t in types)
+                  for (final MapEntry(key: type, value: color) in caseModel.seizureColors.entries)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
-                      child: AttackTypeRow(t, style: _Txt.value),
+                      child: AttackTypeRow(
+                        AttackType(type.label, color),
+                        style: _Txt.value,
+                        subtitle: _description(type),
+                      ),
                     ),
                 ],
               ),

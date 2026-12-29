@@ -9,7 +9,9 @@ from django.utils import timezone
 
 from devices.models import Device
 
-from .attack_types import COLOR_KEYS, MAX_SEIZURE_TYPES, by_severity, case_type_codes
+from .attack_types import (
+    COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, by_severity, case_type_codes,
+)
 
 
 class DiagnosisType(models.TextChoices):
@@ -83,6 +85,7 @@ DISEASE_TYPE_CHOICES_BY_DIAGNOSIS = {
 
 TOO_MANY_SEIZURE_TYPES = f"Select at most {MAX_SEIZURE_TYPES} seizure types (one per color)."
 NOT_EPILEPSY = "Seizure types can only be set for epilepsy cases."
+DESCRIPTION_TOO_LONG = f"A description for the patient can have at most {MAX_PATIENT_DESCRIPTION} characters."
 
 
 def _all_disease_type_choices():
@@ -107,11 +110,35 @@ class Gender(models.TextChoices):
 MAX_PATIENT_AGE = 120
 
 
+# Control characters (e.g. the vertical tab Word pastes as a line break) are
+# not allowed in an Excel cell; tab and line breaks are.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def clean_free_text(text) -> str:
+    """Free text as stored: trimmed, without control characters."""
+    return _CONTROL_CHARACTERS.sub(" ", text or "").strip()
+
+
+def clean_seizure_types(value) -> list[dict]:
+    """Case.seizure_type_colors as stored: most severe first, and
+    "patient_description" only where there is one."""
+    cleaned = []
+    for item in by_severity(value):
+        # A browser form sends line breaks as two characters
+        text = clean_free_text((item.get("patient_description") or "").replace("\r\n", "\n"))
+        cleaned.append({
+            "code": item["code"], "color": item["color"], **({"patient_description": text} if text else {}),
+        })
+    return cleaned
+
+
 def seizure_type_colors_error(value, diagnosis_type) -> str | None:
     """What is wrong with a Case.seizure_type_colors value (API and admin)."""
     if not isinstance(value, list) or any(
-        not isinstance(item, dict) or set(item) != {"code", "color"}
+        not isinstance(item, dict) or set(item) - {"patient_description"} != {"code", "color"}
         or item["code"] not in SeizureType.values or item["color"] not in COLOR_KEYS
+        or not isinstance(item.get("patient_description", ""), str)
         for item in value
     ):
         return "Use a list of {code, color} with a known seizure type and color."
@@ -123,6 +150,8 @@ def seizure_type_colors_error(value, diagnosis_type) -> str | None:
         return "Each color can be used for one seizure type only."
     if value and diagnosis_type != DiagnosisType.EPILEPSY:
         return NOT_EPILEPSY
+    if any(len(item.get("patient_description", "")) > MAX_PATIENT_DESCRIPTION for item in clean_seizure_types(value)):
+        return DESCRIPTION_TOO_LONG
     return None
 
 
@@ -183,9 +212,11 @@ class Case(models.Model):
         max_length=20, choices=_all_disease_type_choices(), blank=True,
         help_text="نوع/تصنيف فرعي للمرض — يعتمد على diagnosis_type (انظر DISEASE_TYPE_CHOICES_BY_DIAGNOSIS)",
     )
-    # Epilepsy only: [{"code": SeizureType, "color": "black"}, ...], the color
-    # the doctor gave each type (cases/attack_types.py), most severe color
-    # first. Optional (the doctor may not know yet); always [] for migraine.
+    # Epilepsy only: [{"code": SeizureType, "color": "black",
+    # "patient_description": "..."}, ...], the color the doctor gave each type
+    # (cases/attack_types.py), most severe color first, and what the patient
+    # reads next to that color (no key = no description). Optional (the doctor
+    # may not know yet); always [] for migraine.
     # db_default: the previous code can still insert cases after the migration.
     seizure_type_colors = models.JSONField(
         "seizure types and colors",
@@ -298,7 +329,7 @@ class Case(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, update_fields=None, **kwargs):
-        self.seizure_type_colors = by_severity(self.seizure_type_colors)
+        self.seizure_type_colors = clean_seizure_types(self.seizure_type_colors)
         self.seizure_types = [item["code"] for item in self.seizure_type_colors]
         if update_fields is not None and "seizure_type_colors" in update_fields:
             update_fields = {*update_fields, "seizure_types"}
@@ -306,16 +337,6 @@ class Case(models.Model):
 
     def __str__(self) -> str:
         return f"Case #{self.pk} - {self.patient} ({self.get_diagnosis_type_display()})"
-
-
-# Control characters (e.g. the vertical tab Word pastes as a line break) are
-# not allowed in an Excel cell; tab and line breaks are.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-
-
-def clean_free_text(text) -> str:
-    """Free text as stored: trimmed, without control characters."""
-    return _CONTROL_CHARACTERS.sub(" ", text or "").strip()
 
 
 # ---------------------------------------------------------------------------

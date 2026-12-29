@@ -145,7 +145,13 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
         self.assertContains(response, "Stimulation current (\u00b5A)")
         self.assertNotContains(response, "(mA)")
         listing = self.client.get(changelist(TreatmentSession))
-        self.assertContains(listing, "\u00b5A")
+        # Not in capitals like the other headers: that would read as MA
+        self.assertContains(listing, '(<span style="text-transform:none">\u00b5A</span>)')
+        case_page = self.client.get(change(self.case_1))
+        self.assertContains(case_page, '<th style="text-transform:none">Current (\u00b5A)</th>')
+        ordered = self.client.get(changelist(TreatmentSession) + "?o=5")
+        self.assertEqual(ordered.status_code, 200)
+        self.assertIn("stimulation_current", str(ordered.context["cl"].queryset.query.order_by))
 
     def test_milder_attacks_column_and_filter(self):
         AttackEvent.objects.filter(pk=self.attack.pk).update(is_milder=True, milder_note="felt lighter")

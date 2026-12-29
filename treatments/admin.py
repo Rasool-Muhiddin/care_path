@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils.safestring import mark_safe
 
 from axon_admin.actions import CaseFilter, ExportActionsMixin, SafeSaveMixin
 
@@ -8,9 +9,9 @@ from .models import MissedSessionAnswer, TreatmentSession
 @admin.register(TreatmentSession)
 class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     # stimulation_current is editable on the change form (fixing session data).
-    # Column and form label "Stimulation current (µA)" come from the field's verbose_name.
+    # The form label "Stimulation current (µA)" comes from the field's verbose_name.
     list_display = (
-        "id", "case", "session_date", "duration_minutes", "stimulation_current",
+        "id", "case", "session_date", "duration_minutes", "current",
         "device", "performed_by", "logged_late", "created_at",
     )
     list_filter = (CaseFilter, "logged_late", "case__status", "case__diagnosis_type", "device__clinic")
@@ -28,6 +29,14 @@ class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin)
         "case", "session_date", "duration_minutes", "stimulation_current", "device",
         "performed_by", "device_parameters", "doctor_notes", "logged_late", "created_at",
     )
+
+    # The admin prints table headers in capitals, and a capital µA reads as MA
+    @admin.display(
+        description=mark_safe('Stimulation current (<span style="text-transform:none">µA</span>)'),
+        ordering="stimulation_current",
+    )
+    def current(self, obj):
+        return obj.stimulation_current
 
 
 @admin.register(MissedSessionAnswer)

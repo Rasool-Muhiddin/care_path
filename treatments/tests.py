@@ -198,7 +198,7 @@ class StimulationCurrentTests(CareWorldMixin, APITestCase):
         model_admin = site._registry[TreatmentSession]
         form = model_admin.get_form(request, obj=self.session_1)
         self.assertIn("stimulation_current", form.base_fields)
-        self.assertIn("stimulation_current", model_admin.list_display)
+        self.assertIn("current", model_admin.list_display)
         self.assertEqual(form.base_fields["stimulation_current"].label, "Stimulation current (µA)")
 
 

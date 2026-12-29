@@ -30,7 +30,15 @@ abstract interface class VoiceNote {
   String get voiceCacheKey;
 }
 
-class ChatMessageModel implements VoiceNote {
+/// What merging edits into an open chat needs (logic/message_merge.dart).
+abstract interface class EditableMessage {
+  int get id;
+
+  /// The sender's last edit of the text; null = never edited
+  DateTime? get editedAt;
+}
+
+class ChatMessageModel implements VoiceNote, EditableMessage {
   @override
   final int id;
   final int caseId;
@@ -48,6 +56,8 @@ class ChatMessageModel implements VoiceNote {
   @override
   final int? durationSeconds;
   final DateTime createdAt;
+  @override
+  final DateTime? editedAt;
   final bool isRead;
   final bool isMine;
 
@@ -62,6 +72,7 @@ class ChatMessageModel implements VoiceNote {
     this.audioUrl,
     this.durationSeconds,
     required this.createdAt,
+    this.editedAt,
     required this.isRead,
     required this.isMine,
   });
@@ -83,6 +94,7 @@ class ChatMessageModel implements VoiceNote {
         audioUrl: json['kind'] == 'voice' ? json['audio_url'] as String? : null,
         durationSeconds: json['duration_seconds'] as int?,
         createdAt: DateTime.parse(json['created_at']).toLocal(),
+        editedAt: DateTime.tryParse(json['edited_at'] as String? ?? ''),
         isRead: json['is_read'] ?? false,
         isMine: json['is_mine'] ?? false,
       );

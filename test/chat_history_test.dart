@@ -34,15 +34,18 @@ List<int> _page(List<int> ids, int? afterId, int? beforeId) {
   return older.length > size ? older.sublist(older.length - size) : older;
 }
 
-Map<String, dynamic> _json(int id, {bool mine = false}) => {
+Map<String, dynamic> _json(int id, {bool mine = false, _Server? server}) => {
       'id': id,
       'case': 5,
       'sender': mine ? 1 : 9,
       'sender_name': 'Other',
       'sender_role': 'doctor',
       'inquiry_type': 'medical',
-      'kind': 'text',
-      'text': 'm$id',
+      'kind': server?.voice.contains(id) ?? false ? 'voice' : 'text',
+      'text': server?.edits[id]?.$1 ?? 'm$id',
+      'audio_url': '/audio/$id',
+      'duration_seconds': 3,
+      'edited_at': server?.edits[id]?.$2,
       'created_at': '2026-10-17T10:00:00Z',
       'is_read': true,
       'is_mine': mine,
@@ -57,11 +60,30 @@ class _Server {
   final mine = <int>{};
   List<int> deleted = [];
 
-  (List<int>, bool) get(int? afterId, int? beforeId) {
+  /// Edited messages: the new text and when
+  final edits = <int, (String, String)>{};
+  final voice = <int>{};
+  final since = <String?>[];
+  bool failEdit = false;
+  CaseStatus status = CaseStatus.inTreatment;
+
+  (List<int>, bool) get(int? afterId, int? beforeId, String? editedSince) {
     if (beforeId != null) olderRequests.add(beforeId);
-    final page = _page(ids, afterId, beforeId);
+    if (afterId != null) since.add(editedSince);
+    final page = [
+      if (afterId != null && editedSince != null) ...edits.keys.where((id) => id <= afterId),
+      ..._page(ids, afterId, beforeId),
+    ];
     return (page, afterId == null && page.isNotEmpty && ids.first < page.first);
   }
+
+  Map<String, dynamic> edit(int id, String text) {
+    if (failEdit) throw ApiException('refused', statusCode: 403);
+    edits[id] = (text, '2026-10-17T12:00:0${edits.length}Z');
+    return json(id);
+  }
+
+  Map<String, dynamic> json(int id) => _json(id, mine: mine.contains(id), server: this);
 
   int send() {
     ids.add(ids.last + 1);
@@ -75,18 +97,23 @@ class _ChatRepo extends ChatRepository {
   final _Server server;
 
   @override
-  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId}) async {
-    final (ids, hasOlder) = server.get(afterId, beforeId);
+  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId, String? editedSince}) async {
+    final (ids, hasOlder) = server.get(afterId, beforeId, editedSince);
     return ChatPage(
-      [for (final id in ids) ChatMessageModel.fromJson(_json(id, mine: server.mine.contains(id)))],
-      CaseStatus.inTreatment,
+      [for (final id in ids) ChatMessageModel.fromJson(server.json(id))],
+      server.status,
       hasOlder: hasOlder,
+      serverTime: 't',
     );
   }
 
   @override
   Future<ChatMessageModel> sendMessage(int caseId, InquiryType inquiryType, String text) async =>
       ChatMessageModel.fromJson(_json(server.send(), mine: true));
+
+  @override
+  Future<ChatMessageModel> editMessage(int messageId, String text) async =>
+      ChatMessageModel.fromJson(server.edit(messageId, text));
 
   @override
   Future<ReplyRights> getReplyRights(int caseId) async => const ReplyRights(canReply: true);
@@ -97,15 +124,19 @@ class _RoomRepo extends DiscussionRepository {
   final _Server server;
 
   @override
-  Future<RoomPage> getMessages({int? afterId, int? beforeId, String? deletedSince}) async {
-    final (ids, hasOlder) = server.get(afterId, beforeId);
+  Future<RoomPage> getMessages({int? afterId, int? beforeId, String? since}) async {
+    final (ids, hasOlder) = server.get(afterId, beforeId, since);
     return RoomPage(
-      [for (final id in ids) DiscussionMessageModel.fromJson(_json(id, mine: server.mine.contains(id)))],
+      [for (final id in ids) DiscussionMessageModel.fromJson(server.json(id))],
       server.deleted,
       't',
       hasOlder: hasOlder,
     );
   }
+
+  @override
+  Future<DiscussionMessageModel> edit(int messageId, String text) async =>
+      DiscussionMessageModel.fromJson(server.edit(messageId, text));
 
   @override
   Future<DiscussionMessageModel> sendText(String text) async =>
@@ -137,6 +168,9 @@ enum _Chat {
   doctor(UserRole.doctor, 'Load earlier messages'),
   engineer(UserRole.engineer, 'Load earlier messages'),
   room(UserRole.doctor, 'Load earlier messages');
+
+  String get editLabel => this == patient ? 'تعديل' : 'Edit';
+  String get editedLabel => this == patient ? 'معدّلة' : 'edited';
 
   const _Chat(this.role, this.button);
   final UserRole role;
@@ -188,6 +222,9 @@ Future<void> _scrollToTop(WidgetTester tester) async {
   }
   fail('never reached the top');
 }
+
+double _x(WidgetTester tester, int id) =>
+    tester.getTopLeft(find.descendant(of: find.byKey(ValueKey(id)), matching: find.byType(ChatBubble))).dx;
 
 double _y(WidgetTester tester, int id) => tester.getTopLeft(find.byKey(ValueKey(id))).dy;
 
@@ -256,6 +293,103 @@ void main() {
         await _close(tester);
       });
 
+      testWidgets('an edit on another device replaces the bubble in its place', (tester) async {
+        final server = _Server(45);
+        await _open(tester, chat, server);
+        final before = _built(tester);
+        final y = _y(tester, 44);
+        server.edits.addAll({
+          44: ('corrected', '2026-10-17T12:00:00Z'),
+          3: ('not loaded here', '2026-10-17T12:00:00Z'),
+        });
+        await tester.pump(const Duration(seconds: 9));
+        await tester.pumpAndSettle();
+        expect(server.since.last, 't');
+        Finder inBubble(int id, String text) =>
+            find.descendant(of: find.byKey(ValueKey(id)), matching: find.text(text));
+        expect(inBubble(44, 'corrected'), findsOneWidget);
+        expect(inBubble(44, chat.editedLabel), findsOneWidget);
+        expect(find.text(chat.editedLabel), findsOneWidget);
+        expect(find.text('m44'), findsNothing);
+        expect(_built(tester).reversed.take(5), before.reversed.take(5));
+        expect(_y(tester, 44), closeTo(y, 20)); // only taller by the label
+
+        // Edited again; the poll that repeats the same edit changes nothing
+        server.edits[44] = ('corrected twice', '2026-10-17T12:05:00Z');
+        await tester.pump(const Duration(seconds: 9));
+        await tester.pumpAndSettle();
+        expect(inBubble(44, 'corrected twice'), findsOneWidget);
+        final bubbles = tester.widgetList(find.byType(ChatBubble)).toList();
+        await tester.pump(const Duration(seconds: 9));
+        await tester.pump();
+        expect(tester.widgetList(find.byType(ChatBubble)).toList(), bubbles);
+
+        // The edit of a message that was not loaded left no gap
+        await _scrollToTop(tester);
+        expect(_built(tester).first, 36);
+        await tester.tap(find.text(chat.button));
+        await tester.pumpAndSettle();
+        expect(server.olderRequests, [36]);
+        await _close(tester);
+      });
+
+      testWidgets('long press on an own text: edit it, also after an error', (tester) async {
+        final server = _Server(12)..mine.add(12);
+        await _open(tester, chat, server);
+        await tester.longPress(find.text('m12'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(chat.editLabel));
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        final input = find.descendant(of: dialog, matching: find.byType(TextField));
+        final save = find.descendant(of: dialog, matching: find.byType(FilledButton));
+        expect(tester.widget<TextField>(input).controller!.text, 'm12');
+        expect(tester.widget<FilledButton>(save).onPressed, isNull, reason: 'nothing changed yet');
+        await tester.enterText(input, '   ');
+        await tester.pump();
+        expect(tester.widget<FilledButton>(save).onPressed, isNull, reason: 'blank');
+
+        server.failEdit = true;
+        await tester.enterText(input, 'نص جديد');
+        await tester.pump();
+        expect(tester.widget<TextField>(input).textDirection, TextDirection.rtl);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('refused'), findsOneWidget);
+        expect(tester.widget<TextField>(input).controller!.text, 'نص جديد');
+
+        server.failEdit = false;
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing);
+        expect(find.text('نص جديد'), findsOneWidget);
+        expect(find.text(chat.editedLabel), findsOneWidget);
+        expect(find.text('m12'), findsNothing);
+        expect(server.edits.keys, [12]);
+        expect(tester.takeException(), isNull);
+        await _close(tester);
+      });
+
+      testWidgets('no "Edit" for the messages of others and for voice messages', (tester) async {
+        final server = _Server(12)
+          ..mine.add(12)
+          ..voice.add(12);
+        await _open(tester, chat, server);
+        for (final id in [11, 12]) {
+          // The edge of the bubble, clear of its text and play button
+          await tester.longPressAt(
+            tester.getTopLeft(find.descendant(of: find.byKey(ValueKey(id)), matching: find.byType(ChatBubble))) +
+                (id == 11 ? const Offset(6, 10) : Offset(345 - _x(tester, id), 10)),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(chat.editLabel), findsNothing);
+          expect(find.text('Delete'), chat == _Chat.room ? findsOneWidget : findsNothing);
+          await tester.tapAt(const Offset(180, 5));
+          await tester.pumpAndSettle();
+        }
+        await _close(tester);
+      });
+
       testWidgets('polls without news and typing leave the bubbles alone; only visible ones are built',
           (tester) async {
         final server = _Server(400);
@@ -285,6 +419,17 @@ void main() {
     });
   }
 
+  testWidgets('closed case: own messages cannot be edited', (tester) async {
+    final server = _Server(3)
+      ..mine.add(3)
+      ..status = CaseStatus.closed;
+    await _open(tester, _Chat.patient, server);
+    await tester.longPress(find.text('m3'));
+    await tester.pumpAndSettle();
+    expect(find.text(_Chat.patient.editLabel), findsNothing);
+    await _close(tester);
+  });
+
   testWidgets('room: earlier messages stay reachable when all loaded ones were deleted', (tester) async {
     final server = _Server(15);
     await _open(tester, _Chat.room, server);
@@ -304,11 +449,13 @@ void main() {
     test('case chat: page_size for pages, none for polls; X-Has-Older', () async {
       final client = ApiClient(onSessionExpired: () {});
       final repo = ChatRepository(client);
-      var adapter = _Adapter([_json(1)], {'x-has-older': ['true']});
+      var adapter = _Adapter([_json(1)], {'x-has-older': ['true'], 'x-server-time': ['now']});
       client.raw.httpClientAdapter = adapter;
-      expect((await repo.getMessages(5, InquiryType.medical)).hasOlder, isTrue);
+      final first = await repo.getMessages(5, InquiryType.medical);
+      expect((first.hasOlder, first.serverTime), (true, 'now'));
       await repo.getMessages(5, InquiryType.medical, beforeId: 9);
-      await repo.getMessages(5, InquiryType.medical, afterId: 9);
+      await repo.getMessages(5, InquiryType.medical, afterId: 9, editedSince: 'now');
+      expect(adapter.queries.last['edited_since'], 'now');
       expect([for (final q in adapter.queries) q['page_size']], [10, 20, null]);
 
       // A full page, and the server says that was all
@@ -324,7 +471,8 @@ void main() {
       final repo = DiscussionRepository(client);
       expect((await repo.getMessages()).hasOlder, isTrue);
       await repo.getMessages(beforeId: 9);
-      await repo.getMessages(afterId: 9);
+      await repo.getMessages(afterId: 9, since: 't');
+      expect((adapter.queries.last['edited_since'], adapter.queries.last['deleted_since']), ('t', 't'));
       expect([for (final q in adapter.queries) q['page_size']], [10, 20, null]);
     });
   });

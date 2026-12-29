@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
@@ -9,6 +10,7 @@ import '../../../core/widgets/ltr_scope.dart';
 import '../../../core/widgets/skeleton.dart';
 import '../../chat/data/chat_repository.dart';
 import '../../chat/presentation/chat_message_list.dart';
+import '../../chat/presentation/message_editing.dart';
 import '../../chat/presentation/voice_message_widgets.dart';
 import '../data/discussion_message_model.dart';
 import '../logic/discussion_notifier.dart';
@@ -16,7 +18,7 @@ import '../logic/discussion_notifier.dart';
 /// Shared discussion room for all doctors and engineers: scientific
 /// discussion, questions and answers. Text and voice messages; each message
 /// shows the sender's name, role and time. Long-press (or the menu) on a
-/// message you may delete to remove it.
+/// message to edit your own text or to delete what you may delete.
 class DiscussionRoomScreen extends ConsumerStatefulWidget {
   const DiscussionRoomScreen({super.key});
 
@@ -126,7 +128,14 @@ class _DiscussionRoomScreenState extends ConsumerState<DiscussionRoomScreen> {
         message: message,
         playback: _playback,
         onPlaybackError: _showPlaybackError,
-        onDelete: message.canDelete ? () => _confirmDelete(message) : null,
+        actions: [
+          if (message.isMine && !message.isVoice) ...[
+            MessageAction.edit(() => _edit(message), isStaff: true),
+            MessageAction(Icons.copy, 'Copy', () => Clipboard.setData(ClipboardData(text: message.text))),
+          ],
+          if (message.canDelete)
+            MessageAction(Icons.delete_outline, 'Delete', () => _confirmDelete(message), color: AppAccent.unlinked),
+        ],
       ),
     );
   }
@@ -222,6 +231,16 @@ class _DiscussionRoomScreenState extends ConsumerState<DiscussionRoomScreen> {
     }
   }
 
+  void _edit(DiscussionMessageModel message) {
+    if (!mounted) return;
+    showEditMessageDialog(
+      context,
+      text: message.text,
+      isStaff: true,
+      onSave: (text) => ref.read(discussionProvider.notifier).edit(message.id, text),
+    );
+  }
+
   Future<void> _confirmDelete(DiscussionMessageModel message) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -276,15 +295,15 @@ class _MessageBubble extends StatelessWidget {
     required this.message,
     required this.playback,
     required this.onPlaybackError,
-    required this.onDelete,
+    required this.actions,
   });
 
   final DiscussionMessageModel message;
   final VoicePlaybackController playback;
   final ValueChanged<Object> onPlaybackError;
 
-  /// null = the user can't delete this message
-  final VoidCallback? onDelete;
+  /// What the user can do with this message
+  final List<MessageAction> actions;
 
   Color get _roleColor => switch (message.senderRole) {
         'doctor' => AppAccent.doctor,
@@ -297,7 +316,7 @@ class _MessageBubble extends StatelessWidget {
     final mine = message.isMine;
     final role = message.roleLabel;
     return GestureDetector(
-      onLongPress: onDelete,
+      onLongPress: actions.isEmpty ? null : () => showMessageActions(context, actions, isStaff: true),
       child: ChatBubble(
         isMine: mine,
         widthFactor: 0.8,
@@ -328,22 +347,23 @@ class _MessageBubble extends StatelessWidget {
                     child: Text(role, style: TextStyle(color: _roleColor, fontSize: 10, fontWeight: FontWeight.w700)),
                   ),
                 ],
-                if (onDelete != null)
+                if (actions.isNotEmpty)
                   SizedBox(
                     width: 28,
                     height: 24,
-                    child: PopupMenuButton<String>(
+                    child: PopupMenuButton<MessageAction>(
                       padding: EdgeInsets.zero,
                       iconSize: 16,
                       tooltip: 'Message options',
                       icon: const Icon(Icons.more_vert, color: Colors.white54),
                       color: AppGlassColors.baseDark,
-                      onSelected: (_) => onDelete!(),
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text('Delete', style: TextStyle(color: AppAccent.unlinked)),
-                        ),
+                      onSelected: (action) => action.onSelected(),
+                      itemBuilder: (context) => [
+                        for (final action in actions)
+                          PopupMenuItem(
+                            value: action,
+                            child: Text(action.label, style: TextStyle(color: action.color)),
+                          ),
                       ],
                     ),
                   )
@@ -356,14 +376,26 @@ class _MessageBubble extends StatelessWidget {
               padding: const EdgeInsets.only(right: 8),
               child: message.isVoice
                   ? VoiceMessageContent(message: message, playback: playback, onError: onPlaybackError)
-                  : SelectableText(message.text, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                  // Selecting would take the long press; an own text has "Copy" in its menu
+                  : mine
+                      ? Text(message.text, style: const TextStyle(color: Colors.white, fontSize: 14))
+                      : SelectableText(message.text, style: const TextStyle(color: Colors.white, fontSize: 14)),
             ),
             const SizedBox(height: 2),
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: Text(
-                formatRoomTime(message.createdAt),
-                style: const TextStyle(color: Colors.white54, fontSize: 10.5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    formatRoomTime(message.createdAt),
+                    style: const TextStyle(color: Colors.white54, fontSize: 10.5),
+                  ),
+                  if (message.editedAt != null) ...[
+                    const SizedBox(width: 6),
+                    const EditedLabel(isStaff: true),
+                  ],
+                ],
               ),
             ),
           ],

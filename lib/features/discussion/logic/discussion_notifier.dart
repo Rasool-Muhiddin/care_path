@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/auth_state.dart';
 import '../../../core/notifications/fcm_service.dart';
+import '../../chat/logic/message_merge.dart';
 import '../data/discussion_message_model.dart';
 import '../data/discussion_repository.dart';
 
@@ -54,7 +55,7 @@ class DiscussionState {
 }
 
 /// The discussion room screen's messages: opens at the newest page, polls
-/// with ?after_id (and ?deleted_since to drop messages deleted by others),
+/// with ?after_id (and since when, for messages edited or deleted by others),
 /// loads older pages with ?before_id. Same pattern as ChatNotifier.
 class DiscussionNotifier extends StateNotifier<DiscussionState> {
   DiscussionNotifier(this._repo, Stream<void> incoming) : super(const DiscussionState()) {
@@ -92,23 +93,24 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
     _isLoading = true;
     if (!silent) state = state.copyWith(isLoading: true, loadFailed: false);
     try {
-      final isFirstPage = _lastPolledId == null;
+      final afterId = _lastPolledId;
       final page = await _repo.getMessages(
         // An empty room has no id yet: keep asking for the newest page
-        afterId: _lastPolledId,
-        deletedSince: _serverTime,
+        afterId: afterId,
+        since: _serverTime,
       );
       if (!mounted) return;
       for (final message in page.messages) {
         if (_lastPolledId == null || message.id > _lastPolledId!) _lastPolledId = message.id;
-        if (_oldestId == null || message.id < _oldestId!) _oldestId = message.id;
       }
+      // A poll may also have edited messages that are not loaded yet
+      if (afterId == null && page.messages.isNotEmpty) _oldestId = page.messages.first.id;
       _serverTime = page.serverTime ?? _serverTime;
       state = state.copyWith(
-        messages: _merge(_without(state.messages, page.deletedIds), page.messages),
+        messages: mergeLoaded(_without(state.messages, page.deletedIds), page.messages, afterId: afterId),
         isLoading: false,
         loadFailed: false,
-        hasOlder: isFirstPage ? page.hasOlder : null,
+        hasOlder: afterId == null ? page.hasOlder : null,
       );
     } catch (_) {
       if (!silent && mounted) state = state.copyWith(isLoading: false, loadFailed: true);
@@ -128,16 +130,6 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
     return messages.where((m) => !gone.contains(m.id)).toList();
   }
 
-  static List<DiscussionMessageModel> _merge(
-    List<DiscussionMessageModel> existing,
-    List<DiscussionMessageModel> incoming,
-  ) {
-    final known = existing.map((m) => m.id).toSet();
-    final fresh = incoming.where((m) => !known.contains(m.id)).toList();
-    if (fresh.isEmpty) return existing;
-    return [...existing, ...fresh]..sort((a, b) => a.id.compareTo(b.id));
-  }
-
   Future<void> loadOlder() async {
     final before = _oldestId;
     if (!state.hasOlder || state.isLoadingOlder || before == null) return;
@@ -147,7 +139,7 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
       if (!mounted) return;
       if (page.messages.isNotEmpty) _oldestId = page.messages.first.id;
       state = state.copyWith(
-        messages: _merge(state.messages, page.messages),
+        messages: addNew(state.messages, page.messages),
         hasOlder: page.hasOlder,
         isLoadingOlder: false,
       );
@@ -164,13 +156,20 @@ class DiscussionNotifier extends StateNotifier<DiscussionState> {
     if (trimmed.isEmpty) return;
     final sent = await _repo.sendText(trimmed);
     if (!mounted) return;
-    state = state.copyWith(messages: _merge(state.messages, [sent]));
+    state = state.copyWith(messages: addNew(state.messages, [sent]));
+  }
+
+  /// Throws on failure so the edit dialog shows why.
+  Future<void> edit(int messageId, String text) async {
+    final edited = await _repo.edit(messageId, text);
+    if (!mounted) return;
+    state = state.copyWith(messages: replaceEdited(state.messages, [edited]));
   }
 
   Future<void> sendVoice(String recording) async {
     final sent = await _repo.sendVoice(recording);
     if (!mounted) return;
-    state = state.copyWith(messages: _merge(state.messages, [sent]));
+    state = state.copyWith(messages: addNew(state.messages, [sent]));
   }
 
   /// Throws on failure (e.g. 403) so the screen can show why.

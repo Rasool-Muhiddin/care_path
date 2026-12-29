@@ -10,12 +10,15 @@ import 'voice_platform.dart';
 
 /// صفحة رسائل من الخادم. [caseStatus] null إن لم يرسل الخادم الـ header.
 class ChatPage {
-  const ChatPage(this.messages, this.caseStatus, {this.hasOlder = false});
+  const ChatPage(this.messages, this.caseStatus, {this.hasOlder = false, this.serverTime});
   final List<ChatMessageModel> messages;
   final CaseStatus? caseStatus;
 
   /// هل توجد رسائل أقدم من هذه الصفحة؟ لا معنى له في الـ polling.
   final bool hasOlder;
+
+  /// وقت الخادم، يُعاد إليه كـ editedSince في الـ polling التالي؛ null من خادم أقدم.
+  final String? serverTime;
 }
 
 class ChatRepository {
@@ -29,6 +32,7 @@ class ChatRepository {
 
   /// بلا معاملات: آخر [firstPageSize] رسائل (أول فتح للشاشة).
   /// [afterId]: كل الرسائل الأحدث من هذا الـ id (polling تزايدي).
+  /// [editedSince]: مع afterId، الرسائل الأقدم التي عُدّلت منذ ذلك الوقت أيضاً.
   /// [beforeId]: الـ [olderPageSize] رسالة الأقدم منه.
   /// الرد دائماً من الأقدم للأحدث، ومعه حالة الحالة (header X-Case-Status)
   /// كي تخفي الشاشة حقل الكتابة فور إغلاق الحالة.
@@ -37,6 +41,7 @@ class ChatRepository {
     InquiryType inquiryType, {
     int? afterId,
     int? beforeId,
+    String? editedSince,
   }) async {
     final pageSize = beforeId == null ? firstPageSize : olderPageSize;
     try {
@@ -46,6 +51,7 @@ class ChatRepository {
           'inquiry_type': inquiryType.apiValue,
           if (afterId != null) 'after_id': afterId,
           if (beforeId != null) 'before_id': beforeId,
+          if (editedSince != null) 'edited_since': editedSince,
           if (afterId == null) 'page_size': pageSize,
         },
       );
@@ -57,6 +63,7 @@ class ChatRepository {
         status == null ? null : CaseStatus.fromApiValue(status),
         // خادم أقدم لا يرسل الـ header: صفحة ممتلئة تعني غالباً وجود أقدم منها
         hasOlder: hasOlder == null ? messages.length >= pageSize : hasOlder == 'true',
+        serverTime: response.headers.value('x-server-time'),
       );
     } on DioException catch (e) {
       throw _apiClient.mapError(e);
@@ -69,6 +76,16 @@ class ChatRepository {
         ApiEndpoints.caseMessages(caseId),
         data: {'text': text, 'inquiry_type': inquiryType.apiValue},
       );
+      return ChatMessageModel.fromJson(response.data);
+    } on DioException catch (e) {
+      throw _apiClient.mapError(e);
+    }
+  }
+
+  /// تعديل رسالة نصية أرسلها المستخدم نفسه (الخادم يرفض غيرها).
+  Future<ChatMessageModel> editMessage(int messageId, String text) async {
+    try {
+      final response = await _apiClient.raw.patch(ApiEndpoints.chatMessage(messageId), data: {'text': text});
       return ChatMessageModel.fromJson(response.data);
     } on DioException catch (e) {
       throw _apiClient.mapError(e);

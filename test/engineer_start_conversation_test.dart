@@ -54,7 +54,7 @@ class _FakeChat extends ChatRepository {
   Future<ReplyRights> getReplyRights(int caseId) async => ReplyRights(canReply: canReply);
 
   @override
-  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId}) async =>
+  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId, String? editedSince}) async =>
       const ChatPage([], CaseStatus.inTreatment);
 
   @override

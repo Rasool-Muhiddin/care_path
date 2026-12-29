@@ -9,8 +9,8 @@ import '../../chat/data/voice_platform.dart';
 import 'discussion_message_model.dart';
 
 /// One response of GET room/messages/: messages oldest to newest, the ids
-/// deleted since the last poll, and the server time to send back as
-/// deleted_since next time.
+/// deleted since the last poll, and the server time to send back with the
+/// next one ([DiscussionRepository.getMessages] since).
 class RoomPage {
   const RoomPage(this.messages, this.deletedIds, this.serverTime, {this.hasOlder = false});
   final List<DiscussionMessageModel> messages;
@@ -28,8 +28,9 @@ class DiscussionRepository {
   /// No params: the newest [ChatRepository.firstPageSize] messages. [afterId]:
   /// every newer message (polling). [beforeId]: the
   /// [ChatRepository.olderPageSize] older ones.
-  /// [deletedSince]: server_time of the previous response.
-  Future<RoomPage> getMessages({int? afterId, int? beforeId, String? deletedSince}) async {
+  /// [since]: server_time of the previous response. A poll also returns the
+  /// messages edited and the ids deleted since then.
+  Future<RoomPage> getMessages({int? afterId, int? beforeId, String? since}) async {
     final pageSize = beforeId == null ? ChatRepository.firstPageSize : ChatRepository.olderPageSize;
     try {
       final response = await _client.raw.get(
@@ -38,7 +39,8 @@ class DiscussionRepository {
           if (afterId != null) 'after_id': afterId,
           if (beforeId != null) 'before_id': beforeId,
           if (afterId == null) 'page_size': pageSize,
-          if (deletedSince != null) 'deleted_since': deletedSince,
+          if (since != null) 'deleted_since': since,
+          if (since != null && afterId != null) 'edited_since': since,
         },
       );
       final data = response.data as Map<String, dynamic>;
@@ -60,6 +62,16 @@ class DiscussionRepository {
   Future<DiscussionMessageModel> sendText(String text) async {
     try {
       final response = await _client.raw.post(ApiEndpoints.roomMessages, data: {'text': text});
+      return DiscussionMessageModel.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw _client.mapError(e);
+    }
+  }
+
+  /// The user's own text messages only (the server refuses others).
+  Future<DiscussionMessageModel> edit(int messageId, String text) async {
+    try {
+      final response = await _client.raw.patch(ApiEndpoints.roomMessage(messageId), data: {'text': text});
       return DiscussionMessageModel.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _client.mapError(e);

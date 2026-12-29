@@ -5,7 +5,8 @@ Paging and polling follow CaseMessagesView:
 - no params: the newest ROOM_PAGE_SIZE messages (screen opens at the bottom)
 - ?before_id=<id>: the ROOM_PAGE_SIZE messages older than it (scroll up)
 - ?page_size=<n>: a smaller page in both cases (ROOM_PAGE_SIZE is the maximum)
-- ?after_id=<id>: every newer message (polling)
+- ?after_id=<id>: every newer message (polling); with ?edited_since=<server_time
+  of the previous poll> also the older ones edited since then (chat/editing.py)
 Messages are always returned oldest to newest. The response is an object:
     {"messages": [...], "has_older": bool, "deleted_ids": [...], "server_time": "<iso>"}
 has_older is null in a poll. deleted_ids lists messages deleted since
@@ -20,14 +21,14 @@ from django.db import transaction
 from django.db.models import Max
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from config.drf import int_query_param, latest_page
+from config.drf import int_query_param, latest_page, since_query_param
 
+from .editing import edit_message, poll_filter
 from .models import DiscussionMessage, DiscussionReadState
 from .notifications import notify_room_in_background
 from .permissions import IsRoomMember, can_delete_room_message
@@ -66,9 +67,9 @@ class RoomMessagesView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         queryset = live_room_messages().select_related('sender')
-        after_id = int_query_param(self.request, 'after_id')
-        if after_id is not None:
-            queryset = queryset.filter(id__gt=after_id)
+        wanted = poll_filter(self.request)
+        if wanted is not None:
+            queryset = queryset.filter(wanted)
         before_id = int_query_param(self.request, 'before_id')
         if before_id is not None:
             queryset = queryset.filter(id__lt=before_id)
@@ -90,7 +91,7 @@ class RoomMessagesView(generics.ListCreateAPIView):
             messages, has_older = latest_page(request, queryset, ROOM_PAGE_SIZE)
 
         deleted_ids = []
-        deleted_since = parse_datetime(request.query_params.get('deleted_since') or '')
+        deleted_since = since_query_param(request, 'deleted_since')
         if deleted_since is not None:
             deleted_ids = list(
                 DiscussionMessage.objects.filter(deleted_at__gte=deleted_since)
@@ -111,11 +112,18 @@ class RoomMessagesView(generics.ListCreateAPIView):
 
 
 class RoomMessageDetailView(APIView):
-    """DELETE: the sender deletes their own message; the manager and a
+    """PATCH {"text": ...}: the sender edits their own text message.
+
+    DELETE: the sender deletes their own message; the manager and a
     superuser delete any message. Soft delete: content and voice file go,
-    the row stays as a tombstone so polling clients drop it too."""
+    the row stays as a tombstone so polling clients drop it too. The edit
+    history goes with the content."""
 
     permission_classes = [permissions.IsAuthenticated, IsRoomMember]
+
+    def patch(self, request, message_id):
+        message = edit_message(request, live_room_messages(), message_id)
+        return Response(DiscussionMessageSerializer(message, context={'request': request}).data)
 
     def delete(self, request, message_id):
         message = get_object_or_404(live_room_messages(), pk=message_id)
@@ -128,6 +136,7 @@ class RoomMessageDetailView(APIView):
             message.duration_seconds = None
             message.deleted_at = timezone.now()
             message.save(update_fields=['text', 'audio', 'duration_seconds', 'deleted_at'])
+            message.edits.all().delete()
             if audio_name:
                 transaction.on_commit(lambda: storage.delete(audio_name))
         return Response(status=status.HTTP_204_NO_CONTENT)

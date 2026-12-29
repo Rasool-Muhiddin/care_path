@@ -6,6 +6,7 @@ from rest_framework import generics, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import transaction
+from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from django.db.models import Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
@@ -15,6 +16,7 @@ from cases.models import Case
 from config.drf import int_query_param, latest_page
 from devices.models import engineers_prefetch
 from devices.serializers import engineer_fields
+from .editing import edit_message, poll_filter
 from .models import ChatMessage
 from .models import InquiryType
 from .serializers import ChatMessageSerializer, EngineerInboxRowSerializer, LinkedPatientSerializer
@@ -45,6 +47,8 @@ class CaseMessagesView(generics.ListCreateAPIView):
     # - ?before_id=<id>: الـ CHAT_PAGE_SIZE رسالة الأقدم منها (التمرير للأعلى).
     # - ?page_size=<n>: عدد رسائل الصفحة في الحالتين أعلاه.
     # - ?after_id=<id>: كل الرسائل الأحدث منها (polling)، بلا حد.
+    #   ومع ?edited_since=<X-Server-Time من الرد السابق>: الرسائل الأقدم التي
+    #   عُدّلت منذ ذلك الوقت أيضاً (chat/editing.py).
     # الـ header "X-Has-Older" (true/false) في الصفحات فقط: هل توجد رسائل أقدم.
     # الرد دائماً قائمة مرتّبة من الأقدم للأحدث.
     # الـ header "X-Case-Status" يحمل حالة الحالة (in_treatment / closed) مع كل
@@ -75,9 +79,9 @@ class CaseMessagesView(generics.ListCreateAPIView):
             queryset = queryset.filter(inquiry_type=inquiry_type)
 
         # polling تزايدي: الرسائل الأحدث من آخر رسالة لدى التطبيق فقط
-        after_id = int_query_param(self.request, 'after_id')
-        if after_id is not None:
-            queryset = queryset.filter(id__gt=after_id)
+        wanted = poll_filter(self.request)
+        if wanted is not None:
+            queryset = queryset.filter(wanted)
         # تحميل رسائل أقدم عند التمرير للأعلى
         before_id = int_query_param(self.request, 'before_id')
         if before_id is not None:
@@ -98,7 +102,8 @@ class CaseMessagesView(generics.ListCreateAPIView):
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset()
-        headers = {'X-Case-Status': self.get_case().status}
+        # قبل الاستعلام: تعديل يُحفظ بعده يصل في الـ polling التالي
+        headers = {'X-Case-Status': self.get_case().status, 'X-Server-Time': timezone.now().isoformat()}
         if int_query_param(request, 'after_id') is not None:
             messages = list(queryset.order_by('id'))
         else:
@@ -248,15 +253,8 @@ class CaseReplyRightsView(APIView):
         })
 
 
-class VoiceNoteView(APIView):
-    """ملف الرسالة الصوتية — بنفس صلاحيات قراءة الرسالة نفسها.
-
-    IsCaseParticipant على حالة الرسالة ثم messages_visible_to (نفس قاعدة
-    CaseMessagesView). لا يعلّم الرسالة مقروءة. على السيرفر يسلّم الملف لـ
-    nginx عبر X-Accel-Redirect (VOICE_NOTES_X_ACCEL_PREFIX)؛ محلياً يقرؤه Django.
-    """
-
-    permission_classes = [permissions.IsAuthenticated, IsCaseParticipant]
+class _MessageCaseMixin:
+    """get_case for IsCaseParticipant, from the message in the URL"""
 
     def get_case(self):
         if not hasattr(self, '_case'):
@@ -265,6 +263,32 @@ class VoiceNoteView(APIView):
             )
             self._case = message.case
         return self._case
+
+
+class CaseMessageDetailView(_MessageCaseMixin, APIView):
+    """PATCH {"text": ...}: the sender edits their own text message, as long as
+    they may still send in this conversation (check_can_send)."""
+
+    permission_classes = [permissions.IsAuthenticated, IsCaseParticipant]
+
+    def patch(self, request, message_id):
+        case = self.get_case()
+        message = edit_message(
+            request, messages_visible_to(request.user, case), message_id,
+            check_allowed=lambda: check_can_send(request.user, case),
+        )
+        return Response(ChatMessageSerializer(message, context={'request': request}).data)
+
+
+class VoiceNoteView(_MessageCaseMixin, APIView):
+    """ملف الرسالة الصوتية — بنفس صلاحيات قراءة الرسالة نفسها.
+
+    IsCaseParticipant على حالة الرسالة ثم messages_visible_to (نفس قاعدة
+    CaseMessagesView). لا يعلّم الرسالة مقروءة. على السيرفر يسلّم الملف لـ
+    nginx عبر X-Accel-Redirect (VOICE_NOTES_X_ACCEL_PREFIX)؛ محلياً يقرؤه Django.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsCaseParticipant]
 
     def perform_content_negotiation(self, request, force=False):
         # الرد ملف صوتي وليس JSON: لا نرفض طلباً لأن Accept فيه audio/* فقط

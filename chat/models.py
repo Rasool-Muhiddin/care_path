@@ -32,6 +32,8 @@ class ChatMessage(models.Model):
     duration_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(default=False)
+    # The sender's last edit of the text; null = never. The earlier versions: MessageEdit
+    edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['created_at', 'id']
@@ -52,6 +54,10 @@ class ChatMessage(models.Model):
     @property
     def is_voice(self):
         return bool(self.audio)
+
+    @property
+    def is_edited(self):
+        return self.edited_at is not None
 
     def __str__(self):
         body = f"[voice {self.duration_seconds}s]" if self.is_voice else self.text[:30]
@@ -77,6 +83,8 @@ class DiscussionMessage(models.Model):
     duration_seconds = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # The sender's last edit of the text; null = never. The earlier versions: MessageEdit
+    edited_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # Hidden from the Django admin ("Soft-delete"): the removed text / voice
     # file name / duration, so the admin can restore it. Never sent to the
     # app. Null for messages deleted by their sender (gone for good).
@@ -103,6 +111,10 @@ class DiscussionMessage(models.Model):
         return bool(self.audio)
 
     @property
+    def is_edited(self):
+        return self.edited_at is not None
+
+    @property
     def is_deleted(self):
         return self.deleted_at is not None
 
@@ -112,6 +124,42 @@ class DiscussionMessage(models.Model):
         else:
             body = f"[voice {self.duration_seconds}s]" if self.is_voice else self.text[:30]
         return f"{self.sender} -> room: {body}"
+
+
+class MessageEdit(models.Model):
+    """The text a message had before its sender edited it, one row per edit
+    (chat/editing.py). For the record only: never sent to the app, read-only in
+    the Django admin for superusers. Deleted together with the message."""
+
+    chat_message = models.ForeignKey(
+        ChatMessage, on_delete=models.CASCADE, null=True, blank=True, related_name='edits'
+    )
+    room_message = models.ForeignKey(
+        DiscussionMessage, on_delete=models.CASCADE, null=True, blank=True, related_name='edits'
+    )
+    previous_text = models.TextField()
+    # When previous_text was replaced
+    replaced_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ['-replaced_at', '-id']
+        verbose_name = 'message edit'
+        verbose_name_plural = 'message edit history'
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(chat_message__isnull=False, room_message__isnull=True)
+                | Q(chat_message__isnull=True, room_message__isnull=False),
+                name='message_edit_of_one_message',
+            ),
+        ]
+
+    @property
+    def message(self):
+        return self.chat_message or self.room_message
+
+    def __str__(self):
+        where = f'case #{self.chat_message.case_id}' if self.chat_message else 'discussion room'
+        return f'{self.message.sender} -> {where}: edited {self.replaced_at:%Y-%m-%d %H:%M}'
 
 
 class DiscussionReadState(models.Model):

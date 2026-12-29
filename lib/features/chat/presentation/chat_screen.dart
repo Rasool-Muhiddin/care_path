@@ -13,6 +13,7 @@ import '../data/engineer_conversation_model.dart';
 import '../logic/chat_notifier.dart';
 import '../logic/engineer_inbox_notifier.dart';
 import 'chat_message_list.dart';
+import 'message_editing.dart';
 import 'voice_message_widgets.dart';
 
 /// Chat-only background: a deep teal-to-navy gradient with a soft glow
@@ -163,9 +164,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final caseStatus = ref.watch(chatProvider(conversation).select((s) => s.caseStatus));
     // الحالة المغلقة لا تقبل رسائل (الخادم يرفض بـ 403)؛ القراءة تبقى متاحة
     final isCaseClosed = (caseStatus ?? widget.initialCaseStatus) == CaseStatus.closed;
+    final isReadOnly = isCaseClosed || isEngineerMedicalReadOnly || isEngineerTechnicalReadOnly;
     // صار للقراءة فقط أثناء التسجيل (أُغلقت الحالة أو تغيّر مهندس العيادة):
     // لا يبقى تسجيل بلا واجهة
-    if ((isCaseClosed || isEngineerMedicalReadOnly || isEngineerTechnicalReadOnly) && _recorder.isActive) {
+    if (isReadOnly && _recorder.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _recorder.discard());
     }
 
@@ -216,7 +218,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: Consumer(
                   // قناة أخرى = قائمة جديدة تبدأ من آخر رسالة
                   key: ValueKey(conversation),
-                  builder: (context, ref, _) => _buildMessages(ref, conversation, isStaff: isStaff),
+                  builder: (context, ref, _) => _buildMessages(
+                    ref,
+                    conversation,
+                    isStaff: isStaff,
+                    canEdit: !isReadOnly,
+                  ),
                 ),
               ),
               if (isCaseClosed)
@@ -291,7 +298,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return isStaff ? LtrScope(child: content) : content;
   }
 
-  Widget _buildMessages(WidgetRef ref, ChatConversation conversation, {required bool isStaff}) {
+  Widget _buildMessages(WidgetRef ref, ChatConversation conversation, {required bool isStaff, required bool canEdit}) {
     final state = ref.watch(chatProvider(conversation));
     if (state.isLoading && state.messages.isEmpty) return const SkeletonChat();
     return ChatMessageList<ChatMessageModel>(
@@ -302,19 +309,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       isLoadingOlder: state.isLoadingOlder,
       onLoadOlder: ref.read(chatProvider(conversation).notifier).loadOlder,
       loadOlderLabel: isStaff ? 'Load earlier messages' : 'تحميل الرسائل السابقة',
-      itemBuilder: (context, msg) => ChatBubble(
-        isMine: msg.isMine,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!msg.isMine) Text(msg.senderName, style: _Txt.senderName),
-            if (msg.isVoice)
-              VoiceMessageContent(message: msg, playback: _playback, onError: _showPlaybackError)
-            else
-              Text(msg.text, style: msg.isMine ? _Txt.bubbleTextMine : _Txt.bubbleTextTheirs),
-          ],
+      itemBuilder: (context, msg) => GestureDetector(
+        // رسائل المستخدم النصية فقط، وما دام يستطيع الإرسال في هذه القناة
+        onLongPress: canEdit && msg.isMine && !msg.isVoice
+            ? () => showMessageActions(
+                  context,
+                  [MessageAction.edit(() => _edit(conversation, msg, isStaff: isStaff), isStaff: isStaff)],
+                  isStaff: isStaff,
+                )
+            : null,
+        child: ChatBubble(
+          isMine: msg.isMine,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!msg.isMine) Text(msg.senderName, style: _Txt.senderName),
+              if (msg.isVoice)
+                VoiceMessageContent(message: msg, playback: _playback, onError: _showPlaybackError)
+              else
+                Text(msg.text, style: msg.isMine ? _Txt.bubbleTextMine : _Txt.bubbleTextTheirs),
+              if (msg.editedAt != null) EditedLabel(isStaff: isStaff),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  void _edit(ChatConversation conversation, ChatMessageModel message, {required bool isStaff}) {
+    if (!mounted) return;
+    showEditMessageDialog(
+      context,
+      text: message.text,
+      isStaff: isStaff,
+      onSave: (text) => ref.read(chatProvider(conversation).notifier).edit(message.id, text),
     );
   }
 

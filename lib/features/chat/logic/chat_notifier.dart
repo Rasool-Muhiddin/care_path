@@ -5,6 +5,7 @@ import '../../../core/notifications/fcm_service.dart';
 import '../../doctor/models/case_model.dart';
 import '../data/chat_message_model.dart';
 import '../data/chat_repository.dart';
+import 'message_merge.dart';
 
 class ChatConversation {
   const ChatConversation(this.caseId, this.inquiryType);
@@ -56,7 +57,7 @@ class ChatState {
         caseStatus: caseStatus ?? this.caseStatus,
       );
 
-  /// [messages] بالهوية: القائمة لا تُستبدل إلا إن تغيّرت (ChatNotifier._merge)
+  /// [messages] بالهوية: القائمة لا تُستبدل إلا إن تغيّرت (message_merge.dart)
   @override
   bool operator ==(Object other) =>
       other is ChatState &&
@@ -79,6 +80,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
   /// أحدث id جاء من الخادم عبر الـ polling. لا يتأثر برسائل أرسلناها نحن،
   /// حتى لا نتخطى رسالة من الطرف الآخر حُفظت قبل رسالتنا مباشرة.
   int? _lastPolledId;
+
+  /// وقت الخادم في آخر رد: الـ polling التالي يجلب ما عُدّل منذ ذلك الوقت.
+  String? _serverTime;
   bool _isLoading = false;
   bool _reloadQueued = false;
 
@@ -107,23 +111,24 @@ class ChatNotifier extends StateNotifier<ChatState> {
     _isLoading = true;
     if (!silent) state = state.copyWith(isLoading: true);
     try {
-      final isFirstPage = _lastPolledId == null;
+      final afterId = _lastPolledId;
       final page = await _repo.getMessages(
         conversation.caseId,
         conversation.inquiryType,
-        afterId: _lastPolledId,
+        afterId: afterId,
+        editedSince: afterId == null ? null : _serverTime,
       );
       // الشاشة قد تُغلق أثناء الطلب (autoDispose) — لا نكتب حالة بعد التفكيك
       if (!mounted) return;
-      final fetched = page.messages;
-      for (final message in fetched) {
+      _serverTime = page.serverTime ?? _serverTime;
+      for (final message in page.messages) {
         if (_lastPolledId == null || message.id > _lastPolledId!) _lastPolledId = message.id;
       }
       state = state.copyWith(
-        messages: _merge(state.messages, fetched),
+        messages: mergeLoaded(state.messages, page.messages, afterId: afterId),
         isLoading: false,
         // أول تحميل يرجع آخر صفحة فقط
-        hasOlder: isFirstPage ? page.hasOlder : null,
+        hasOlder: afterId == null ? page.hasOlder : null,
         // أُغلقت الحالة أثناء فتح المحادثة: الشاشة تخفي حقل الكتابة في هذا التحديث
         caseStatus: page.caseStatus,
       );
@@ -138,18 +143,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
   }
 
-  /// يضيف الجديد فقط (بلا تكرار لرسالة أرسلناها وجاءت أيضاً من الـ polling)
-  /// ويرتّب حسب الـ id، أي حسب ترتيب الحفظ في الخادم.
-  static List<ChatMessageModel> _merge(
-    List<ChatMessageModel> existing,
-    List<ChatMessageModel> incoming,
-  ) {
-    final knownIds = existing.map((m) => m.id).toSet();
-    final fresh = incoming.where((m) => !knownIds.contains(m.id)).toList();
-    if (fresh.isEmpty) return existing;
-    return [...existing, ...fresh]..sort((a, b) => a.id.compareTo(b.id));
-  }
-
   /// يحمّل الصفحة الأقدم من أول رسالة معروضة (زر "تحميل الرسائل السابقة").
   Future<void> loadOlder() async {
     if (!state.hasOlder || state.isLoadingOlder || state.messages.isEmpty) return;
@@ -162,7 +155,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       );
       if (!mounted) return;
       state = state.copyWith(
-        messages: _merge(state.messages, page.messages),
+        messages: addNew(state.messages, page.messages),
         hasOlder: page.hasOlder,
         isLoadingOlder: false,
         caseStatus: page.caseStatus,
@@ -186,14 +179,21 @@ class ChatNotifier extends StateNotifier<ChatState> {
       text.trim(),
     );
     if (!mounted) return;
-    state = state.copyWith(messages: _merge(state.messages, [sent]));
+    state = state.copyWith(messages: addNew(state.messages, [sent]));
+  }
+
+  /// يرمي الاستثناء عند الفشل كي تعرضه نافذة التعديل.
+  Future<void> edit(int messageId, String text) async {
+    final edited = await _repo.editMessage(messageId, text);
+    if (!mounted) return;
+    state = state.copyWith(messages: replaceEdited(state.messages, [edited]));
   }
 
   /// مثل [send]: يرمي الاستثناء عند الفشل كي تُبقي الشاشة التسجيل للمحاولة مجدداً.
   Future<void> sendVoice(String filePath) async {
     final sent = await _repo.sendVoice(conversation.caseId, conversation.inquiryType, filePath);
     if (!mounted) return;
-    state = state.copyWith(messages: _merge(state.messages, [sent]));
+    state = state.copyWith(messages: addNew(state.messages, [sent]));
   }
 
   @override

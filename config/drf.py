@@ -16,6 +16,8 @@ import uuid
 from datetime import date
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
@@ -108,6 +110,16 @@ def uuid_query_param(request, name):
         return uuid.UUID(raw)
     except ValueError:
         raise ValidationError({name: "معرّف غير صالح."})
+
+
+def since_query_param(request, name):
+    """?name=<server_time of an earlier response> as a datetime; None when not
+    sent or not readable (the client then only misses this extra)."""
+    try:
+        value = parse_datetime(request.query_params.get(name) or "")
+    except ValueError:  # well formed, but no such date
+        return None
+    return timezone.make_aware(value) if value is not None and timezone.is_naive(value) else value
 
 
 def date_query_param(request, name):

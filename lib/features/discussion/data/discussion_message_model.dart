@@ -2,7 +2,7 @@ import '../../chat/data/chat_message_model.dart';
 
 /// A message in the doctors & engineers discussion room
 /// (GET/POST /api/chat/room/messages/).
-class DiscussionMessageModel implements VoiceNote {
+class DiscussionMessageModel implements VoiceNote, EditableMessage {
   DiscussionMessageModel({
     required this.id,
     required this.senderId,
@@ -12,6 +12,7 @@ class DiscussionMessageModel implements VoiceNote {
     required this.audioUrl,
     required this.durationSeconds,
     required this.createdAt,
+    this.editedAt,
     required this.isMine,
     required this.canDelete,
   });
@@ -33,6 +34,8 @@ class DiscussionMessageModel implements VoiceNote {
   @override
   final int? durationSeconds;
   final DateTime createdAt;
+  @override
+  final DateTime? editedAt;
   final bool isMine;
 
   /// The server's answer: own message, or the caller is the manager / an admin
@@ -59,6 +62,7 @@ class DiscussionMessageModel implements VoiceNote {
         audioUrl: json['kind'] == 'voice' ? json['audio_url'] as String? : null,
         durationSeconds: json['duration_seconds'] as int?,
         createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+        editedAt: DateTime.tryParse(json['edited_at'] as String? ?? ''),
         isMine: json['is_mine'] as bool? ?? false,
         canDelete: json['can_delete'] as bool? ?? false,
       );

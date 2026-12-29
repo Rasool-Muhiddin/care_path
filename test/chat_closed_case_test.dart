@@ -26,7 +26,7 @@ class _FakeChatRepository extends ChatRepository {
   CaseStatus? caseStatus;
 
   @override
-  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId}) async {
+  Future<ChatPage> getMessages(int caseId, InquiryType inquiryType, {int? afterId, int? beforeId, String? editedSince}) async {
     final messages = afterId != null || beforeId != null
         ? <ChatMessageModel>[]
         : [

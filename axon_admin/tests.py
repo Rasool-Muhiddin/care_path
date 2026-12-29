@@ -15,7 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from accounts.models import User, UserRole
 from app_updates.models import AppVersion
 from cases.models import AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit
-from chat.models import ChatMessage, DiscussionMessage, DiscussionReadState
+from chat.models import ChatMessage, DiscussionMessage, DiscussionReadState, MessageEdit
 from config.testing import CareWorldMixin, make_clinic, make_user
 from devices.models import Clinic, DeviceType
 from notifications.models import DeviceToken
@@ -51,6 +51,12 @@ class AdminWorldMixin(CareWorldMixin):
         cls.visit = CaseVisit.objects.create(case=cls.case_1, created_by=cls.doctor_a, side_effects="None")
         cls.chat = ChatMessage.objects.create(case=cls.case_1, sender=cls.patient_1, text="hello doctor")
         cls.room = DiscussionMessage.objects.create(sender=cls.doctor_a, text="room text")
+        cls.chat_edit = MessageEdit.objects.create(
+            chat_message=cls.chat, previous_text="helo doctr", replaced_at=timezone.now(),
+        )
+        cls.room_edit = MessageEdit.objects.create(
+            room_message=cls.room, previous_text="rom text", replaced_at=timezone.now(),
+        )
         cls.read_state = DiscussionReadState.objects.create(user=cls.doctor_a, last_read_id=1)
         cls.version = AppVersion.objects.create(version_name="0.1.8", version_code=9)
         cls.push = DeviceToken.objects.create(user=cls.patient_1, token="secret-fcm-token", platform="android")
@@ -74,7 +80,7 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
     def test_changelists_and_change_pages_load(self):
         objects = [
             self.patient_1, self.doctor_a, self.engineer, self.case_1, self.orphan_case, self.session_1,
-            self.attack, self.confirmation, self.no_session, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.read_state, self.version, self.push,
+            self.attack, self.confirmation, self.no_session, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.chat_edit, self.read_state, self.version, self.push,
             self.clinic, self.dtype, self.device_1, self.device_free,
         ]
         for obj in objects:
@@ -96,6 +102,36 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
             (type(self.device_1), "?link=linked"),
         ):
             self.assertEqual(self.client.get(changelist(model) + query).status_code, 200, (model, query))
+
+    def test_message_edit_history_is_read_only_and_for_superusers(self):
+        listing = self.client.get(changelist(MessageEdit))
+        for text in ("helo doctr", "hello doctor", "rom text", "Discussion room"):
+            self.assertContains(listing, text)
+        by_case = self.client.get(changelist(MessageEdit) + f"?q={self.case_1.pk}")
+        self.assertContains(by_case, "helo doctr")
+        page = self.client.get(change(self.chat_edit))
+        self.assertContains(page, "helo doctr")
+        self.assertNotContains(page, 'name="_save"')
+        self.assertNotContains(page, "deletelink")
+        delete = reverse("admin:chat_messageedit_delete", args=[self.chat_edit.pk])
+        self.assertEqual(self.client.post(delete, {"post": "yes"}).status_code, 403)
+        self.assertEqual(self.client.post(change(self.chat_edit), {"previous_text": "x"}).status_code, 403)
+        self.assertEqual(self.client.get(reverse("admin:chat_messageedit_add")).status_code, 403)
+
+        # Staff with every permission, but not a superuser
+        from django.contrib.auth.models import Permission
+
+        staff = User.objects.create_user("staff", password="x", is_staff=True)
+        staff.user_permissions.set(Permission.objects.all())
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(changelist(MessageEdit)).status_code, 403)
+        self.assertNotContains(self.client.get(reverse("admin:index")), "edit history")
+
+    def test_a_case_with_edited_messages_can_be_deleted(self):
+        url = reverse("admin:cases_case_delete", args=[self.case_1.pk])
+        self.assertEqual(self.client.post(url, {"post": "yes"}).status_code, 302)
+        self.assertFalse(Case.objects.filter(pk=self.case_1.pk).exists())
+        self.assertEqual(list(MessageEdit.objects.all()), [self.room_edit])
 
     def test_current_unit_label_is_microamps(self):
         response = self.client.get(change(self.session_1))

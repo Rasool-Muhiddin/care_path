@@ -22,15 +22,16 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     kind = serializers.SerializerMethodField()
     audio = serializers.FileField(write_only=True, required=False)
     audio_url = serializers.SerializerMethodField()
+    is_edited = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = ChatMessage
         fields = [
             'id', 'case', 'sender', 'sender_name', 'sender_role', 'inquiry_type', 'kind', 'text',
-            'audio', 'audio_url', 'duration_seconds', 'created_at', 'is_read', 'is_mine',
+            'audio', 'audio_url', 'duration_seconds', 'created_at', 'edited_at', 'is_edited', 'is_read', 'is_mine',
         ]
         read_only_fields = [
-            'id', 'case', 'sender', 'created_at', 'is_read', 'sender_name', 'sender_role', 'is_mine',
+            'id', 'case', 'sender', 'created_at', 'edited_at', 'is_read', 'sender_name', 'sender_role', 'is_mine',
             'duration_seconds',
         ]
 
@@ -166,15 +167,16 @@ class DiscussionMessageSerializer(serializers.ModelSerializer):
     kind = serializers.SerializerMethodField()
     audio = serializers.FileField(write_only=True, required=False)
     audio_url = serializers.SerializerMethodField()
+    is_edited = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = DiscussionMessage
         fields = [
             'id', 'sender', 'sender_name', 'sender_role', 'kind', 'text', 'audio', 'audio_url',
-            'duration_seconds', 'created_at', 'is_mine', 'can_delete',
+            'duration_seconds', 'created_at', 'edited_at', 'is_edited', 'is_mine', 'can_delete',
         ]
         read_only_fields = [
-            'id', 'sender', 'sender_name', 'sender_role', 'duration_seconds', 'created_at',
+            'id', 'sender', 'sender_name', 'sender_role', 'duration_seconds', 'created_at', 'edited_at',
             'is_mine', 'can_delete',
         ]
 

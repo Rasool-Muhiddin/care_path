@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from axon_admin.actions import ExportActionsMixin, SafeSaveMixin
+from axon_admin.actions import CaseFilter, ExportActionsMixin, SafeSaveMixin
 
 from .models import MissedSessionAnswer, TreatmentSession
 
@@ -13,11 +13,12 @@ class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin)
         "id", "case", "session_date", "duration_minutes", "stimulation_current",
         "device", "performed_by", "logged_late", "created_at",
     )
-    list_filter = ("logged_late", "case__status", "case__diagnosis_type", "device__clinic")
+    list_filter = (CaseFilter, "logged_late", "case__status", "case__diagnosis_type", "device__clinic")
     search_fields = (
         "=case__id", "case__patient__username", "case__patient__first_name",
         "case__patient__last_name", "device__serial_number",
     )
+    search_help_text = "Case number, patient name or device serial number"
     date_hierarchy = "session_date"
     ordering = ("-session_date", "-id")
     autocomplete_fields = ("case", "device", "performed_by")

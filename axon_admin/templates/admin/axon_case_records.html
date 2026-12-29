@@ -1,0 +1,43 @@
+{# CaseAdmin.records_summary: two boxes side by side. Read-only; everything is edited in the lists behind the links. #}
+<style>
+  .axon-records { display: flex; flex-wrap: wrap; gap: 14px; }
+  .axon-records > section { flex: 1 1 380px; min-width: 0; border: 1px solid var(--hairline-color); border-radius: 6px; padding: 12px 14px; background: var(--darkened-bg); }
+  .axon-records .total { font-size: 18px; font-weight: 700; margin-right: 12px; }
+  .axon-records .links { white-space: nowrap; }
+  .axon-records .types { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .axon-records .chip { display: inline-block; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--border-color); white-space: nowrap; }
+  .axon-records table { width: 100%; margin: 10px 0 0; }
+</style>
+<div class="axon-records">
+  <section>
+    <span class="total">Sessions: {{ session_count }}{% if case.total_sessions_planned is not None %} / {{ case.total_sessions_planned }}{% endif %}</span>
+    <span class="links"><a href="{% url 'admin:treatments_treatmentsession_changelist' %}?case={{ case.pk }}">View all →</a>
+      &nbsp;<a href="{% url 'admin:treatments_treatmentsession_add' %}?case={{ case.pk }}">+ Add</a></span>
+    {% if sessions %}<table>
+      <thead><tr><th>Latest</th><th>Minutes</th><th style="text-transform:none">Current (µA)</th><th>By</th></tr></thead>
+      <tbody>{% for s in sessions %}<tr>
+        <td><a href="{% url 'admin:treatments_treatmentsession_change' s.pk %}">{{ s.session_date|date:"Y-m-d H:i" }}</a></td>
+        <td>{{ s.duration_minutes|default_if_none:"—" }}</td>
+        <td>{{ s.stimulation_current|default_if_none:"—" }}</td>
+        <td>{{ s.performed_by.username|default:"—" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>{% endif %}
+  </section>
+  <section>
+    <span class="total">Attacks: {{ attack_count }}</span>
+    <span class="links"><a href="{% url 'admin:cases_attackevent_changelist' %}?case={{ case.pk }}">View all →</a>
+      &nbsp;<a href="{% url 'admin:cases_attackevent_add' %}?case={{ case.pk }}">+ Add</a></span>
+    {% if attack_types %}<div class="types">{% for type, count in attack_types %}
+      <span><span class="chip" style="background:#{{ type.color }};color:#{{ type.text_color }}">{{ type.color_name }}</span> {{ type.label }}: <strong>{{ count }}</strong></span>{% endfor %}
+    </div>{% endif %}
+    {% if attacks %}<table>
+      <thead><tr><th>Latest</th><th>Duration</th>{% if attack_types %}<th>Type</th>{% else %}<th>Severity</th>{% endif %}<th>Medication</th></tr></thead>
+      <tbody>{% for a, type in attacks %}<tr>
+        <td><a href="{% url 'admin:cases_attackevent_change' a.pk %}">{{ a.occurred_at|date:"Y-m-d H:i" }}</a></td>
+        <td>{{ a.duration_seconds }} s</td>
+        <td>{% if type %}<span class="chip" style="background:#{{ type.color }};color:#{{ type.text_color }}">{{ type.color_name }}</span>{% else %}{{ a.severity|default_if_none:"—" }}{% endif %}</td>
+        <td>{{ a.took_medication|yesno:"Yes,No" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>{% endif %}
+  </section>
+</div>

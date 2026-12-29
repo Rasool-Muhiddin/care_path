@@ -2,6 +2,7 @@
 
 - ExportActionsMixin: "Export selected to CSV" and "... to Excel" for any
   ModelAdmin (every concrete field; passwords and push tokens never).
+- CaseFilter: a list of records limited to one case (?case=<id>).
 - confirm_action(): a confirmation page before an action that changes or
   removes data; the action runs only after the admin presses the button.
 """
@@ -12,8 +13,9 @@ import json
 from datetime import date, datetime
 from decimal import Decimal
 
+from django.apps import apps
+from django.contrib import admin, messages
 from django.contrib.admin import helpers
-from django.contrib import messages
 from django.db import IntegrityError, models
 from django.http import HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -150,6 +152,32 @@ def integrity_message(exc):
     if "UNIQUE" in text.upper():
         return "A record with the same unique value already exists."
     return "The change conflicts with existing data; nothing was saved. Reload and try again."
+
+
+class CaseFilter(admin.SimpleListFilter):
+    """?case=<id>: the records of one case, as linked from the case page. In the
+    sidebar only while it is on (a list of every case would be endless); to
+    pick a case by hand, search its number."""
+
+    title = "case"
+    parameter_name = "case"
+
+    def lookups(self, request, model_admin):
+        value = self.value()
+        case = apps.get_model("cases", "Case").objects.filter(pk=value).first() if _is_id(value) else None
+        return [(value, str(case))] if case else []
+
+    def has_output(self):
+        return self.value() is not None
+
+    def queryset(self, request, queryset):
+        if self.value() is None:
+            return queryset
+        return queryset.filter(case=self.value()) if _is_id(self.value()) else queryset.none()
+
+
+def _is_id(value) -> bool:
+    return bool(value) and value.isascii() and value.isdigit() and len(value) < 19
 
 
 class SafeSaveMixin:

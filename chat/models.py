@@ -85,9 +85,9 @@ class DiscussionMessage(models.Model):
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # The sender's last edit of the text; null = never. The earlier versions: MessageEdit
     edited_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    # Hidden from the Django admin ("Soft-delete"): the removed text / voice
-    # file name / duration, so the admin can restore it. Never sent to the
-    # app. Null for messages deleted by their sender (gone for good).
+    # Messages hidden from the Django admin while it still had this model (up
+    # to 0.1.18): the removed {text, audio, duration_seconds}. Never sent to
+    # the app. Null for messages deleted in the app (gone for good).
     moderation_backup = models.JSONField(null=True, blank=True, editable=False)
 
     class Meta:

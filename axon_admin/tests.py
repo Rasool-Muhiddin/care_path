@@ -1,5 +1,6 @@
 import io
 import zipfile
+import re
 from datetime import timedelta
 
 from django.apps import apps
@@ -75,12 +76,19 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
             m.__name__ for app in PROJECT_APPS for m in apps.get_app_config(app).get_models()
             if m not in admin.site._registry
         ]
-        self.assertEqual(missing, [])
+        # The chats are left out on purpose; only the edit history is there
+        self.assertEqual(sorted(missing), ["ChatMessage", "DiscussionMessage", "DiscussionReadState"])
+
+    def test_no_chat_section_except_the_edit_history(self):
+        index = self.client.get(reverse("admin:index")).content.decode()
+        self.assertEqual(set(re.findall(r'href="/admin/chat/([^"]*)"', index)) - {""}, {"messageedit/"})
+        for path in ("chatmessage", "discussionmessage", "discussionreadstate"):
+            self.assertEqual(self.client.get(f"/admin/chat/{path}/").status_code, 404)
 
     def test_changelists_and_change_pages_load(self):
         objects = [
             self.patient_1, self.doctor_a, self.engineer, self.case_1, self.orphan_case, self.session_1,
-            self.attack, self.confirmation, self.no_session, self.visit, self.visit.case.visit_counter, self.chat, self.room, self.chat_edit, self.read_state, self.version, self.push,
+            self.attack, self.confirmation, self.no_session, self.visit, self.visit.case.visit_counter, self.chat_edit, self.version, self.push,
             self.clinic, self.dtype, self.device_1, self.device_free,
         ]
         for obj in objects:
@@ -96,8 +104,7 @@ class RegistrationAndPagesTests(AdminWorldMixin, TestCase):
             (AttackEvent, "?is_milder__exact=1"),
             (AttackEvent, "?is_milder__isnull=True"),
             (User, "?role__exact=doctor&q=doctor"),
-            (ChatMessage, "?q=hello"),
-            (DiscussionMessage, "?deleted_at__isempty=1"),
+            (MessageEdit, "?q=hello&room_message__isempty=1"),
             (type(self.device_1), "?link=free"),
             (type(self.device_1), "?link=linked"),
         ):
@@ -218,48 +225,107 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
             "symptoms": "", "current_medications": "", "total_sessions_planned": "",
             "initial_evaluation": "", "treatment_plan": "", "device_setup_parameters": "{}",
         }
-        for prefix, rel in (("sessions", case.sessions.all()), ("attack_events", case.attack_events.all()),
-                            ("attack_log_confirmations", case.attack_log_confirmations.all())):
-            rel = list(rel)
-            data.update({f"{prefix}-TOTAL_FORMS": len(rel), f"{prefix}-INITIAL_FORMS": len(rel),
-                         f"{prefix}-MIN_NUM_FORMS": 0, f"{prefix}-MAX_NUM_FORMS": 1000})
-            for i, obj in enumerate(rel):
-                data[f"{prefix}-{i}-id"] = obj.pk
-                data[f"{prefix}-{i}-case"] = case.pk
-                if prefix == "sessions":
-                    local = timezone.localtime(obj.session_date)
-                    data.update({
-                        f"{prefix}-{i}-session_date_0": local.strftime("%Y-%m-%d"),
-                        f"{prefix}-{i}-session_date_1": local.strftime("%H:%M:%S"),
-                        f"{prefix}-{i}-duration_minutes": obj.duration_minutes or "",
-                        f"{prefix}-{i}-stimulation_current": obj.stimulation_current or "",
-                        f"{prefix}-{i}-device": obj.device_id or "",
-                        f"{prefix}-{i}-performed_by": obj.performed_by_id or "",
-                        f"{prefix}-{i}-doctor_notes": obj.doctor_notes,
-                    })
-                elif prefix == "attack_events":
-                    local = timezone.localtime(obj.occurred_at)
-                    data.update({
-                        f"{prefix}-{i}-occurred_at_0": local.strftime("%Y-%m-%d"),
-                        f"{prefix}-{i}-occurred_at_1": local.strftime("%H:%M:%S"),
-                        f"{prefix}-{i}-duration_seconds": obj.duration_seconds,
-                        f"{prefix}-{i}-severity": obj.severity or "",
-                        f"{prefix}-{i}-took_medication": "on" if obj.took_medication else "",
-                    })
+        confirmations = list(case.attack_log_confirmations.all())
+        prefix = "attack_log_confirmations"
+        data.update({f"{prefix}-TOTAL_FORMS": len(confirmations), f"{prefix}-INITIAL_FORMS": len(confirmations),
+                     f"{prefix}-MIN_NUM_FORMS": 0, f"{prefix}-MAX_NUM_FORMS": 1000})
+        for i, obj in enumerate(confirmations):
+            data.update({f"{prefix}-{i}-id": obj.pk, f"{prefix}-{i}-case": case.pk})
         data.update(changes)
         return data
 
-    def test_change_device_doctor_and_correct_session_inline(self):
+    def test_change_device_and_doctor(self):
         data = self.form_data(self.case_1, device=self.device_free.pk, doctor=self.doctor_b.pk)
-        data["sessions-0-stimulation_current"] = "12345.67"
-        data["sessions-0-duration_minutes"] = "25"
         response = self.client.post(change(self.case_1), data)
         self.assertEqual(response.status_code, 302, getattr(response, "context", None) and response.context["errors"])
         self.case_1.refresh_from_db()
-        self.session_1.refresh_from_db()
         self.assertEqual((self.case_1.device_id, self.case_1.doctor_id), (self.device_free.pk, self.doctor_b.pk))
-        self.assertEqual(str(self.session_1.stimulation_current), "12345.67")
-        self.assertEqual(self.session_1.duration_minutes, 25)
+        # Saving a case leaves its sessions and attacks alone
+        self.assertEqual((self.case_1.sessions.count(), self.case_1.attack_events.count()), (1, 1))
+
+    def records(self, case):
+        """The page of the case, and its summary boxes only"""
+        page = self.client.get(change(case)).content.decode()
+        return page, page[page.index('<div class="axon-records">'):page.index("</section>\n</div>")]
+
+    def test_records_summary_instead_of_inlines(self):
+        now = timezone.now()
+        self.make_epilepsy(
+            {"code": "generalized_tc", "color": "black"}, {"code": "typical_absence", "color": "green"},
+        )
+        for i, code in enumerate(["generalized_tc"] * 3 + ["typical_absence", "", "", "myoclonic_tc"]):
+            AttackEvent.objects.create(
+                case=self.case_1, occurred_at=now - timedelta(days=i + 1), duration_seconds=100 + i,
+                took_medication=False, seizure_type=code or None,
+            )
+        page, boxes = self.records(self.case_1)
+        self.assertNotIn("sessions-TOTAL_FORMS", page)
+        self.assertNotIn("attack_events-TOTAL_FORMS", page)
+        self.assertIn("Sessions: 1<", boxes)
+        self.assertIn("Attacks: 7<", boxes)
+        text = " ".join(re.sub(r"<[^>]+>", " ", boxes).split())
+        for part in ("Black Generalized tonic clonic seizure: 3", "Green Typical absence seizure: 1",
+                     "Grey Unclassified: 2", "Grey Removed type: 1"):
+            self.assertIn(part, text)
+        self.assertEqual(re.findall(r">(\d+) s<", boxes), ["100", "101", "102", "103", "104"])  # latest 5 only
+        for model in (TreatmentSession, AttackEvent):
+            self.assertIn(f'href="{changelist(model)}?case={self.case_1.pk}"', boxes)
+
+    def test_records_summary_of_migraine_and_of_an_empty_case(self):
+        _, boxes = self.records(self.case_1)
+        self.assertIn("Attacks: 1<", boxes)
+        self.assertNotIn("nclassified", boxes)
+        _, boxes = self.records(self.orphan_case)
+        self.assertIn("Sessions: 0<", boxes)
+        self.assertIn("Attacks: 0<", boxes)
+        self.assertNotIn("axon-records", self.client.get(reverse("admin:cases_case_add")).content.decode())
+
+    def test_view_all_lists_only_the_records_of_the_case(self):
+        other = AttackEvent.objects.create(
+            case=self.case_2, occurred_at=timezone.now(), duration_seconds=60, severity=3, took_medication=False,
+        )
+        for model, own in ((TreatmentSession, self.session_1), (AttackEvent, self.attack)):
+            with self.subTest(model.__name__):
+                def ids(query):
+                    return [o.pk for o in self.client.get(changelist(model) + query).context["cl"].queryset]
+
+                page = self.client.get(changelist(model) + f"?case={self.case_1.pk}")
+                self.assertEqual([o.pk for o in page.context["cl"].queryset], [own.pk])
+                self.assertContains(page, "By case")
+                self.assertEqual(page.context["cl"].date_hierarchy, "session_date" if model is TreatmentSession else "occurred_at")
+                # Together with search and dates
+                year = f"{page.context['cl'].date_hierarchy}__year={timezone.localtime().year - 5}"
+                self.assertEqual(ids(f"?case={self.case_1.pk}&{year}"), [])
+                self.assertEqual(ids(f"?case={self.case_1.pk}&q=patient_1"), [own.pk])
+                self.assertIn(own.pk, ids(f"?q={self.case_1.pk}"))
+                for bad in ("x", "", "²", "9" * 40):
+                    self.assertEqual(ids(f"?case={bad}"), [], bad)
+                self.assertNotContains(self.client.get(changelist(model)), "By case ")
+        self.assertIn(other.pk, [o.pk for o in self.client.get(changelist(AttackEvent)).context["cl"].queryset])
+
+    def test_correct_a_session_and_an_attack_on_their_own_pages(self):
+        def split(name, value):
+            local = timezone.localtime(value)
+            return {f"{name}_0": local.strftime("%Y-%m-%d"), f"{name}_1": local.strftime("%H:%M:%S")}
+
+        data = {
+            "case": self.case_1.pk, **split("session_date", self.session_1.session_date), "duration_minutes": "25",
+            "stimulation_current": "12345.67", "device": self.session_1.device_id or "",
+            "performed_by": self.session_1.performed_by_id or "", "device_parameters": "{}", "doctor_notes": "",
+        }
+        # Back to the list of the case after saving
+        back = f"?_changelist_filters=case%3D{self.case_1.pk}"
+        response = self.client.post(change(self.session_1) + back, data)
+        self.assertRedirects(response, changelist(TreatmentSession) + f"?case={self.case_1.pk}")
+        self.session_1.refresh_from_db()
+        self.assertEqual((str(self.session_1.stimulation_current), self.session_1.duration_minutes), ("12345.67", 25))
+
+        data = {"case": self.case_1.pk, **split("occurred_at", self.attack.occurred_at), "duration_seconds": "90"}
+        response = self.client.post(change(self.attack), {**data, "severity": ""})  # migraine requires severity
+        self.assertContains(response, "Severity (1–10) is required")
+        self.assertEqual(self.client.post(change(self.attack), {**data, "severity": "4"}).status_code, 302)
+        self.attack.refresh_from_db()
+        self.assertEqual((self.attack.duration_seconds, self.attack.severity), (90, 4))
 
     def test_age_and_gender_edit_and_filter(self):
         response = self.client.post(change(self.case_1), self.form_data(self.case_1, age="130", gender="male"))
@@ -386,13 +452,6 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "already has an active case")
 
-    def test_inline_attack_rules(self):
-        data = self.form_data(self.case_1)
-        data["attack_events-0-severity"] = ""  # migraine requires severity
-        response = self.client.post(change(self.case_1), data)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Severity (1–10) is required")
-
     def test_wrong_disease_type_is_a_form_error(self):
         response = self.client.post(change(self.case_1), self.form_data(self.case_1, disease_type="focal"))
         self.assertEqual(response.status_code, 200)
@@ -500,8 +559,8 @@ class ExportActionTests(AdminWorldMixin, TestCase):
         self.assertNotIn("secret-fcm-token", body)
 
     def test_every_model_exports(self):
-        for obj in (self.case_1, self.session_1, self.attack, self.device_1, self.clinic, self.chat,
-                    self.room, self.version):
+        for obj in (self.case_1, self.session_1, self.attack, self.device_1, self.clinic,
+                    self.version):
             for action in ("export_selected_csv", "export_selected_xlsx"):
                 response = self.act(type(obj), action, [obj])
                 self.assertEqual(response.status_code, 200, (type(obj).__name__, action))
@@ -545,7 +604,7 @@ class UserActionTests(AdminWorldMixin, TestCase):
         self.assertContains(response, "role cannot be changed")
 
 
-class AppVersionAndRoomActionTests(AdminWorldMixin, TestCase):
+class AppVersionActionTests(AdminWorldMixin, TestCase):
     def test_publish_unpublish(self):
         self.act(AppVersion, "publish", [self.version])
         self.version.refresh_from_db()
@@ -554,29 +613,3 @@ class AppVersionAndRoomActionTests(AdminWorldMixin, TestCase):
         self.version.refresh_from_db()
         self.assertFalse(self.version.is_published)
 
-    def test_soft_delete_and_restore(self):
-        page = self.act(DiscussionMessage, "soft_delete", [self.room])
-        self.assertContains(page, "Yes, hide them")
-        self.act(DiscussionMessage, "soft_delete", [self.room], confirmed="yes")
-        self.room.refresh_from_db()
-        self.assertTrue(self.room.is_deleted)
-        self.assertEqual(self.room.text, "")
-        # Hidden from the app's room API
-        from rest_framework.test import APIClient
-
-        api = APIClient()
-        api.force_authenticate(self.doctor_b)
-        texts = [m.get("text") for m in api.get("/api/chat/room/messages/").data["messages"]]
-        self.assertNotIn("room text", texts)
-
-        self.act(DiscussionMessage, "restore", [self.room])
-        self.room.refresh_from_db()
-        self.assertFalse(self.room.is_deleted)
-        self.assertEqual(self.room.text, "room text")
-        self.assertIsNone(self.room.moderation_backup)
-
-    def test_message_deleted_by_sender_cannot_be_restored(self):
-        DiscussionMessage.objects.filter(pk=self.room.pk).update(text="", deleted_at=timezone.now())
-        self.act(DiscussionMessage, "restore", [self.room])
-        self.room.refresh_from_db()
-        self.assertTrue(self.room.is_deleted)

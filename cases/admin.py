@@ -6,12 +6,13 @@ from django import forms
 from django.contrib import admin, messages
 from django.db.models import Count, Exists, OuterRef
 from django.http import HttpResponse
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import format_html, format_html_join
+from django.utils.html import format_html
 from django.utils.text import Truncator
 
-from axon_admin.actions import XLSX_CONTENT_TYPE, ExportActionsMixin, SafeSaveMixin, confirm_action
+from axon_admin.actions import CaseFilter, ExportActionsMixin, SafeSaveMixin, XLSX_CONTENT_TYPE, confirm_action
 from devices.models import engineers_of_device, engineers_prefetch
 from treatments.models import TreatmentSession
 
@@ -23,28 +24,6 @@ from .models import (
     AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, DiagnosisType, SeizureType,
     clean_seizure_types,
 )
-
-
-class SessionInline(admin.TabularInline):
-    """Correct session dates, durations and currents in place."""
-
-    model = TreatmentSession
-    extra = 0
-    fields = ("session_date", "duration_minutes", "stimulation_current", "device", "performed_by", "doctor_notes", "logged_late", "created_at")
-    readonly_fields = ("created_at",)
-    autocomplete_fields = ("device", "performed_by")
-    ordering = ("-session_date", "-id")
-    show_change_link = True
-
-
-class AttackInline(admin.TabularInline):
-    model = AttackEvent
-    extra = 0
-    fields = ("occurred_at", "time_is_approximate", "duration_seconds", "severity", "took_medication",
-              "seizure_type", "is_milder", "milder_note", "created_at")
-    readonly_fields = ("is_milder", "milder_note", "created_at")  # milder: history only
-    ordering = ("-occurred_at", "-id")
-    show_change_link = True
 
 
 class ConfirmationInline(admin.TabularInline):
@@ -191,12 +170,15 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-id")
     autocomplete_fields = ("patient", "doctor", "device")
-    readonly_fields = ("created_at", "updated_at", "linked_info")
+    readonly_fields = ("created_at", "updated_at", "linked_info", "records_summary")
     list_select_related = ("patient", "doctor", "device")
-    inlines = (SessionInline, AttackInline, ConfirmationInline)
+    # Sessions and attacks: only a summary with links to their own lists
+    # (records_summary); there are too many of them to edit here
+    inlines = (ConfirmationInline,)
     actions = ("export_case_excel", "close_cases")
     fieldsets = (
         (None, {"fields": ("patient", "age", "gender", "doctor", "device", "status", "linked_info")}),
+        ("Sessions and attacks", {"fields": ("records_summary",)}),
         ("Diagnosis", {"fields": (
             "diagnosis_type", "disease_type", "seizure_type_colors", "monthly_episode_count",
             "episode_duration_minutes", "symptoms", "current_medications",
@@ -206,6 +188,10 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         )}),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        return fieldsets if obj else [f for f in fieldsets if f[1]["fields"] != ("records_summary",)]
 
     def get_queryset(self, request):
         return (
@@ -249,6 +235,21 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         return format_html(
             '<strong style="color:var(--error-fg)">✗ {} of {}</strong>', len(types) - missing, len(types),
         )
+
+    @admin.display(description="totals and the latest 5")
+    def records_summary(self, obj):
+        types = AttackTypes(obj)
+        attacks = list(obj.attack_events.only("seizure_type"))
+        shown = types.shown_for(attacks)
+        latest = list(obj.attack_events.order_by("-occurred_at", "-id")[:5])
+        return render_to_string("admin/axon_case_records.html", {
+            "case": obj,
+            "session_count": obj.sessions.count(),
+            "sessions": obj.sessions.order_by("-session_date", "-id")[:5],
+            "attack_count": len(attacks),
+            "attack_types": list(zip(shown, types.counts(attacks, shown))),
+            "attacks": [(a, types.of(a) if types.has_types else None) for a in latest],
+        })
 
     @admin.display(description="linked info")
     def linked_info(self, obj):
@@ -325,10 +326,11 @@ class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         "id", "case", "occurred_at", "time_is_approximate", "duration_seconds",
         "severity", "took_medication", "seizure_type", "shown_as", "is_milder", "short_milder_note", "logged_late", "created_at",
     )
-    list_filter = ("seizure_type", "is_milder", "took_medication", "time_is_approximate", "case__diagnosis_type")
+    list_filter = (CaseFilter, "seizure_type", "is_milder", "took_medication", "time_is_approximate", "case__diagnosis_type")
     search_fields = (
         "=case__id", "case__patient__username", "case__patient__first_name", "case__patient__last_name", "milder_note",
     )
+    search_help_text = "Case number, patient name or note"
     date_hierarchy = "occurred_at"
     ordering = ("-occurred_at", "-id")
     autocomplete_fields = ("case",)

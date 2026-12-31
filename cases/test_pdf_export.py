@@ -16,7 +16,8 @@ from . import pdf_export
 from .attack_types import AttackTypes
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit, SeizureType
 from .pdf_export import (
-    build_case_pdf_bytes, directed, is_rtl, leading_blanks, month_height, month_weeks, split_for_rows,
+    axis_ticks, build_case_pdf_bytes, directed, is_longer_than_a_month, is_rtl, leading_blanks, month_height,
+    month_weeks, split_for_rows, three_day_averages, three_day_blocks,
 )
 from .test_attack_types import colors
 from .test_export import ExportFixtureMixin, aware, log_attack, make_epilepsy
@@ -228,7 +229,6 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
             log_attack(self.case_1, aware(2026, 10, 7), code)
         months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
         self.assertEqual([start for _, start in months], [date(2026, 10, 1), date(2026, 11, 1)])
-        self.assertEqual(months[0][0], months[1][0])  # two months on one page
         self.assertEqual(len(cells), 31 + 30)
         self.assertEqual(cells[date(2026, 10, 4)], ([], [], False))
         self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [], True))
@@ -236,6 +236,10 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(cells[date(2026, 10, 7)], ([], [("Red", 1), ("Yellow", 2), ("Grey", 2)], True))
         self.assertEqual(cells[date(2026, 11, 3)], ([None], [], True))
         self.assertEqual(cells[date(2026, 11, 11)], ([], [], False))
+
+    def test_two_short_months_share_the_first_page(self):
+        months, _ = self.calendar(self.case_1, date(2026, 11, 5), date(2026, 12, 10))
+        self.assertEqual(months[0][0], months[1][0])
 
     def test_days_are_baghdad_days(self):
         # 23:30 on 31 October in Baghdad is still 31 October, 00:30 is the 1st
@@ -256,8 +260,10 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
     def test_two_months_always_fit_on_a_page(self):
         starts = [date(2020 + i // 12, i % 12 + 1, 1) for i in range(12 * 28)]
         tallest = max(month_height(a) + month_height(b) for a, b in zip(starts, starts[1:]))
-        # First page: 33 mm of page header and section title, 31 mm (six lines) of legend
-        self.assertLessEqual(33 + tallest + 31 + pdf_export._MONTH_GAP, 297 - 18)
+        # After the first page: 23 mm of page header
+        self.assertLessEqual(23 + tallest + pdf_export._MONTH_GAP, 297 - 18)
+        # First page: 33 mm with the section title, 31 mm (six lines) of legend
+        self.assertLessEqual(33 + max(map(month_height, starts)) + 31, 297 - 18)
 
     def test_long_values_shrink_to_fit(self):
         pdf = pdf_export._Report("t", "g")
@@ -278,14 +284,14 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         )
         self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
 
-    def test_legend_and_two_months_fit_with_the_longest_names(self):
+    def test_all_types_on_a_day_with_the_longest_names(self):
         longest = sorted(SeizureType, key=lambda t: len(t.label))[-4:]
         make_epilepsy(self.case_1, *longest)
         for code in (*longest, "myoclonic_tc", None):
             log_attack(self.case_1, aware(2026, 10, 7, 12), code)
         months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
         self.assertEqual(len(cells[date(2026, 10, 7)][1]), 5)
-        self.assertEqual(months[0][0], months[1][0])
+        self.assertEqual(len(months), 2)
 
     def test_endpoint_with_18_months_of_daily_data(self):
         make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
@@ -314,7 +320,123 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         self.assertLess(len(response.content), 1024 * 1024)
         months, _ = self.calendar(self.case_1, first, days[-1])
         self.assertEqual(len(months), 18)
-        self.assertEqual(len({page for page, _ in months}), 9)
+        # One or two months on the first page, two on every other one
+        self.assertIn(len({page for page, _ in months}), (9, 10))
+
+
+class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
+    def setUp(self):
+        self.case_1.sessions.all().delete()
+
+    def sessions(self, *day_currents):
+        for day, current in day_currents:
+            TreatmentSession.objects.create(
+                case=self.case_1, device=self.device_1, session_date=aware(day.year, day.month, day.day, 23, 30),
+                stimulation_current=current,
+            )
+
+    def curves(self, first, last):
+        """Every curve that is drawn: [(values, labels, caption)], the yearly
+        one first. Fails if one is on another page than its month."""
+        drawn, month_page = [], []
+        real_curve, real_month = pdf_export._Report.current_curve, pdf_export._Report.month
+
+        def spy_month(pdf, *args):
+            month_page.append(pdf.page_no())
+            real_month(pdf, *args)
+            month_page.pop()
+
+        def spy_curve(pdf, values, labels, caption, height):
+            page = pdf.page_no()
+            self.assertEqual(month_page or [page], [page])
+            drawn.append((values, labels, caption))
+            top = pdf.get_y()
+            real_curve(pdf, values, labels, caption, height)
+            self.assertEqual((pdf.page_no(), round(pdf.get_y() - top, 3)), (page, height))
+
+        with mock.patch.object(pdf_export._Report, "month", spy_month), \
+                mock.patch.object(pdf_export._Report, "current_curve", spy_curve):
+            self.assertTrue(build_case_pdf_bytes(self.case_1, first, last).startswith(b"%PDF-"))
+        return drawn
+
+    def test_three_day_blocks(self):
+        for start, end in ((date(2026, 2, 1), 28), (date(2028, 2, 1), 29), (date(2026, 4, 1), 30), (date(2026, 10, 1), 31)):
+            self.assertEqual(
+                [(a.day, b.day) for a, b in three_day_blocks(start)],
+                [(1, 3), (4, 6), (7, 9), (10, 12), (13, 15), (16, 18), (19, 21), (22, 24), (25, 27), (28, end)],
+            )
+
+    def test_monthly_curve(self):
+        october = [(date(2026, 10, d), c) for d, c in (
+            (1, "100"), (3, "200.5"), (4, None), (7, "300"), (27, "10"), (28, "400"), (31, "500"))]
+        self.sessions(*october, (date(2026, 11, 1), "900"))
+        curves = self.curves(date(2026, 10, 1), date(2026, 10, 31))
+        self.assertEqual(len(curves), 1)  # one month: no yearly curve
+        values, labels, caption = curves[0]
+        self.assertEqual(values, [150.25, None, 300, None, None, None, None, None, 10, 450])
+        self.assertEqual((labels[0], labels[-1]), ("1–3 Oct", "28–31 Oct"))
+        self.assertIn("Each point = average current over 3 days", caption)
+
+    def test_a_day_counts_once_with_its_latest_current(self):
+        class Session:
+            def __init__(self, current):
+                self.stimulation_current = current
+
+        day = date(2026, 10, 1)
+        by_day = {day: [Session(100), Session(200), Session(None)], day + timedelta(days=1): [Session(400)]}
+        self.assertEqual(three_day_averages(day, by_day), [300] + [None] * 9)
+
+    def test_yearly_curve(self):
+        self.sessions((date(2026, 8, 5), "100"), (date(2026, 8, 6), "300"), (date(2026, 10, 5), "50"), (date(2026, 10, 6), None))
+        (values, labels, caption), *months = self.curves(date(2026, 8, 1), date(2026, 10, 31))
+        self.assertEqual((values, labels), ([200, None, 50], ["Aug 2026", "Sep 2026", "Oct 2026"]))
+        self.assertIn("Each point = monthly average", caption)
+        self.assertEqual(len(months), 3)
+
+    def test_yearly_curve_shows_the_latest_12_months_and_says_so(self):
+        self.sessions(*((date(2025 + i // 12, i % 12 + 1, 10), 100 + i) for i in range(18)))
+        with mock.patch.object(pdf_export._Report, "note", autospec=True, side_effect=pdf_export._Report.note) as note:
+            values, labels, _ = self.curves(date(2025, 1, 1), date(2026, 6, 30))[0]
+        self.assertEqual(values, [float(100 + i) for i in range(6, 18)])
+        self.assertEqual((labels[0], labels[-1]), ("Jul 2025", "Jun 2026"))
+        self.assertIn("The report covers 18 calendar months; the latest 12 are shown", [c.args[1] for c in note.call_args_list])
+        with mock.patch.object(pdf_export._Report, "note", autospec=True, side_effect=pdf_export._Report.note) as note:
+            self.assertEqual(len(self.curves(date(2025, 7, 1), date(2026, 6, 30))[0][0]), 12)
+        self.assertFalse(any("are shown" in c.args[1] for c in note.call_args_list))
+
+    def test_no_yearly_curve_for_a_month_or_less_or_without_any_current(self):
+        for first, last, longer in (
+            (date(2026, 10, 1), date(2026, 10, 31), False), (date(2026, 10, 15), date(2026, 11, 14), False),
+            (date(2026, 10, 15), date(2026, 11, 15), True), (date(2026, 1, 31), date(2026, 2, 27), False),
+            (date(2026, 12, 5), date(2027, 1, 4), False), (date(2026, 12, 5), date(2027, 1, 5), True),
+        ):
+            self.assertEqual(is_longer_than_a_month(first, last), longer, (first, last))
+        self.sessions((date(2026, 10, 20), None))
+        curves = self.curves(date(2026, 10, 1), date(2026, 12, 31))
+        self.assertEqual([values for values, *_ in curves], [[None] * 10] * 3)  # the months only, all empty
+
+    def test_axis(self):
+        self.assertEqual(axis_ticks(1161, 3009, steps=6), [1000, 1500, 2000, 2500, 3000, 3500])
+        for steps in (3, 6):
+            for low, high in ((0.01, 0.01), (1.5, 1.5), (0.5, 12345.67), (999, 1001), (99999999, 99999999.99), (870, 1066)):
+                ticks = axis_ticks(low, high, steps)
+                self.assertTrue(0 <= ticks[0] <= low and high <= ticks[-1] * (1 + 1e-9), (low, high, ticks))
+                self.assertTrue(3 <= len(ticks) <= steps + 3, (low, high, ticks))
+        # 999 and 1001 stay close to each other on the page
+        ticks = axis_ticks(999, 1001)
+        self.assertGreater(ticks[-1] - ticks[0], 50)
+
+    def test_values_only_where_they_fit(self):
+        pdf = pdf_export._Report("t", "g")
+        pdf.add_page()
+        before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
+        for values, shown in ((["12.5", "13"], 2), ([99999999.99] * 12, 0)):
+            values = [float(v) for v in values]
+            with mock.patch.object(pdf, "fitted_text", wraps=pdf.fitted_text) as text:
+                pdf.current_curve(values, ["Oct 2026"] * len(values), "caption", 58)
+            written = [c.args[4] for c in text.call_args_list]
+            self.assertEqual(sum(written.count(pdf_export._number(v)) for v in set(values)), shown)
+        self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
 
 
 class PdfTextTests(APITestCase):

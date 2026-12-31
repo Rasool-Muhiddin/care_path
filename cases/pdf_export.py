@@ -1,8 +1,9 @@
 """PDF report of one case for a doctor to read or print: patient & case
 details, statistics tables (summary, per month, per week), the session
-calendar and clinic visits.
-English, A4, no charts (they are in the Excel file, cases/export.py) and no
-chat messages. Used by CasePdfExportView.
+calendar and clinic visits. The stimulation current is also drawn as a curve:
+one for the last 12 months and a small one under every month of the calendar.
+English, A4, no chat messages; the other charts are in the Excel file
+(cases/export.py). Used by CasePdfExportView.
 
 The figures come from the same helpers as the Excel export, so both files
 always agree. The details mirror the app's case screen
@@ -69,14 +70,26 @@ _OUTSIDE_TEXT = (165, 170, 176)
 _GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days
 
 # Calendar measures in mm. A month has at most six weeks, and two six-week
-# months never follow each other, so two months and the legend fit on a page.
+# months never follow each other, so two months with their curves fit on a page
+# (on the first one, with the title and the legend, only if they are short).
 _WEEKDAYS = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
 _MONTH_TITLE_HEIGHT = 7
 _WEEKDAY_HEIGHT = 5
-_DAY_HEIGHT = 15
+_DAY_HEIGHT = 12.5
 _TOTALS_HEIGHT = 6
 _MONTH_GAP = 5
 _LEGEND_LINE = 5
+
+# Curves of the stimulation current, in mm: one line with point markers, in
+# one dark color, so that a grayscale print loses nothing
+_MONTH_CURVE_HEIGHT = 31
+_YEAR_CURVE_HEIGHT = 58
+_YEAR_CURVE_MONTHS = 12
+_CURVE_CAPTION = 5
+_CURVE_LABELS = 4.2  # below the plot
+_CURVE_AXIS = 17  # left of the plot
+_CURVE_PADDING = 4  # above and below the scale, for the values at the points
+_CURVE_GRID = (222, 226, 230)
 
 # A table row must fit on one page, so longer texts continue in further rows
 _MAX_LINES_PER_ROW = 24
@@ -300,15 +313,15 @@ class _Report(FPDF):
 
     # Calendar --------------------------------------------------------------
 
-    def fitted_text(self, x, y, width, height, text, size, style="", color=_TEXT):
-        """One centered line, in a smaller font when it is wider than [width]."""
+    def fitted_text(self, x, y, width, height, text, size, style="", color=_TEXT, align="C"):
+        """One line, in a smaller font when it is wider than [width]."""
         self.text_style(size, style, color)
         needed = self.get_string_width(text)
         if needed > width:
             self.text_style(size * width / needed, style, color)
         self.set_xy(x, y)
         # new_x/new_y: stay on the line, whatever the text
-        self.cell(width, height, text, align="C", new_x="LEFT", new_y="TOP")
+        self.cell(width, height, text, align=align, new_x="LEFT", new_y="TOP")
 
     def box(self, x, y, width, height, fill=None):
         """A calendar cell or legend swatch. The colors do not leak: tables
@@ -360,18 +373,19 @@ class _Report(FPDF):
         fill = _OUTSIDE_FILL if not in_range else _SESSION_FILL if sessions else None
         self.box(x, y, width, _DAY_HEIGHT, fill)
         if not in_range:
-            self.fitted_text(x, y + 5.7, width, 4.8, str(day), 10, color=_OUTSIDE_TEXT)
+            self.fitted_text(x, y + 4.6, width, 4.4, str(day), 10, color=_OUTSIDE_TEXT)
             return
-        self.attack_counts(x + 1, y + 1.1, width - 2, 4.2, counts)
-        self.fitted_text(x, y + 5.7, width, 4.8, str(day), 10.5, "B" if sessions else "")
+        self.attack_counts(x + 1, y + 0.7, width - 2, 3.9, counts)
+        self.fitted_text(x, y + 4.6, width, 4.4, str(day), 10.5, "B" if sessions else "")
         if len(sessions) > 1:  # older data; the app flags it the same way
-            self.fitted_text(x + width - 6, y + 5.7, 5, 4.8, f"×{len(sessions)}", 7, "B")
+            self.fitted_text(x + width - 6, y + 4.6, 5, 4.4, f"×{len(sessions)}", 7, "B")
         if sessions:  # the latest session of the day
-            self.fitted_text(x + 1, y + 10.9, width - 2, 4, _number(sessions[-1].stimulation_current), 8)
+            self.fitted_text(x + 1, y + 8.8, width - 2, 3.4, _number(sessions[-1].stimulation_current), 8)
 
     def month(self, start, first, last, sessions_by_day, attacks_by_day, types):
-        """The grid of the month from [start], and its totals. Never split:
-        the caller makes sure that month_height fits on the page."""
+        """The grid of the month from [start], its totals and the curve of its
+        stimulation current. Never split: the caller makes sure that
+        month_height fits on the page."""
         x0, width = self.l_margin, self.epw / 7
         self.text_style(12, "B", _NAVY)
         self.cell(0, _MONTH_TITLE_HEIGHT, f"{start:%B %Y}", align="C", new_x="LMARGIN", new_y="NEXT")
@@ -400,6 +414,80 @@ class _Report(FPDF):
             f"Sessions: {len(month_sessions)}   |   Attacks: {len(month_attacks)}{f" ({by_color})" if by_color else ""}",
             new_x="LMARGIN", new_y="NEXT",
         )
+        blocks = three_day_blocks(start)
+        self.current_curve(
+            three_day_averages(start, sessions_by_day),
+            [f"{a.day}–{b.day} {a:%b}" if a != b else f"{a.day} {a:%b}" for a, b in blocks],
+            "Stimulation current. Each point = average current over 3 days", _MONTH_CURVE_HEIGHT,
+        )
+
+    # Curve of the stimulation current -------------------------------------
+
+    def current_curve(self, values, labels, caption, height):
+        """A line through [values] (µA), one per label; None leaves a gap in
+        the line. [height] includes the caption; the caller makes sure that it
+        fits on the page."""
+        x0, y0 = self.l_margin, self.get_y()
+        known = [v for v in values if v is not None]
+        self.text_style(8.5, color=_MUTED)
+        self.cell(self.epw * 0.58, _CURVE_CAPTION, caption)
+        if known:
+            self.cell(
+                0, _CURVE_CAPTION, f"Min average: {_number(min(known))} µA  ·  Max average: {_number(max(known))} µA",
+                align="R",
+            )
+        left, right = x0 + _CURVE_AXIS, x0 + self.epw
+        top, bottom = y0 + _CURVE_CAPTION, y0 + height - _CURVE_LABELS
+        band = (right - left) / len(values)
+        ticks = axis_ticks(min(known), max(known), steps=max(int((bottom - top) / 7), 3)) if known else []
+
+        def y_of(value):
+            share = (value - ticks[0]) / (ticks[-1] - ticks[0])
+            return bottom - _CURVE_PADDING - share * (bottom - top - 2 * _CURVE_PADDING)
+
+        points = [None if v is None else (left + (i + 0.5) * band, y_of(v)) for i, v in enumerate(values)]
+        with self.local_context(draw_color=_CURVE_GRID, line_width=0.1):
+            for tick in ticks:
+                self.line(left, y_of(tick), right, y_of(tick))
+            for i in range(len(values)):
+                x = left + (i + 0.5) * band
+                self.line(x, top, x, bottom)
+        with self.local_context(draw_color=_MUTED, line_width=0.25):
+            self.line(left, top, left, bottom)
+            self.line(left, bottom, right, bottom)
+        for tick in ticks:
+            self.fitted_text(x0, y_of(tick) - 1.6, _CURVE_AXIS - 0.5, 3.2, f"{_number(tick, 6)} µA", 7.5, align="R")
+        for i, label in enumerate(labels):
+            self.fitted_text(left + i * band, bottom + 0.6, band, _CURVE_LABELS - 0.6, label, 7.5)
+        if not known:
+            self.fitted_text(
+                left, (top + bottom) / 2 - 2, right - left, 4, "No stimulation current recorded", 8.5, color=_MUTED,
+            )
+        with self.local_context(draw_color=_NAVY, line_width=0.5):
+            for a, b in zip(points, points[1:]):
+                if a and b:
+                    self.line(*a, *b)
+        for i, (point, value) in enumerate(zip(points, values)):
+            if point:
+                self._curve_value(point, _number(value), band, [p for p in points[max(i - 1, 0):i + 2] if p])
+        with self.local_context(fill_color=_NAVY, draw_color=(255, 255, 255), line_width=0.3):
+            for point in filter(None, points):
+                self.circle(*point, 1.15, style="DF")
+        self.set_xy(x0, y0 + height)
+
+    def _curve_value(self, point, text, band, nearby):
+        """The value at a point, if it is not wider than the [band] of the
+        point: above it, or below where the line dips."""
+        self.text_style(7.5)
+        width = self.get_string_width(text) + 0.6
+        if width > band - 0.5:
+            return
+        x, y = point
+        below = sum(p[1] - y for p in nearby) < -2
+        text_y = y + 1.5 if below else y - 4.1
+        with self.local_context(fill_color=(255, 255, 255)):  # where the line crosses it
+            self.rect(x - width / 2, text_y, width, 2.6, style="F")
+        self.fitted_text(x - width / 2, text_y, width, 2.6, text, 7.5)
 
     def calendar_legend(self, has_outside_days, types, shown):
         def fill_swatch(fill):
@@ -450,7 +538,47 @@ def month_weeks(start) -> int:
 
 
 def month_height(start) -> float:
-    return _MONTH_TITLE_HEIGHT + _WEEKDAY_HEIGHT + month_weeks(start) * _DAY_HEIGHT + _TOTALS_HEIGHT
+    return (
+        _MONTH_TITLE_HEIGHT + _WEEKDAY_HEIGHT + month_weeks(start) * _DAY_HEIGHT + _TOTALS_HEIGHT + _MONTH_CURVE_HEIGHT
+    )
+
+
+def three_day_blocks(start):
+    """(first, last) day of the ten points of a month: 1–3, 4–6, ... 25–27 and
+    28 to the end of the month."""
+    days = month_days(start)
+    return [(days[i], days[i + 2] if i < 27 else days[-1]) for i in range(0, 28, 3)]
+
+
+def three_day_averages(start, sessions_by_day):
+    """The average current of the days with a recorded current in each block,
+    None without any. A day counts once, with its latest recorded current (more
+    than one session on a day exists only in older data)."""
+    averages = []
+    for first, last in three_day_blocks(start):
+        days = [
+            [float(s.stimulation_current) for s in sessions_by_day.get(day, []) if s.stimulation_current is not None]
+            for day in month_days(start) if first <= day <= last
+        ]
+        averages.append(_average([currents[-1] for currents in days if currents]))
+    return averages
+
+
+def axis_ticks(low, high, steps=3) -> list[float]:
+    """Round values from below [low] to above [high], at most [steps] + 2
+    intervals. Nearly equal values do not fill the height: it would look like a big change."""
+    span = max(high - low, high * 0.1)
+    power = 10 ** math.floor(math.log10(span / steps))
+    step = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= span / steps * 0.999)
+    first, last = math.floor(low / step + 1e-9), math.ceil(high / step - 1e-9)
+    if last - first < 2:
+        first, last = max(first - 1, 0), last + 1
+    return [i * step for i in range(first, last + 1)]
+
+
+def is_longer_than_a_month(first, last) -> bool:
+    following = (first.replace(day=1) + timedelta(days=32)).replace(day=1)
+    return last >= following.replace(day=min(first.day, monthrange(following.year, following.month)[1]))
 
 
 # ---------------------------------------------------------------------------
@@ -645,8 +773,26 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last):
 
     pdf.subsection("Per month")
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"))
+    _yearly_curve(pdf, [(row[0], row[4 + len(shown)]) for row in monthly], first, last)
     pdf.subsection("Per week", "Weeks run from Saturday to Friday")
     table(weekly, "Week", 36, lambda start, end: f"{_date(start)} – {end:%m-%d}")
+
+
+def _yearly_curve(pdf, months, first, last):
+    """[months]: (first day, average current) of each month of the report."""
+    if not is_longer_than_a_month(first, last) or all(average is None for _, average in months):
+        return
+    shown = months[-_YEAR_CURVE_MONTHS:]
+    caption = "" if shown == months else (
+        f"The report covers {len(months)} calendar months; the latest {len(shown)} are shown"
+    )
+    if pdf.will_page_break(16 + _YEAR_CURVE_HEIGHT):
+        pdf.add_page()
+    pdf.subsection("Stimulation current by month", caption)
+    pdf.current_curve(
+        [average for _, average in shown], [f"{start:%b %Y}" for start, _ in shown],
+        "Each point = monthly average (all sessions of the month)", _YEAR_CURVE_HEIGHT,
+    )
 
 
 def _by_local_day(records, field):
@@ -657,7 +803,7 @@ def _by_local_day(records, field):
 
 
 def _calendar_section(pdf, sessions, attacks, types, first, last):
-    """One grid per month of [first, last], two on a page."""
+    """One grid with its curve per month of [first, last], two on a page."""
     sessions_by_day = _by_local_day(sessions, "session_date")
     attacks_by_day = _by_local_day(attacks, "occurred_at")
     months = calendar_months(first, last)

@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 ///
 /// [color] is a fill; [textColor] is readable on it.
 enum SeverityColor {
-  black('Black', 'أسود', Color(0xFF111111), Colors.white),
   red('Red', 'أحمر', Color(0xFFD32F2F), Colors.white),
   yellow('Yellow', 'أصفر', Color(0xFFFDD835), Color(0xFF111827)),
   blue('Blue', 'أزرق', Color(0xFF2563EB), Colors.white),

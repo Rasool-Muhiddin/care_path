@@ -564,7 +564,7 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
     """Case.seizure_type_colors: epilepsy only, allowed codes and colors, none
     of them twice, optional; most severe color first."""
 
-    THREE = colors(black="generalized_tc", red="focal_impaired", green="typical_absence")
+    THREE = colors(red="generalized_tc", yellow="focal_impaired", green="typical_absence")
 
     def create(self, **fields):
         payload = {"patient": self.patient_4.pk, "diagnosis_type": "epilepsy", **fields}
@@ -608,21 +608,55 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
     def test_optional(self):
         self.assertEqual(self.created().seizure_type_colors, [])
 
-    def test_five_types_one_per_color(self):
-        five = colors(black="generalized_tc", red="focal_impaired", yellow="typical_absence", blue="focal_preserved",
-                      green="generalized_atonic")
-        case = self.created(seizure_type_colors=five)
-        self.assertEqual(case.seizure_type_colors, five)
+    def test_four_types_one_per_color(self):
+        four = colors(red="generalized_tc", yellow="focal_impaired", blue="typical_absence", green="focal_preserved")
+        case = self.created(seizure_type_colors=four)
+        self.assertEqual(case.seizure_type_colors, four)
         self.assert_rejected(
-            self.patch(case, seizure_type_colors=[*five, {"code": "unclassified", "color": "red"}]), "seizure_type_colors",
+            self.patch(case, seizure_type_colors=[*four, {"code": "unclassified", "color": "red"}]), "seizure_type_colors",
         )
+
+    # --- App versions up to 0.1.19 still offer black ---
+
+    def test_black_is_rejected_with_a_clear_message(self):
+        from .models import BLACK_REMOVED
+
+        case = self.created(seizure_type_colors=self.THREE)
+        four = colors(black="generalized_tc", red="focal_impaired", yellow="typical_absence", blue="focal_preserved")
+        for sent in (
+            colors(black="generalized_tc"), four, [*four, *colors(green="generalized_atonic")],
+            [*colors(black="generalized_tc"), "x"], [{"color": "black"}], colors(black="x", purple="y"),
+            [{"code": ["x"], "color": "black"}],
+            colors(black="myoclonic_tc", red="generalized_tc", yellow="focal_impaired", green="typical_absence"),
+        ):
+            with self.subTest(sent):
+                response = self.patch(case, seizure_type_colors=sent, treatment_plan="x")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                # A flat list: the app shows its first text
+                self.assertEqual(response.data, {"seizure_type_colors": [BLACK_REMOVED]})
+        case.refresh_from_db()
+        self.assertEqual((case.seizure_type_colors, case.treatment_plan), (self.THREE, ""))
+        self.patient_4.cases_as_patient.all().delete()
+        self.assertEqual(self.create(seizure_type_colors=four).data, {"seizure_type_colors": [BLACK_REMOVED]})
+
+    def test_screen_open_since_before_the_migration(self):
+        """It sends the old colors back: accepted, the case keeps the new ones."""
+        stored = self.described(colors(red="generalized_tc", yellow="unclassified"), red="A")
+        case = self.created(seizure_type_colors=stored)
+        old = colors(blue="unclassified", black="generalized_tc")
+        response = self.patch(case, seizure_type_colors=old, treatment_plan="new")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual((response.data["seizure_type_colors"], response.data["treatment_plan"]), (stored, "new"))
+        # Other colors than the case had: a real change
+        self.assertEqual(self.patch(case, seizure_type_colors=colors(
+            black="unclassified", blue="generalized_tc")).status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_invalid(self):
         for bad in (
-            colors(black="made_up"),
+            colors(red="made_up"),
             colors(purple="generalized_tc"),
-            colors(black="generalized_tc", red="generalized_tc"),  # type twice
-            [*colors(black="generalized_tc"), *colors(black="focal_impaired")],  # color twice
+            colors(red="generalized_tc", yellow="generalized_tc"),  # type twice
+            [*colors(red="generalized_tc"), *colors(red="focal_impaired")],  # color twice
             [{"code": "generalized_tc"}],
             [{"code": "generalized_tc", "color": None}],
             ["generalized_tc"],
@@ -657,30 +691,30 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
 
     def test_description_is_stored_per_type_and_read_by_everyone_on_the_case(self):
         text = "رجفة قوية\nفي الذراعين (أقل من دقيقة)."
-        case = self.created(seizure_type_colors=self.described(self.THREE, black=f"  {text}\x0b "))
-        expected = self.described(self.THREE, black=text)
+        case = self.created(seizure_type_colors=self.described(self.THREE, red=f"  {text}\x0b "))
+        expected = self.described(self.THREE, red=text)
         self.assertEqual(case.seizure_type_colors, expected)
         for user in (self.patient_4, self.doctor_a, self.engineer):
             self.assertEqual(self.client_for(user).get(case_url(case)).data["seizure_type_colors"], expected)
 
     def test_app_0_1_18_keeps_the_descriptions(self):
-        case = self.created(seizure_type_colors=self.described(self.THREE, black="A", green="C"))
+        case = self.created(seizure_type_colors=self.described(self.THREE, red="A", green="C"))
         # Sent as 0.1.18 does: codes and colors only. The text follows the type, not the color
-        recolored = colors(black="typical_absence", red="focal_impaired", blue="generalized_tc", green="myoclonic_tc")
+        recolored = colors(red="typical_absence", yellow="focal_impaired", blue="generalized_tc", green="myoclonic_tc")
         response = self.patch(case, seizure_type_colors=recolored, treatment_plan="x")
-        self.assertEqual(response.data["seizure_type_colors"], self.described(recolored, black="C", blue="A"))
+        self.assertEqual(response.data["seizure_type_colors"], self.described(recolored, red="C", blue="A"))
         # And up to 0.1.16: codes only
         response = self.patch(case, seizure_types=["generalized_tc"])
         self.assertEqual(response.data["seizure_type_colors"], self.described(colors(blue="generalized_tc"), blue="A"))
         self.assertEqual(self.patch(case, treatment_plan="y").data["seizure_type_colors"], response.data["seizure_type_colors"])
 
     def test_change_and_remove_a_description(self):
-        case = self.created(seizure_type_colors=self.described(self.THREE, black="A", red="B", green="C"))
+        case = self.created(seizure_type_colors=self.described(self.THREE, red="A", yellow="B", green="C"))
         sent = [dict(t) for t in self.THREE]
         sent[0]["patient_description"], sent[1]["patient_description"] = "new", ""
         self.assertEqual(
             self.patch(case, seizure_type_colors=sent).data["seizure_type_colors"],
-            self.described(self.THREE, black="new", green="C"),
+            self.described(self.THREE, red="new", green="C"),
         )
 
     def test_description_length(self):
@@ -694,7 +728,7 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
 
     def test_older_app_creates_a_case(self):
         case = self.created(seizure_types=["typical_absence", "generalized_tc"], seizure_types_ranked=True)
-        self.assertEqual(case.seizure_type_colors, colors(black="typical_absence", red="generalized_tc"))
+        self.assertEqual(case.seizure_type_colors, colors(red="typical_absence", yellow="generalized_tc"))
 
     def test_older_app_edits_a_case(self):
         case = self.created(seizure_type_colors=self.THREE)
@@ -710,14 +744,14 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
         # New types: the first free color
         self.assertEqual(
             send("generalized_tc", "focal_impaired", "typical_absence", "generalized_tonic"),
-            colors(black="generalized_tc", red="focal_impaired", yellow="generalized_tonic", green="typical_absence"),
+            colors(red="generalized_tc", yellow="focal_impaired", blue="generalized_tonic", green="typical_absence"),
         )
         self.assertEqual(send("typical_absence"), colors(green="typical_absence"))
         self.assertEqual(send(), [])
 
     def test_older_app_errors(self):
         five = ["generalized_tc", "focal_impaired", "typical_absence", "focal_preserved", "generalized_atonic"]
-        for bad in (["made_up"], ["generalized_tc", "generalized_tc"], [*five, "unclassified"]):
+        for bad in (["made_up"], ["generalized_tc", "generalized_tc"], five):
             self.assert_rejected(self.create(seizure_types=bad), "seizure_types")
 
     def test_model_clean_for_admin(self):
@@ -728,8 +762,8 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
             self.case_1.clean()
         self.case_1.diagnosis_type = "epilepsy"
         self.case_1.clean()
-        for bad in (["nope"], colors(black="nope"), colors(black="unclassified", red="unclassified"),
-                    self.described(self.THREE, black="x" * 201), [{**self.THREE[0], "patient_description": 5}]):
+        for bad in (["nope"], colors(red="nope"), colors(black="unclassified"), colors(red="unclassified", yellow="unclassified"),
+                    self.described(self.THREE, red="x" * 201), [{**self.THREE[0], "patient_description": 5}]):
             self.case_1.seizure_type_colors = bad
             with self.assertRaises(ValidationError):
                 self.case_1.clean()

@@ -257,7 +257,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
     def test_records_summary_instead_of_inlines(self):
         now = timezone.now()
         self.make_epilepsy(
-            {"code": "generalized_tc", "color": "black"}, {"code": "typical_absence", "color": "green"},
+            {"code": "generalized_tc", "color": "red"}, {"code": "typical_absence", "color": "green"},
         )
         for i, code in enumerate(["generalized_tc"] * 3 + ["typical_absence", "", "", "myoclonic_tc"]):
             AttackEvent.objects.create(
@@ -270,7 +270,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertIn("Sessions: 1<", boxes)
         self.assertIn("Attacks: 7<", boxes)
         text = " ".join(re.sub(r"<[^>]+>", " ", boxes).split())
-        for part in ("Black Generalized tonic clonic seizure: 3", "Green Typical absence seizure: 1",
+        for part in ("Red Generalized tonic clonic seizure: 3", "Green Typical absence seizure: 1",
                      "Grey Unclassified: 2", "Grey Removed type: 1"):
             self.assertIn(part, text)
         self.assertEqual(re.findall(r">(\d+) s<", boxes), ["100", "101", "102", "103", "104"])  # latest 5 only
@@ -372,17 +372,17 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.make_epilepsy()
         # Add; the order is by severity, line breaks are single characters
         self.assertEqual(self.save_types(
-            ("typical_absence", "green", "شرود\r\nلثوانٍ"), ("generalized_tc", "black", ""),
+            ("typical_absence", "green", "شرود\r\nلثوانٍ"), ("generalized_tc", "red", ""),
         ).status_code, 302)
         self.assertEqual(self.stored_types(), [
-            {"code": "generalized_tc", "color": "black"},
+            {"code": "generalized_tc", "color": "red"},
             {"code": "typical_absence", "color": "green", "patient_description": "شرود\nلثوانٍ"},
         ])
         self.assertEqual(self.case_1.seizure_types, ["generalized_tc", "typical_absence"])
         page = self.client.get(change(self.case_1))
         self.assertContains(page, '<option value="typical_absence" selected>', count=1)
         self.assertContains(page, "شرود\nلثوانٍ</textarea>")
-        self.assertContains(page, 'dir="auto"', count=5)
+        self.assertContains(page, 'dir="auto"', count=4)
 
         # Description added, type and color changed: at once in the patient's app
         self.save_types(("generalized_tonic", "red", "تصلّب"), ("typical_absence", "green", "شرود"))
@@ -403,7 +403,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertEqual(self.stored_types(), [])
 
     def test_seizure_types_table_errors(self):
-        stored = {"code": "generalized_tc", "color": "black", "patient_description": "A"}
+        stored = {"code": "generalized_tc", "color": "red", "patient_description": "A"}
         self.make_epilepsy(stored)
         for rows, message in (
             ([("typical_absence", "green", ""), ("typical_absence", "red", "")], "selected only once"),
@@ -412,6 +412,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
             ([("", "red", "x")], "Row 1: choose a seizure type"),
             ([("made_up", "red", "")], "known seizure type and color"),
             ([("typical_absence", "purple", "")], "known seizure type and color"),
+            ([("typical_absence", "black", "")], "known seizure type and color"),  # removed
             ([("typical_absence", "red", "ن" * 201)], "at most 200 characters"),
         ):
             with self.subTest(rows):
@@ -423,7 +424,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertContains(response, "only be set for epilepsy")
 
     def test_saving_a_form_without_the_table_keeps_the_types(self):
-        types = [{"code": "generalized_tc", "color": "black", "patient_description": "A"}]
+        types = [{"code": "generalized_tc", "color": "red", "patient_description": "A"}]
         self.make_epilepsy(*types)
         self.assertEqual(self.client.post(change(self.case_1), self.form_data(self.case_1)).status_code, 302)
         self.assertEqual(self.stored_types(), types)

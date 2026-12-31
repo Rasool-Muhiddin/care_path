@@ -143,7 +143,7 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         ])
         self.assertEqual((counts, total), ([1, 2, 2, 1], 6))
         headers, monthly = grids[0]
-        self.assertEqual(headers[2:7], ["Attacks", "Black", "Red", "Unclassified", "Removed type"])
+        self.assertEqual(headers[2:7], ["Attacks", "Red", "Yellow", "Unclassified", "Removed type"])
         self.assertEqual(monthly[0][:7], ["Oct 2026", 3, 5, 1, 2, 1, 1])
         self.report(self.case_1, *self.range())  # and with the real list
 
@@ -233,7 +233,7 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(cells[date(2026, 10, 4)], ([], [], False))
         self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [], True))
         self.assertEqual(cells[date(2026, 10, 6)], ([], [("Grey", 1)], True))
-        self.assertEqual(cells[date(2026, 10, 7)], ([], [("Black", 1), ("Red", 2), ("Grey", 2)], True))
+        self.assertEqual(cells[date(2026, 10, 7)], ([], [("Red", 1), ("Yellow", 2), ("Grey", 2)], True))
         self.assertEqual(cells[date(2026, 11, 3)], ([None], [], True))
         self.assertEqual(cells[date(2026, 11, 11)], ([], [], False))
 
@@ -279,12 +279,12 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
 
     def test_legend_and_two_months_fit_with_the_longest_names(self):
-        longest = sorted(SeizureType, key=lambda t: len(t.label))[-5:]
+        longest = sorted(SeizureType, key=lambda t: len(t.label))[-4:]
         make_epilepsy(self.case_1, *longest)
         for code in (*longest, "myoclonic_tc", None):
             log_attack(self.case_1, aware(2026, 10, 7, 12), code)
         months, cells = self.calendar(self.case_1, date(2026, 10, 5), date(2026, 11, 10))
-        self.assertEqual(len(cells[date(2026, 10, 7)][1]), 6)
+        self.assertEqual(len(cells[date(2026, 10, 7)][1]), 5)
         self.assertEqual(months[0][0], months[1][0])
 
     def test_endpoint_with_18_months_of_daily_data(self):

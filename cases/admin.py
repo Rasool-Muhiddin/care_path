@@ -83,7 +83,7 @@ class PatientDescriptionFilter(admin.SimpleListFilter):
 
 class SeizureTypesWidget(forms.Widget):
     """The seizure types of a case as a table: type, color, description for the
-    patient, remove. Always one row per possible type (five), so the empty
+    patient, remove. Always one row per possible type (four), so the empty
     rows add types without any script."""
 
     template_name = "admin/axon_seizure_types.html"
@@ -147,7 +147,7 @@ class CaseAdminForm(forms.ModelForm):
         label="Seizure types",
         required=False,
         help_text=(
-            "Epilepsy only, each type and each color once. Black is the most severe, green the least severe. When "
+            "Epilepsy only, each type and each color once. Red is the most severe, green the least severe. When "
             "logging an attack the patient sees only the color and the description, never the type. Changing a "
             "color also recolors the attacks already logged."
         ),

@@ -64,8 +64,8 @@ ACCOUNTS = (
 LATE_DAYS = {5, 14}
 SKIPPED_DAYS = {0, 1, 4, 9, 10, 17, 23, 30}
 
-# Colors that do not follow each other: no yellow (cases/attack_types.py)
-TYPE_COLORS = ("black", "red", "blue", "green")
+# One type per color (cases/attack_types.py)
+TYPE_COLORS = ("red", "yellow", "blue", "green")
 SEVERE, IMPAIRED, PRESERVED, MYOCLONIC = SEIZURE_TYPES = (
     SeizureType.FOCAL_TO_BILATERAL_TC,
     SeizureType.FOCAL_IMPAIRED,
@@ -248,9 +248,9 @@ class Command(BaseCommand):
         three_types = self._create_small_case(
             users["test_patient3"], first_device, THREE_TYPES_ATTACKS, "seizure_type",
             age=17, gender=Gender.MALE, diagnosis_type=DiagnosisType.EPILEPSY, disease_type=EpilepsyType.GENERALIZED,
-            seizure_type_colors=[  # the third type is mild: green, not yellow
-                {"code": SeizureType.GENERALIZED_TC, "color": "black"},
-                {"code": SeizureType.FOCAL_IMPAIRED, "color": "red"},
+            seizure_type_colors=[  # the third type is mild: green, not blue
+                {"code": SeizureType.GENERALIZED_TC, "color": "red"},
+                {"code": SeizureType.FOCAL_IMPAIRED, "color": "yellow"},
                 {"code": SeizureType.TYPICAL_ABSENCE, "color": "green"},
             ],
             episode_duration_minutes=1, symptoms="نوبات توترية رمعية، وشرود قصير متكرر.",

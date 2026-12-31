@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../attacks/attack_type.dart';
 
 /// The color of an attack type with a count (calendar cell), or without text
-/// ('') as the swatch of a list or legend. The light outline keeps black
-/// visible on the dark background; on a pale session day ([onLight]) it is
+/// ('') as the swatch of a list or legend. The light outline makes
+/// it stand out on the dark background; on a pale session day ([onLight]) it is
 /// dark, so that yellow and green stand out there.
 class AttackTypeBadge extends StatelessWidget {
   const AttackTypeBadge(this.type, this.text, {super.key, this.fontSize = 12, this.minWidth = 0, this.compact = false, this.onLight = false});

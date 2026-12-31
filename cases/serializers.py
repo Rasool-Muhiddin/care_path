@@ -9,8 +9,8 @@ from devices.models import engineers_of_device
 from devices.serializers import engineer_fields
 
 from .attack_types import (
-    COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, assign_colors, by_severity, case_type_codes,
-    keep_descriptions,
+    COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, REMOVED_COLOR, assign_colors, by_severity, case_type_codes,
+    keep_descriptions, without_black,
 )
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
@@ -19,6 +19,7 @@ from .models import (
     MAX_ATTACK_DURATION_SECONDS,
     AttackEvent,
     AttackLogConfirmation,
+    BLACK_REMOVED,
     Case,
     CaseStatus,
     CaseVisit,
@@ -43,6 +44,31 @@ class SeizureTypeColorSerializer(serializers.Serializer):
     )
 
 
+class SeizureTypeColorsField(serializers.ListField):
+    """Case.seizure_type_colors. App versions up to 0.1.19 can still send the
+    removed color black. It is rejected, not replaced: that would move every
+    color below it, and the patient has learned those. The exception is a
+    screen that was open since before migration 0027 and sends the case as it
+    was then: the result is what is stored already, so nothing changes."""
+
+    child = SeizureTypeColorSerializer()
+
+    def to_internal_value(self, data):
+        if isinstance(data, list) and any(isinstance(i, dict) and i.get("color") == REMOVED_COLOR for i in data):
+            try:
+                data = without_black(data)
+                unchanged = self._colors(data) == self._colors(self.parent.instance.seizure_type_colors)
+            except (AttributeError, KeyError, TypeError, ValueError):  # a new case, or not a valid list
+                unchanged = False
+            if not unchanged:
+                raise serializers.ValidationError([BLACK_REMOVED])
+        return super().to_internal_value(data)
+
+    @staticmethod
+    def _colors(type_colors):
+        return {item["code"]: item["color"] for item in type_colors}
+
+
 class CaseSerializer(serializers.ModelSerializer):
     patient_name = serializers.SerializerMethodField()
     doctor_name = serializers.SerializerMethodField()
@@ -65,7 +91,7 @@ class CaseSerializer(serializers.ModelSerializer):
     remaining_sessions_count = serializers.SerializerMethodField()
     # Epilepsy only, optional: [{"code", "color", "patient_description"}], most severe color first.
     # The other rules (no type or color twice, ...) are in validate().
-    seizure_type_colors = serializers.ListField(child=SeizureTypeColorSerializer(), allow_empty=True, required=False)
+    seizure_type_colors = SeizureTypeColorsField(allow_empty=True, required=False)
     # Without the colors, for app versions up to 0.1.16. Reading: the codes,
     # most severe first. Writing: types the case already has keep their color
     # and new ones get the first free color (assign_colors); the order sent has

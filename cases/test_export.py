@@ -71,10 +71,10 @@ class ExportFixtureMixin(CareWorldMixin):
 
 
 def make_epilepsy(case, *seizure_types):
-    """[case] as an epilepsy case with these types: black, red, green, ..."""
+    """[case] as an epilepsy case with these types: red, yellow, green, ..."""
     Case.objects.filter(pk=case.pk).update(
         diagnosis_type="epilepsy", disease_type="focal", 
-        seizure_type_colors=colors(**dict(zip(("black", "red", "green", "blue", "yellow"), seizure_types))),
+        seizure_type_colors=colors(**dict(zip(("red", "yellow", "green", "blue"), seizure_types))),
     )
     AttackEvent.objects.filter(case=case).update(severity=None)
     case.refresh_from_db()
@@ -201,14 +201,14 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
 
     def test_epilepsy_seizure_type_labels(self):
         Case.objects.filter(pk=self.orphan_case.pk).update(
-            seizure_type_colors=colors(green="focal_impaired", black="generalized_tc"),
+            seizure_type_colors=colors(green="focal_impaired", red="generalized_tc"),
         )
         self.orphan_case.refresh_from_db()
         ws = build_case_workbook(self.orphan_case)["Patient & Case"]
         values = {row[0]: row[1] for row in ws.iter_rows(values_only=True) if row[0]}
         self.assertEqual(
             values["Seizure types (most severe first)"],
-            "Black: Generalized tonic clonic seizure\nGreen: Focal with impaired consciousness",
+            "Red: Generalized tonic clonic seizure\nGreen: Focal with impaired consciousness",
         )
         # No severity column for epilepsy
         self.assertNotIn("Severity (1–10)", [c.value for c in build_case_workbook(self.orphan_case)["Attacks"][1]])
@@ -238,9 +238,9 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(self.column(ws, "Seizure type"), [
             "Focal with impaired consciousness", "Unclassified", "Generalized tonic clonic seizure", "Removed type",
         ])
-        self.assertEqual(self.column(ws, "Color"), ["Green", "Grey", "Black", "Grey"])
+        self.assertEqual(self.column(ws, "Color"), ["Green", "Grey", "Red", "Grey"])
         self.assertEqual([ws[f"C{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 4, 5)],
-                         ["22C55E", "8B95A5", "111111", "8B95A5"])
+                         ["22C55E", "8B95A5", "D32F2F", "8B95A5"])
         self.assertEqual((ws["E2"].number_format, ws["F2"].number_format, ws["I2"].number_format),
                          ("0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
 
@@ -308,7 +308,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         names = ["Generalized tonic clonic seizure", "Typical absence seizure", "Unclassified"]
         ws = wb["Daily Summary"]
         self.assertEqual([c.value for c in ws[1]][3:], ["Number of attacks", *names])
-        self.assertEqual([c.fill.fgColor.rgb[-6:] for c in ws[1]][4:], ["111111", "D32F2F", "8B95A5"])
+        self.assertEqual([c.fill.fgColor.rgb[-6:] for c in ws[1]][4:], ["D32F2F", "FDD835", "8B95A5"])
         self.assertIn(("2026-10-12", "Yes", 1000, 4, 1, 2, 1), self.daily_rows())
         ws = wb["Comparison"]
         self.assertEqual([c.value for c in ws[2]][3:8], ["Attacks", *names, "Avg current (µA)"])
@@ -322,7 +322,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         bars = ws._charts[0]
         self.assertEqual((bars.grouping, bars.overlap), ("stacked", 100))
         fills = [s.graphicalProperties.solidFill.srgbClr for s in bars.series]
-        self.assertEqual(fills[1:], ["111111", "D32F2F", "8B95A5"])
+        self.assertEqual(fills[1:], ["D32F2F", "FDD835", "8B95A5"])
         self.assertEqual(len(set(fills)), 4)
         first = column_index_from_string(columns[0][0])
         data = list(ws.iter_rows(min_row=2, min_col=first - 1, max_col=first + 3, values_only=True))

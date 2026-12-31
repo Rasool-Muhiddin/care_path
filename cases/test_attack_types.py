@@ -13,7 +13,7 @@ SHARED = json.loads((Path(__file__).parent / "testdata/seizure_colors.json").rea
 
 
 def colors(**codes):
-    """colors(black="generalized_tc", ...) as Case.seizure_type_colors"""
+    """colors(red="generalized_tc", ...) as Case.seizure_type_colors"""
     return [{"code": code, "color": color} for color, code in codes.items()]
 
 
@@ -34,27 +34,27 @@ class AttackTypesTests(SimpleTestCase):
             {"unclassified": UNCLASSIFIED_LABEL, "unclassified_when_selected": UNCLASSIFIED_LABEL_LONG,
              "removed": REMOVED_LABEL}, SHARED["labels"],
         )
-        self.assertEqual(MAX_SEIZURE_TYPES, 5)
+        self.assertEqual(MAX_SEIZURE_TYPES, 4)
 
     def test_the_current_color_of_the_type(self):
         attack = AttackEvent(seizure_type="typical_absence")
-        types = AttackTypes(case(green="typical_absence", red="focal_impaired", black="generalized_tc"))
-        self.assertEqual([t.color_name for t in types.assigned], ["Black", "Red", "Green"])  # by severity
-        self.assertEqual((types.of(attack).severity, types.of(attack).color_name), (5, "Green"))
-        changed = AttackTypes(case(black="generalized_tc", yellow="typical_absence")).of(attack)
-        self.assertEqual((changed.severity, changed.color_name, changed.label), (3, "Yellow", "Typical absence seizure"))
+        types = AttackTypes(case(green="typical_absence", yellow="focal_impaired", red="generalized_tc"))
+        self.assertEqual([t.color_name for t in types.assigned], ["Red", "Yellow", "Green"])  # by severity
+        self.assertEqual((types.of(attack).severity, types.of(attack).color_name), (4, "Green"))
+        changed = AttackTypes(case(red="generalized_tc", blue="typical_absence")).of(attack)
+        self.assertEqual((changed.severity, changed.color_name, changed.label), (3, "Blue", "Typical absence seizure"))
 
     def test_codes_without_colors(self):
         """App versions up to 0.1.16: known types keep their color, new ones
         get the first free color."""
-        current = colors(black="a", red="b", green="c")
+        current = colors(red="a", yellow="b", green="c")
         self.assertEqual(assign_colors(["c", "b", "a"], current), current)
-        self.assertEqual(assign_colors(["new", "c", "b", "a"], current), colors(black="a", red="b", yellow="new", green="c"))
-        self.assertEqual(assign_colors(["c", "x", "y"], current), colors(black="x", red="y", green="c"))
-        self.assertEqual(assign_colors(["a", "b"], None), colors(black="a", red="b"))
+        self.assertEqual(assign_colors(["new", "c", "b", "a"], current), colors(red="a", yellow="b", blue="new", green="c"))
+        self.assertEqual(assign_colors(["c", "x", "y"], current), colors(red="x", yellow="y", green="c"))
+        self.assertEqual(assign_colors(["a", "b"], None), colors(red="a", yellow="b"))
 
     def test_grey_for_removed_and_missing_types(self):
-        types = AttackTypes(case(black="typical_absence"))
+        types = AttackTypes(case(red="typical_absence"))
         removed, missing = AttackEvent(seizure_type="generalized_tc"), AttackEvent()
         self.assertEqual((types.of(removed).label, types.of(removed).color), ("Removed type", GREY))
         self.assertEqual((types.of(missing).label, types.of(missing).color), ("Unclassified", GREY))
@@ -65,9 +65,9 @@ class AttackTypesTests(SimpleTestCase):
         self.assertEqual(types.counts(attacks, shown), [1, 2, 1])
 
     def test_seizure_type_called_unclassified_is_not_the_grey_one(self):
-        types = AttackTypes(case(black="unclassified"))
+        types = AttackTypes(case(red="unclassified"))
         chosen, missing = types.of(AttackEvent(seizure_type="unclassified")), types.of(AttackEvent())
-        self.assertEqual((chosen.label, chosen.color_name), ("Unclassified", "Black"))
+        self.assertEqual((chosen.label, chosen.color_name), ("Unclassified", "Red"))
         self.assertEqual((missing.label, missing.color_name), ("Unclassified (no type recorded)", "Grey"))
 
     def test_migraine_has_no_types(self):

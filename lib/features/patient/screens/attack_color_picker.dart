@@ -110,7 +110,7 @@ class AttackColorPicker extends StatelessWidget {
       );
 }
 
-/// A circle in a type's color. The outline keeps black visible on the dark
+/// A circle in a type's color. The outline makes it stand out on the dark
 /// dialog; selected = a gap, a thick white ring and a check mark.
 class AttackColorCircle extends StatelessWidget {
   const AttackColorCircle(this.color, {super.key, required this.size, this.selected = false});

@@ -59,7 +59,7 @@ class SeizureTypeField extends StatelessWidget {
         children: [
           if (selected.isNotEmpty)
             const Text(
-              'Choose a color for each type: black = most severe, green = least severe. '
+              'Choose a color for each type: red = most severe, green = least severe. '
               'Each color can be used once; tap a chosen color again to free it. '
               'The patient sees only the color and your description, never the name of the type.',
               style: hint,
@@ -212,7 +212,7 @@ class _ColorDot extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: color.color,
-                    // Black stays visible on the dark background
+                    // Stands out on the dark background
                     border: Border.all(color: Colors.white70, width: 1.2),
                   ),
                   child: selected || usedByAnother

@@ -202,11 +202,11 @@ void main() {
   });
 
   group('attack type by color', () {
-    // Not in the order of severity, and no yellow or blue
+    // Not in the order of severity, and no blue
     const types = {
       SeizureType.typicalAbsence: SeverityColor.green,
-      SeizureType.focalToBilateralTc: SeverityColor.black,
-      SeizureType.focalImpaired: SeverityColor.red,
+      SeizureType.focalToBilateralTc: SeverityColor.red,
+      SeizureType.focalImpaired: SeverityColor.yellow,
     };
     final next = find.widgetWithText(FilledButton, 'التالي');
 
@@ -225,14 +225,14 @@ void main() {
       await _openDialog(tester, _case(DiagnosisType.epilepsy, types: types));
       expect(find.text(_question), findsOneWidget);
       final circles = tester.widgetList<AttackColorCircle>(find.byType(AttackColorCircle)).toList();
-      expect(circles.map((c) => c.color), [SeverityColor.black, SeverityColor.red, SeverityColor.green]);
+      expect(circles.map((c) => c.color), [SeverityColor.red, SeverityColor.yellow, SeverityColor.green]);
       expect(circles.every((c) => c.size >= 60), isTrue);
       for (final t in types.keys) {
         expect(find.textContaining(t.label), findsNothing);
       }
       expect(tester.widget<FilledButton>(next).onPressed, isNull);
 
-      for (final color in [SeverityColor.black, SeverityColor.green]) {
+      for (final color in [SeverityColor.red, SeverityColor.green]) {
         await tester.tap(find.byKey(ValueKey(color)));
         await tester.pump();
         expect(find.byIcon(Icons.check_rounded), findsOneWidget);
@@ -259,15 +259,15 @@ void main() {
       expect(tester.takeException(), isNull);
       Finder inRow(SeverityColor c, String text) =>
           find.descendant(of: find.byKey(ValueKey(c)), matching: find.text(text));
-      expect(inRow(SeverityColor.black, long), findsOneWidget);
+      expect(inRow(SeverityColor.red, long), findsOneWidget);
       expect(inRow(SeverityColor.green, 'شرود لثوانٍ'), findsOneWidget);
       // Red has none: just the color
       expect(
         tester.widgetList<Text>(find.descendant(
-          of: find.byKey(const ValueKey(SeverityColor.red)),
+          of: find.byKey(const ValueKey(SeverityColor.yellow)),
           matching: find.byType(Text),
         )).map((t) => t.data),
-        [SeverityColor.red.arabicLabel],
+        [SeverityColor.yellow.arabicLabel],
       );
       for (final t in types.keys) {
         expect(find.textContaining(t.label), findsNothing);
@@ -283,7 +283,7 @@ void main() {
 
     testWidgets('sends the code of the color; can be changed; asked again for the next attack', (tester) async {
       final repo = await _openDialog(tester, _case(DiagnosisType.epilepsy, types: types));
-      await tester.tap(find.byKey(const ValueKey(SeverityColor.black)));
+      await tester.tap(find.byKey(const ValueKey(SeverityColor.red)));
       await tester.pump();
       await tester.tap(next);
       await tester.pumpAndSettle();

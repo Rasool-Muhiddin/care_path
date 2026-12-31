@@ -60,8 +60,8 @@ DateTime _daysAgo(int d, [int hour = 12]) {
   return fromBaghdadWallTime(day.year, day.month, day.day, hour);
 }
 
-/// The five types with the longest names
-final _longTypes = ([...SeizureType.values]..sort((a, b) => b.label.length - a.label.length)).take(5).toList();
+/// The four types with the longest names
+final _longTypes = ([...SeizureType.values]..sort((a, b) => b.label.length - a.label.length)).take(4).toList();
 
 /// 200 characters, the maximum
 final _longDescription = 'رجفة قوية في الذراعين والساقين مع فقدان الوعي لدقيقة أو أكثر. ' * 4;
@@ -340,7 +340,7 @@ void main() {
         interact: (t) async {
           await _tapOpen(t);
           await t.pumpAndSettle();
-          await t.tap(find.text('أسود'));
+          await t.tap(find.text('أحمر'));
           await t.pump();
           await t.tap(find.text('التالي'));
         }, arabic: true));
@@ -373,9 +373,9 @@ void main() {
           expect(find.text('September'), findsOneWidget, reason: 'month picker did not open');
         }));
     final epilepsyData = _common(UserRole.doctor, epilepsy, migraine: false);
-    testWidgets('case details — five seizure types', (t) => _audit(t, 'case details epilepsy',
+    testWidgets('case details — four seizure types', (t) => _audit(t, 'case details epilepsy',
         CaseDetailsScreen(caseModel: epilepsy), epilepsyData));
-    testWidgets('attack statistics — five seizure types', (t) => _audit(t, 'attack statistics epilepsy',
+    testWidgets('attack statistics — four seizure types', (t) => _audit(t, 'attack statistics epilepsy',
         AttackStatisticsScreen(caseModel: epilepsy, sessionsProvider: doctor.caseSessionsProvider(7)), epilepsyData));
     testWidgets('edit case sheet — colors', (t) => _audit(t, 'edit case colors',
         CaseDetailsScreen(caseModel: epilepsy), epilepsyData,

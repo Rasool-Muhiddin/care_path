@@ -239,7 +239,7 @@ void main() {
         );
     final types = AttackTypes.colored(inColorOrder(const [
       SeizureType.focalToBilateralTc, SeizureType.focalImpaired, SeizureType.focalPreserved, //
-      SeizureType.unknownBilateralTc, SeizureType.generalizedTonic,
+      SeizureType.unknownBilateralTc,
     ]));
     DateTime utc(int day, [int hour = 9]) => DateTime.utc(today.year, today.month, day, hour);
     SessionModel session(int id, int day, double? current) => SessionModel(
@@ -374,10 +374,9 @@ void main() {
     });
 
     testWidgets('one count per type that occurred, by rank; details name each attack', (tester) async {
-      final [black, red, yellow, blue, green] = types.assigned;
+      final [red, yellow, blue, green] = types.assigned;
       await pump(tester, [session(1, 20, 12345.67), session(2, 22, 2100)], [
         for (var i = 0; i < 12; i++) attack(i, utc(20, 5)), // logged without a type
-        attack(20, utc(20, 9), type: SeizureType.generalizedTonic),
         attack(21, utc(20, 10), seconds: 9, type: SeizureType.focalImpaired),
         attack(22, utc(20, 10), type: SeizureType.focalToBilateralTc),
         attack(23, utc(20, 11), type: SeizureType.focalPreserved),
@@ -392,10 +391,10 @@ void main() {
               (b.type, b.text),
           ];
       expect(counts('20'),
-          [(black, '1'), (red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (types.unclassified, '13')]);
-      expect(counts('22'), [(red, '2')]);
+          [(red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (types.unclassified, '13')]);
+      expect(counts('22'), [(yellow, '2')]);
       expect(counts('24'), isEmpty);
-      // All six fit the ~45 px cell, in two rows of a readable size
+      // All five fit the ~45 px cell, in two rows of a readable size
       final cell = tester.getRect(cellOf('20'));
       for (final t in [...types.assigned, types.unclassified]) {
         final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(t)));
@@ -406,10 +405,10 @@ void main() {
       Finder rows(String label) => find.descendant(of: find.byType(AttackTypeRow), matching: find.text(label));
       await tester.tap(find.text('20'));
       await tester.pump();
-      expect(find.text('Attacks: 18'), findsOneWidget);
+      expect(find.text('Attacks: 17'), findsOneWidget);
       expect(rows('Unclassified'), findsNWidgets(12));
       expect(rows('Removed type'), findsOneWidget);
-      expect(rows(red.label), findsOneWidget);
+      expect(rows(yellow.label), findsOneWidget);
       expect(find.text('13:00 · 9 s'), findsOneWidget);
       expect(find.text('Unclassified / removed type'), findsOneWidget); // legend
     });

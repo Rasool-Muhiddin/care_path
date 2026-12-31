@@ -84,6 +84,10 @@ DISEASE_TYPE_CHOICES_BY_DIAGNOSIS = {
 
 
 TOO_MANY_SEIZURE_TYPES = f"Select at most {MAX_SEIZURE_TYPES} seizure types (one per color)."
+BLACK_REMOVED = (
+    "Black is no longer available. The colors are now red, yellow, blue and green (most to least severe). "
+    "Update the app, or choose another color."
+)
 NOT_EPILEPSY = "Seizure types can only be set for epilepsy cases."
 DESCRIPTION_TOO_LONG = f"A description for the patient can have at most {MAX_PATIENT_DESCRIPTION} characters."
 
@@ -212,7 +216,7 @@ class Case(models.Model):
         max_length=20, choices=_all_disease_type_choices(), blank=True,
         help_text="نوع/تصنيف فرعي للمرض — يعتمد على diagnosis_type (انظر DISEASE_TYPE_CHOICES_BY_DIAGNOSIS)",
     )
-    # Epilepsy only: [{"code": SeizureType, "color": "black",
+    # Epilepsy only: [{"code": SeizureType, "color": "red",
     # "patient_description": "..."}, ...], the color the doctor gave each type
     # (cases/attack_types.py), most severe color first, and what the patient
     # reads next to that color (no key = no description). Optional (the doctor
@@ -221,7 +225,7 @@ class Case(models.Model):
     seizure_type_colors = models.JSONField(
         "seizure types and colors",
         default=list, db_default=models.Value([], models.JSONField()), blank=True,
-        help_text="Epilepsy only. One type per color; black is the most severe, green the least severe.",
+        help_text="Epilepsy only. One type per color; red is the most severe, green the least severe.",
     )
     # The codes of seizure_type_colors in the same order, written by save().
     # Not read any more: kept so that the code before the colors (up to app

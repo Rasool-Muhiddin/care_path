@@ -188,7 +188,7 @@ void main() {
     final repository = await _pump(tester, _editOpener(CaseModel.fromJson(_json({
       'diagnosis_type': 'epilepsy',
       'seizure_type_colors': [
-        {'code': 'generalized_tc', 'color': 'black'},
+        {'code': 'generalized_tc', 'color': 'red'},
         {'code': 'typical_absence', 'color': 'yellow', 'patient_description': 'old'},
       ],
     }))));
@@ -212,7 +212,7 @@ void main() {
     await tap(find.text('Save Changes'));
     // The unchanged description is not sent: the server keeps its own
     expect(repository.updated.single['seizure_type_colors'], [
-      {'code': 'generalized_tc', 'color': 'black', 'patient_description': 'رجفة'},
+      {'code': 'generalized_tc', 'color': 'red', 'patient_description': 'رجفة'},
       {'code': 'typical_absence', 'color': 'green'},
     ]);
   });

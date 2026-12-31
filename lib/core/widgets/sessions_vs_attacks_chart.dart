@@ -101,7 +101,7 @@ class SessionsVsAttacksChart extends StatefulWidget {
     ];
   }
 
-  /// Separates the segments, and keeps black visible on the dark card
+  /// Separates the segments
   static const _outline = BorderSide(color: Colors.white, width: 0.8);
 
   static const double _axisWidth = 28;

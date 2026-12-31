@@ -155,7 +155,7 @@ class _AttackTile extends StatelessWidget {
             decoration: BoxDecoration(
               color: color ?? AppAccent.unlinked,
               shape: BoxShape.circle,
-              // Black stays visible on the dark background
+              // Stands out on the dark background
               border: color == null ? null : Border.all(color: Colors.white70, width: 1),
             ),
           ),

@@ -2,11 +2,14 @@
 
 The doctor gives each seizure type of an epilepsy case its own color
 (Case.seizure_type_colors, at most one type per color). The colors have a fixed
-severity: black = most severe ... green = least severe, so a patient whose
-third type is mild can have black, red and green. Every list of types is in
+severity: red = most severe ... green = least severe, so a patient whose
+third type is mild can have red, yellow and green. Every list of types is in
 that order. The patient picks a color when logging an attack and the attack
 stores the type's code (AttackEvent.seizure_type), never the color: changing a
 type's color therefore also recolors its earlier attacks.
+
+Up to app version 0.1.19 there was a fifth color, black, above red. Migration
+0027 gave the cases that used it other colors (without_black).
 
 The patient never sees the names of the types, only the colors, each with the
 doctor's own words for it (the optional "patient_description" of a type).
@@ -27,7 +30,6 @@ from enum import Enum
 class SeverityColor(Enum):
     """Most severe first. Colors are RRGGBB; text_color is readable on color."""
 
-    BLACK = ("Black", "111111", "FFFFFF")
     RED = ("Red", "D32F2F", "FFFFFF")
     YELLOW = ("Yellow", "FDD835", "111827")
     BLUE = ("Blue", "2563EB", "FFFFFF")
@@ -40,12 +42,13 @@ class SeverityColor(Enum):
 
     @property
     def key(self) -> str:
-        """As stored and in the API: "black" ... "green"."""
+        """As stored and in the API: "red" ... "green"."""
         return self.name.lower()
 
 
 COLOR_KEYS = tuple(c.key for c in SeverityColor)  # most severe first
 MAX_SEIZURE_TYPES = len(COLOR_KEYS)  # one type per color
+REMOVED_COLOR = "black"  # still offered by app versions up to 0.1.19
 MAX_PATIENT_DESCRIPTION = 200  # characters; the app has the same limit (seizure_type.dart)
 
 GREY_LABEL, GREY, GREY_TEXT = "Grey", "8B95A5", "111827"
@@ -57,8 +60,8 @@ REMOVED_LABEL = "Removed type"
 
 @dataclass(frozen=True)
 class AttackType:
-    """What an attack is shown as. severity: 1 = black, the most severe, ...
-    5 = green; None = grey."""
+    """What an attack is shown as. severity: 1 = red, the most severe, ...
+    4 = green; None = grey."""
 
     label: str
     severity: int | None
@@ -70,6 +73,16 @@ class AttackType:
 def by_severity(type_colors) -> list[dict]:
     """Case.seizure_type_colors, most severe color first."""
     return sorted(type_colors or [], key=lambda item: COLOR_KEYS.index(item["color"]))
+
+
+def without_black(type_colors) -> list[dict]:
+    """[type_colors] with the colors migration 0027 gave the cases that used
+    black: the same order of severity, colored from red down."""
+    if len(type_colors) > MAX_SEIZURE_TYPES:
+        raise ValueError("More types than colors")
+    order = (REMOVED_COLOR, *COLOR_KEYS)
+    ordered = sorted(type_colors, key=lambda item: order.index(item["color"]))
+    return [{**item, "color": color} for item, color in zip(ordered, COLOR_KEYS)]
 
 
 def without_description(type_colors) -> list[dict]:

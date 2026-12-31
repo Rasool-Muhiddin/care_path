@@ -49,7 +49,7 @@ final _epilepsy = CaseModel(
   treatmentPlan: '',
   createdAt: _daysAgo(150),
   updatedAt: _now,
-  seizureColors: const {SeizureType.generalizedTc: SeverityColor.black, SeizureType.typicalAbsence: SeverityColor.green},
+  seizureColors: const {SeizureType.generalizedTc: SeverityColor.red, SeizureType.typicalAbsence: SeverityColor.green},
 );
 
 final _sessions = [
@@ -228,7 +228,7 @@ void main() {
       ], [
         <Object>[],
         [
-          (0.0, 2.0, SeverityColor.black.color),
+          (0.0, 2.0, SeverityColor.red.color),
           (2.0, 3.0, SeverityColor.green.color),
           (3.0, 5.0, grey),
         ],
@@ -249,7 +249,7 @@ void main() {
         for (final r in tester.widgetList<AttackTypeRow>(find.byType(AttackTypeRow)))
           (r.type.colorLabel, r.type.label, (r.trailing.last as Text).data),
       ], [
-        ('Black', 'Generalized tonic clonic seizure', '2'),
+        ('Red', 'Generalized tonic clonic seizure', '2'),
         ('Green', 'Typical absence seizure', '1'),
         ('Grey', 'Unclassified / removed type', '2'),
       ]);
@@ -325,7 +325,7 @@ void main() {
       for (final r in badges)
         (r.type.colorLabel, r.type.label, [for (final t in r.trailing) ((t as SizedBox).child as Text).data].join('/')),
     ], [
-      ('Black', 'Generalized tonic clonic seizure', '0/5'),
+      ('Red', 'Generalized tonic clonic seizure', '0/5'),
       ('Green', 'Typical absence seizure', '3/0'),
       ('Grey', 'Unclassified', '4/0'),
       ('Grey', 'Removed type', '1/0'),

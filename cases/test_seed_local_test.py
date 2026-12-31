@@ -50,7 +50,7 @@ class SeedLocalTestTests(TestCase):
         case = Case.objects.get(patient__username="test_patient")
         attacks = case.attack_events.all()
         types = AttackTypes(case)
-        self.assertEqual([t.color_name for t in types.assigned], ["Black", "Red", "Blue", "Green"])
+        self.assertEqual([t.color_name for t in types.assigned], ["Red", "Yellow", "Blue", "Green"])
         self.assertEqual({types.of(a) for a in attacks}, {*types.assigned, types.unclassified, types.removed})
         self.assertTrue(any((a.created_at - a.occurred_at).days >= 2 for a in attacks))  # back-dated
         self.assertGreater(case.sessions.count(), 20)
@@ -66,7 +66,7 @@ class SeedLocalTestTests(TestCase):
         migraine = Case.objects.get(patient__username="test_migraine")
         self.assertEqual({AttackTypes(three).of(a) for a in three.attack_events.all()},
                          {*AttackTypes(three).assigned, AttackTypes(three).unclassified})
-        self.assertEqual([t.color_name for t in AttackTypes(three).assigned], ["Black", "Red", "Green"])
+        self.assertEqual([t.color_name for t in AttackTypes(three).assigned], ["Red", "Yellow", "Green"])
         self.assertEqual((migraine.seizure_type_colors, migraine.attack_events.filter(severity=None).count()), ([], 0))
         for other_case in (three, migraine):
             self.assertFalse(ask_about_yesterday(other_case))

@@ -36,37 +36,47 @@ void main() {
   Finder dot(SeizureType t, SeverityColor c) => find.byKey(ValueKey((t, c)));
 
   testWidgets('a used color is disabled; the chosen one can be freed and given to another type', (tester) async {
-    final types = await pump(tester, {tc: SeverityColor.black, absence: null});
+    final types = await pump(tester, {tc: SeverityColor.red, absence: null});
     expect(find.byIcon(Icons.arrow_upward), findsNothing);
     expect(chosenSeizureColors(types()), isNull);
     expect(find.text('Choose a color'), findsOneWidget);
     Finder usedIn(SeizureType t, SeverityColor c) =>
         find.descendant(of: dot(t, c), matching: find.byIcon(Icons.close_rounded));
-    expect(usedIn(absence, SeverityColor.black), findsOneWidget);
+    expect(usedIn(absence, SeverityColor.red), findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsOneWidget);
 
-    await tester.tap(dot(absence, SeverityColor.black)); // used: nothing happens
+    await tester.tap(dot(absence, SeverityColor.red)); // used: nothing happens
     await tester.pump();
-    expect(types(), {tc: SeverityColor.black, absence: null});
+    expect(types(), {tc: SeverityColor.red, absence: null});
 
     await tester.tap(dot(absence, SeverityColor.green));
     await tester.pump();
-    expect(chosenSeizureColors(types()), {tc: SeverityColor.black, absence: SeverityColor.green});
+    expect(chosenSeizureColors(types()), {tc: SeverityColor.red, absence: SeverityColor.green});
     expect(find.text('Choose a color'), findsNothing);
     expect(usedIn(tc, SeverityColor.green), findsOneWidget);
 
-    await tester.tap(dot(tc, SeverityColor.black)); // free it again
+    await tester.tap(dot(tc, SeverityColor.red)); // free it again
     await tester.pump();
     expect(types(), {tc: null, absence: SeverityColor.green});
-    await tester.tap(dot(absence, SeverityColor.black));
+    await tester.tap(dot(absence, SeverityColor.red));
     await tester.pump();
-    expect(types(), {tc: null, absence: SeverityColor.black});
+    expect(types(), {tc: null, absence: SeverityColor.red});
     expect(types().keys, [tc, absence]); // the rows stay in place
+  });
+
+  testWidgets('four colors, most severe first; no black', (tester) async {
+    await pump(tester, {tc: null});
+    expect(SeverityColor.values.map((c) => c.label), ['Red', 'Yellow', 'Blue', 'Green']);
+    for (final c in SeverityColor.values) {
+      expect(dot(tc, c), findsOneWidget);
+    }
+    expect(find.byTooltip('Black'), findsNothing);
+    expect(find.textContaining('red = most severe, green = least severe'), findsOneWidget);
   });
 
   testWidgets('a description per type: follows the text direction, limited like on the server', (tester) async {
     descriptions[absence] = 'شرود لثوانٍ';
-    await pump(tester, {tc: SeverityColor.black, absence: SeverityColor.green});
+    await pump(tester, {tc: SeverityColor.red, absence: SeverityColor.green});
     Finder field(SeizureType t) =>
         find.descendant(of: find.byKey(ValueKey((t, 'description'))), matching: find.byType(TextField));
     TextField widget(SeizureType t) => tester.widget<TextField>(field(t));
@@ -85,11 +95,11 @@ void main() {
     expect(find.text('200 / 200'), findsOneWidget);
   });
 
-  testWidgets('selecting types keeps the colors, new ones have none yet, at most five', (tester) async {
-    final types = await pump(tester, {tc: SeverityColor.red, focal: SeverityColor.green});
+  testWidgets('selecting types keeps the colors, new ones have none yet, at most four', (tester) async {
+    final types = await pump(tester, {tc: SeverityColor.yellow, focal: SeverityColor.green});
     await tester.tap(find.text('Change types'));
     await tester.pumpAndSettle();
-    expect(find.text('2 of 5'), findsOneWidget);
+    expect(find.text('2 of 4'), findsOneWidget);
     Future<void> tick(SeizureType t) async {
       final tile = find.widgetWithText(CheckboxListTile, t.label);
       final list = find.descendant(of: find.byType(AlertDialog), matching: find.byType(Scrollable)).first;
@@ -103,18 +113,16 @@ void main() {
 
     await tick(SeizureType.myoclonicTc);
     await tick(SeizureType.focalImpaired);
-    await tick(SeizureType.absenceToTc);
-    expect(find.text('5 of 5'), findsOneWidget);
-    await tick(SeizureType.focalToBilateralTc); // a sixth: disabled
-    expect(find.text('5 of 5'), findsOneWidget);
+    expect(find.text('4 of 4'), findsOneWidget);
+    await tick(SeizureType.focalToBilateralTc); // a fifth: disabled
+    expect(find.text('4 of 4'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(types(), {
-      tc: SeverityColor.red,
+      tc: SeverityColor.yellow,
       focal: SeverityColor.green,
       SeizureType.myoclonicTc: null,
       SeizureType.focalImpaired: null,
-      SeizureType.absenceToTc: null,
     });
   });
 }

@@ -205,8 +205,8 @@ void main() {
       paint,
       paints
         ..circle(radius: CurrentVsAttacksChart.pieRadius + 1.5, color: Colors.white)
-        ..arc(color: SeverityColor.black.color)
         ..arc(color: SeverityColor.red.color)
+        ..arc(color: SeverityColor.yellow.color)
         ..arc(color: _types.unclassified.color)
         ..line(color: Colors.white)
         ..line(color: Colors.white)

@@ -836,6 +836,15 @@ class AgeGenderTests(CareWorldMixin, APITestCase):
     def patch(self, **data):
         return self.client_for(self.doctor_a).patch(f"/api/cases/{self.case_1.pk}/", data, format="json")
 
+    def test_edit_the_attacks_before_treatment(self):
+        for value in (12, 0, None):
+            response = self.patch(monthly_episode_count=value)
+            self.assertEqual((response.status_code, response.data["monthly_episode_count"]), (200, value))
+        for bad in (-1, "x", 2.5):
+            response = self.patch(monthly_episode_count=bad)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("monthly_episode_count", response.data)
+
     def test_old_app_creates_a_case_without_them(self):
         response = self.create()
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)

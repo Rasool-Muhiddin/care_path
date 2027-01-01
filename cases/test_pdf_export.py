@@ -261,9 +261,14 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
             return found
 
         # Closed case, registered on 5 October, last activity on 4 November
+        self.assertEqual(
+            lines(5, date(2026, 11, 1), date(2026, 11, 30)),
+            ["FIR: Not enough data yet   (before: 5 / month  ·  this month: 1 in 4 days)"],
+        )
+        log_attack(self.case_1, aware(2026, 11, 8, 12))
         self.assertEqual(lines(5, date(2026, 10, 1), date(2026, 11, 30)), [
             "FIR: 77.8% (partial month)   (before: 5 / month  ·  this month: 1 in 27 days = 1.1 per 30 days)",
-            "FIR: −50.0% (partial month)   (before: 5 / month  ·  this month: 1 in 4 days = 7.5 per 30 days)",
+            "FIR: −50.0% (partial month)   (before: 5 / month  ·  this month: 2 in 8 days = 7.5 per 30 days)",
         ])
         self.assertIn("1 (whole month) in 27 days", lines(5, date(2026, 10, 20), date(2026, 10, 31))[0])
         self.assertEqual(lines(None, date(2026, 10, 1), date(2026, 10, 31)),

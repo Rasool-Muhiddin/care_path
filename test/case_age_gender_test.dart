@@ -183,6 +183,33 @@ void main() {
   Finder description(SeizureType t) =>
       find.descendant(of: find.byKey(ValueKey((t, 'description'))), matching: find.byType(TextField));
 
+  testWidgets('Edit Case: attacks per month before treatment, sent only when changed', (tester) async {
+    for (final (stored, typed, sent) in [(null, '12', true), (8, '', true), (8, '8', false)]) {
+      final repository = await _pump(
+          tester, _editOpener(CaseModel.fromJson(_json({'age': 34, 'gender': 'female', 'monthly_episode_count': stored}))));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.ancestor(of: find.text('e.g. 8'), matching: find.byType(TextFormField)),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(field);
+      expect(tester.widget<TextField>(field).controller!.text, stored?.toString() ?? '');
+      await tester.enterText(field, '-1.2x');
+      expect(tester.widget<TextField>(field).controller!.text, '12'); // digits only
+      await tester.enterText(field, typed);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      final body = repository.updated.single;
+      expect(body.containsKey('monthly_episode_count'), sent, reason: '$stored -> $typed');
+      expect(body['monthly_episode_count'], sent ? int.tryParse(typed) : null);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('Edit Case: every seizure type needs a color before saving', (tester) async {
     final repository = await _pump(tester, _editOpener(CaseModel.fromJson(_json({
       'diagnosis_type': 'epilepsy',

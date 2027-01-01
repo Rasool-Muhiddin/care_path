@@ -36,7 +36,7 @@ from devices.models import engineers_of_device
 
 from .attack_types import AttackTypes
 from .export import calendar_months, case_records, report_bounds, weekly_and_monthly_rows
-from .fir import FIR_FORMULA, FIR_NOT_SET, CaseFir, fir_percent
+from .fir import FIR_FORMULA, FIR_NOT_SET, FIR_TOO_EARLY, MIN_DAYS, CaseFir, fir_percent
 from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, clean_free_text
 
 # Shown on every case in the app; mirrors projectManagerName in
@@ -403,16 +403,21 @@ class _Report(FPDF):
         parts = [("FIR: ", "B", _TEXT)]
         if fir is None:
             parts.append(("—", "", _MUTED))
-        elif fir.value is None:
+        elif not fir.before:
             parts.append((f"—   {FIR_NOT_SET}", "", _MUTED))
         else:
-            parts.append((fir_percent(fir.value), "B", _WARNING if fir.value < 0 else _TEXT))
+            if fir.too_early:
+                parts.append((FIR_TOO_EARLY, "", _TEXT))
+            else:
+                parts.append((fir_percent(fir.value), "B", _WARNING if fir.value < 0 else _TEXT))
             figures = f"before: {fir.before} / month  ·  this month{' so far' if fir.so_far else ''}: {fir.attacks}"
             if fir.attacks != shown_attacks:
                 figures += " (whole month)"
             if fir.partial:
-                figures += f" in {fir.days} days = {_number(fir.after, 1)} per 30 days"
-                parts.append((" so far" if fir.so_far else " (partial month)", "", _TEXT))
+                figures += f" in {fir.days} day{'' if fir.days == 1 else 's'}"
+                if not fir.too_early:
+                    figures += f" = {_number(fir.after, 1)} per 30 days"
+                    parts.append((" so far" if fir.so_far else " (partial month)", "", _TEXT))
             parts.append((f"   ({figures})", "", _MUTED))
         for text, style, color in parts:
             self.text_style(9, style, color)
@@ -929,14 +934,17 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last, fir):
                 row.append(f"{severity:.1f}" if severity is not None else "")
             if firs:
                 month = firs[i]
-                row.append(
-                    fir_percent(month.value) + ("*" if month.partial else "") if month and month.value is not None else ""
-                )
+                if month is None or not month.before:
+                    row.append("")
+                elif month.too_early:
+                    row.append(FIR_TOO_EARLY)
+                else:
+                    row.append(fir_percent(month.value) + ("*" if month.partial else ""))
             body.append(row)
         pdf.grid(headers, body, widths, header_styles=type_styles, **({"size": 7, "side_padding": 0.6} if shown else {}))
 
     pdf.subsection("Per month", (
-        f"Frequency Improvement Rate: {FIR_FORMULA}  ·  * partial month: attacks ÷ days covered × 30" if fir.before else f"FIR: {FIR_NOT_SET}"
+        f"Frequency Improvement Rate: {FIR_FORMULA}  ·  * partial month: attacks ÷ days covered × 30, from {MIN_DAYS} days on" if fir.before else f"FIR: {FIR_NOT_SET}"
     ))
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"), [fir.month(row[0]) for row in monthly])
     _yearly_curve(pdf, [(row[0], row[4 + len(shown)]) for row in monthly], attacks, types, first, last)

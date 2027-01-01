@@ -346,7 +346,10 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
             self.assertNotIn("FIR %", [c.value for c in rows[1]])  # the weekly table
             return rows[top + 2][column], rows[top + 3][column], rows[top + 4][0].value
 
-        # October from the 5th: 1 attack in 27 days; November until the last activity, the 4th: 1 in 4 days
+        # November until the last activity, the 4th: too early
+        self.assertEqual(monthly(5)[1].value, "Not enough data yet")
+        # October from the 5th: 1 attack in 27 days; November until the 8th: 2 in 8 days
+        log_attack(self.case_1, aware(2026, 11, 8, 12))
         october, november, note = monthly(5)
         self.assertEqual((october.value, october.number_format), (77.8, '0.0"*"'))
         self.assertEqual((november.value, november.font.color.rgb[-6:]), (-50, "C2410C"))

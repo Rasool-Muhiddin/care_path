@@ -48,6 +48,9 @@ class MonthFir {
     );
   }
 
+  /// With fewer days of the month, one attack would decide the rate
+  static const int minDays = 7;
+
   final int? before;
   final int attacks;
 
@@ -60,11 +63,13 @@ class MonthFir {
 
   double get after => partial ? attacks / days * 30 : attacks.toDouble();
 
+  bool get tooEarly => (before ?? 0) > 0 && days < minDays;
+
   /// In percent with one decimal (5 rounded away from zero); null when
-  /// [before] is missing or 0.
+  /// [before] is missing or 0, and when [tooEarly].
   double? get value {
     final b = before;
-    if (b == null || b <= 0) return null;
+    if (b == null || b <= 0 || tooEarly) return null;
     return ((b - after) / b * 100 * 10).round() / 10;
   }
 

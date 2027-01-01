@@ -47,11 +47,12 @@ class CaseFirTests(CareWorldMixin, APITestCase):
             case=self.case_1, occurred_at=timezone.now() - timedelta(days=60), duration_seconds=60, severity=5,
             took_medication=False,
         )
+        month = (today - timedelta(days=20)).replace(day=1)  # at least 20 days covered, whatever today is
         fir = CaseFir(self.case_1)
         self.assertEqual((fir.first, fir.last), (today - timedelta(days=70), today))
-        self.assertEqual(fir.month(today.replace(day=1)).value, 100)
+        self.assertEqual(fir.month(month).value, 100)
         # Closed: no improvement is claimed for the time after its last activity
         self.case_1.status = "closed"
         closed = CaseFir(self.case_1)
         self.assertEqual(closed.last, today - timedelta(days=60))
-        self.assertIsNone(closed.month(today.replace(day=1)))
+        self.assertIsNone(closed.month(month))

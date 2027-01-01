@@ -32,7 +32,9 @@ class _FirPanelState extends State<FirPanel> {
     final note = fir == null
         ? 'This month is outside the treatment period'
         : value == null
-            ? FirPanel.notSet
+            ? (fir.tooEarly
+                ? 'Not enough data yet (shown from ${MonthFir.minDays} days of the month)'
+                : FirPanel.notSet)
             : '(before − this month) ÷ before. Tap for details';
 
     return Material(

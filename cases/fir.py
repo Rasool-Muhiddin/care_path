@@ -6,7 +6,8 @@ F_before: attacks per month before treatment (Case.monthly_episode_count).
 F_after: attacks logged in the month, all types together. Where the case covers
 only a part of the month (the current one so far, the one it was registered in,
 or the one a closed case ended in) they are normalized to 30 days. Negative =
-more attacks than before. None when F_before is missing or 0.
+more attacks than before. None when F_before is missing or 0, and while the case
+covers fewer than MIN_DAYS of the month: one attack would decide the rate.
 
 The app has the same rules in lib/core/attacks/fir.dart; both are tested
 against cases/testdata/fir.json.
@@ -24,6 +25,8 @@ from .models import CaseStatus
 FIR_TITLE = "Frequency Improvement Rate (FIR)"
 FIR_FORMULA = "FIR = (before − this month) ÷ before × 100"
 FIR_NOT_SET = "Before-treatment attack count not set"
+FIR_TOO_EARLY = "Not enough data yet"
+MIN_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -39,9 +42,13 @@ class MonthFir:
         return self.attacks / self.days * 30 if self.partial else self.attacks
 
     @property
+    def too_early(self) -> bool:
+        return bool(self.before) and self.days < MIN_DAYS
+
+    @property
     def value(self) -> float | None:
         """In percent, rounded to one decimal (5 away from zero, as in the app)"""
-        if not self.before:
+        if not self.before or self.too_early:
             return None
         percent = (self.before - self.after) / self.before * 100
         return math.copysign(math.floor(abs(percent) * 10 + 0.5), percent) / 10 + 0.0  # + 0.0: never "-0.0"

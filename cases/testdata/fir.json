@@ -15,6 +15,9 @@
     {"name": "zero before treatment", "before": 0, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 1]], "expected": {"attacks": 1, "days": 31, "partial": false, "so_far": false, "after": 1, "value": null}},
     {"name": "rounding", "before": 16, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 7]], "expected": {"attacks": 7, "days": 31, "partial": false, "so_far": false, "after": 7, "value": 56.3}},
     {"name": "rounding, negative", "before": 16, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 25]], "expected": {"attacks": 25, "days": 31, "partial": false, "so_far": false, "after": 25, "value": -56.3}},
+    {"name": "six days of the month: too early", "before": 10, "first": "2026-09-15", "last": "2026-12-06", "ongoing": true, "month": "2026-12-01", "attacks": [["2026-12-02", 1]], "expected": {"attacks": 1, "days": 6, "partial": true, "so_far": true, "after": 5, "value": null}},
+    {"name": "seven days of the month", "before": 10, "first": "2026-09-15", "last": "2026-12-07", "ongoing": true, "month": "2026-12-01", "attacks": [["2026-12-02", 7]], "expected": {"attacks": 7, "days": 7, "partial": true, "so_far": true, "after": 30, "value": -200}},
+    {"name": "registered in the last days of a month", "before": 10, "first": "2026-11-26", "last": "2026-12-20", "ongoing": true, "month": "2026-11-01", "attacks": [], "expected": {"attacks": 0, "days": 5, "partial": true, "so_far": false, "after": 0, "value": null}},
     {"name": "one decimal", "before": 3, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 1]], "expected": {"attacks": 1, "days": 31, "partial": false, "so_far": false, "after": 1, "value": 66.7}}
   ]
 }

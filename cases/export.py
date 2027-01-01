@@ -25,7 +25,7 @@ from openpyxl.utils import get_column_letter
 from devices.models import engineers_of_device
 
 from .attack_types import AttackTypes, SeverityColor
-from .fir import FIR_FORMULA, FIR_NOT_SET, CaseFir
+from .fir import FIR_FORMULA, FIR_NOT_SET, FIR_TOO_EARLY, MIN_DAYS, CaseFir
 from .models import CaseStatus, CaseVisit, DiagnosisType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
@@ -570,7 +570,7 @@ def _show_labels(chart):
 def _fir_column(ws, case, header_row, column, month_starts):
     """FIR of each month below [header_row], and under the table what it means."""
     _header_row(ws, header_row, ["FIR %"], start=column)
-    ws.column_dimensions[get_column_letter(column)].width = 12
+    ws.column_dimensions[get_column_letter(column)].width = 20
     fir = CaseFir(case)
     row = header_row
     for row, start in enumerate(month_starts, start=header_row + 1):
@@ -579,7 +579,7 @@ def _fir_column(ws, case, header_row, column, month_starts):
         if month is None:
             continue
         if month.value is None:
-            cell.value = "—"
+            cell.value = FIR_TOO_EARLY if month.too_early else "—"
             cell.alignment = Alignment(horizontal="right")
             continue
         cell.number_format = '0.0"*"' if month.partial else ONE_DECIMAL_FMT
@@ -587,7 +587,7 @@ def _fir_column(ws, case, header_row, column, month_starts):
             cell.font = _WARNING_FONT
     note = (
         f"{FIR_FORMULA} (before treatment: {fir.before} attacks / month). Negative: more attacks than before. "
-        "* Partial month: attacks ÷ days covered × 30." if fir.before else f"FIR %: {FIR_NOT_SET}"
+        f"* Partial month: attacks ÷ days covered × 30, from {MIN_DAYS} days on." if fir.before else f"FIR %: {FIR_NOT_SET}"
     )
     ws.cell(row=row + 1, column=1, value=note).font = Font(italic=True, color="6B7280")
 

@@ -63,6 +63,13 @@ void main() {
     expect(find.text('This month so far: 4 in 10 days = 12 per 30 days'), findsOneWidget);
   });
 
+  testWidgets('no percentage before 7 days of the month', (tester) async {
+    await show(tester, const MonthFir(before: 10, attacks: 1, days: 6, partial: true, soFar: true));
+    expect(find.text('—'), findsOneWidget);
+    expect(find.textContaining('Not enough data yet'), findsOneWidget);
+    expect(find.textContaining('%'), findsNothing);
+  });
+
   testWidgets('without a count before treatment, and outside the treatment', (tester) async {
     for (final before in [null, 0]) {
       await show(tester, MonthFir(before: before, attacks: 1, days: 31, partial: false, soFar: false));

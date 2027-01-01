@@ -280,6 +280,9 @@ class CaseUpdatePayload {
   final int? age;
   final Gender? gender;
 
+  /// Before treatment. null = not sent (unchanged); (null,) = emptied
+  final (int?,)? monthlyEpisodeCount;
+
   /// null = not sent (the case isn't epilepsy)
   final Map<SeizureType, SeverityColor>? seizureColors;
 
@@ -293,6 +296,7 @@ class CaseUpdatePayload {
     this.totalSessionsPlanned,
     this.age,
     this.gender,
+    this.monthlyEpisodeCount,
     this.seizureColors,
     this.seizureDescriptions = const {},
   });
@@ -304,6 +308,7 @@ class CaseUpdatePayload {
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
         if (age != null) 'age': age,
         if (gender != null) 'gender': gender!.apiValue,
+        if (monthlyEpisodeCount != null) 'monthly_episode_count': monthlyEpisodeCount!.$1,
         if (seizureColors != null)
           'seizure_type_colors': seizureColorsToJson(seizureColors!, seizureDescriptions),
       };

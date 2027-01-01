@@ -236,11 +236,11 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual([c.value for c in ws[1]][:4],
                          ["Date & time", "Seizure type", "Color", "Approximate time"])
         self.assertEqual(self.column(ws, "Seizure type"), [
-            "Focal with impaired consciousness", "Unclassified", "Generalized tonic clonic seizure", "Removed type",
+            "Focal with impaired consciousness", "Type not set", "Generalized tonic clonic seizure", "Type not set",
         ])
-        self.assertEqual(self.column(ws, "Color"), ["Green", "Grey", "Red", "Grey"])
+        self.assertEqual(self.column(ws, "Color"), ["Green", "White", "Red", "White"])
         self.assertEqual([ws[f"C{r}"].fill.fgColor.rgb[-6:] for r in (2, 3, 4, 5)],
-                         ["22C55E", "8B95A5", "D32F2F", "8B95A5"])
+                         ["22C55E", "FFFFFF", "D32F2F", "FFFFFF"])
         self.assertEqual((ws["E2"].number_format, ws["F2"].number_format, ws["I2"].number_format),
                          ("0.00", "[h]:mm:ss", "yyyy-mm-dd hh:mm"))
 
@@ -305,10 +305,10 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         for hh, code in ((8, "typical_absence"), (9, "typical_absence"), (10, "generalized_tc"), (11, None)):
             log_attack(self.case_1, aware(2026, 10, 12, hh), code)
         wb = self.workbook("?from=2026-10-01&to=2026-11-30")
-        names = ["Generalized tonic clonic seizure", "Typical absence seizure", "Unclassified"]
+        names = ["Generalized tonic clonic seizure", "Typical absence seizure", "Type not set"]
         ws = wb["Daily Summary"]
         self.assertEqual([c.value for c in ws[1]][3:], ["Number of attacks", *names])
-        self.assertEqual([c.fill.fgColor.rgb[-6:] for c in ws[1]][4:], ["D32F2F", "FDD835", "8B95A5"])
+        self.assertEqual([c.fill.fgColor.rgb[-6:] for c in ws[1]][4:], ["D32F2F", "FDD835", "FFFFFF"])
         self.assertIn(("2026-10-12", "Yes", 1000, 4, 1, 2, 1), self.daily_rows())
         ws = wb["Comparison"]
         self.assertEqual([c.value for c in ws[2]][3:8], ["Attacks", *names, "Avg current (µA)"])
@@ -322,7 +322,7 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         bars = ws._charts[0]
         self.assertEqual((bars.grouping, bars.overlap), ("stacked", 100))
         fills = [s.graphicalProperties.solidFill.srgbClr for s in bars.series]
-        self.assertEqual(fills[1:], ["D32F2F", "FDD835", "8B95A5"])
+        self.assertEqual(fills[1:], ["D32F2F", "FDD835", "FFFFFF"])
         self.assertEqual(len(set(fills)), 4)
         first = column_index_from_string(columns[0][0])
         data = list(ws.iter_rows(min_row=2, min_col=first - 1, max_col=first + 3, values_only=True))
@@ -332,6 +332,30 @@ class CaseExportContentTests(ExportFixtureMixin, APITestCase):
         ])
         self.assertEqual([r[0] for r in data[1:7]], ["2026-10"] * 3 + ["2026-11"] * 3)  # text, not dates
         self.assertFalse(bars.x_axis.delete or bars.y_axis.delete)
+
+    def test_fir_column(self):
+        def monthly(before, query="?from=2026-10-01&to=2026-11-30"):
+            Case.objects.filter(pk=self.case_1.pk).update(
+                monthly_episode_count=before, created_at=aware(2026, 10, 5), status="closed",
+            )
+            ws = self.workbook(query)["Comparison"]
+            rows = list(ws.iter_rows())
+            top = next(i for i, r in enumerate(rows) if r[0].value == "Monthly")
+            column = next(c for c, cell in enumerate(rows[top + 1]) if cell.value == "FIR %")
+            self.assertEqual(rows[top + 1][column - 1].value, "Avg severity (1–10)")
+            self.assertNotIn("FIR %", [c.value for c in rows[1]])  # the weekly table
+            return rows[top + 2][column], rows[top + 3][column], rows[top + 4][0].value
+
+        # October from the 5th: 1 attack in 27 days; November until the last activity, the 4th: 1 in 4 days
+        october, november, note = monthly(5)
+        self.assertEqual((october.value, october.number_format), (77.8, '0.0"*"'))
+        self.assertEqual((november.value, november.font.color.rgb[-6:]), (-50, "C2410C"))
+        self.assertIn("before treatment: 5 attacks / month", note)
+        # The FIR is that of the whole month in a report of some days too
+        self.assertEqual(monthly(5, "?from=2026-10-20&to=2026-11-30")[0].value, 77.8)
+        for missing in (None, 0):
+            october, _, note = monthly(missing)
+            self.assertEqual((october.value, note), ("—", "FIR %: Before-treatment attack count not set"))
 
     def test_comparison_tables_and_charts(self):
         ws = self.workbook("?from=2026-10-01&to=2026-11-30")["Comparison"]

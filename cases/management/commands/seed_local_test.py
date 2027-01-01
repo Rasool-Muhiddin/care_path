@@ -72,18 +72,16 @@ SEVERE, IMPAIRED, PRESERVED, MYOCLONIC = SEIZURE_TYPES = (
     SeizureType.FOCAL_PRESERVED,
     SeizureType.GENERALIZED_MYOCLONIC,
 )
-NOT_IN_CASE = SeizureType.TYPICAL_ABSENCE  # as if the doctor removed it later
 
 # days ago, "hh:mm", approximate time, seconds, took medication,
-# logged after (days), seizure type (None = logged before the types).
-# 6 days ago has an attack of each type and one without a type, 13 days ago
+# logged after (days), seizure type. 6 days ago has an attack of each type, 13 days ago
 # three types, and 9 and 4 days ago have attacks but no session.
 ATTACKS = (
-    (33, "08:15", False, 150, True, 0, None),
-    (31, "21:40", False, 120, False, 0, None),
-    (28, "13:00", True, 95, True, 3, None),
-    (25, "07:30", False, 140, False, 0, None),
-    (21, "18:00", True, 110, True, 5, NOT_IN_CASE),
+    (33, "08:15", False, 150, True, 0, SEVERE),
+    (31, "21:40", False, 120, False, 0, IMPAIRED),
+    (28, "13:00", True, 95, True, 3, PRESERVED),
+    (25, "07:30", False, 140, False, 0, IMPAIRED),
+    (21, "18:00", True, 110, True, 5, IMPAIRED),
     (18, "10:20", False, 125, False, 0, IMPAIRED),
     (13, "09:45", False, 130, True, 0, SEVERE),
     (13, "12:10", False, 40, False, 0, PRESERVED),
@@ -96,7 +94,7 @@ ATTACKS = (
     (6, "15:00", False, 90, False, 0, IMPAIRED),
     (6, "16:40", False, 5, False, 0, MYOCLONIC),
     (6, "19:05", False, 45, False, 0, PRESERVED),
-    (6, "21:10", False, 30, False, 0, None),
+    (6, "21:10", False, 30, False, 0, PRESERVED),
     (4, "10:30", False, 85, True, 0, IMPAIRED),
     (4, "20:00", False, 50, False, 0, PRESERVED),
     (2, "14:20", False, 60, False, 0, PRESERVED),
@@ -109,7 +107,7 @@ SMALL_REGISTERED_DAYS_AGO = 14
 SMALL_SKIPPED_DAYS = {0, 6, 10}
 # days ago, "hh:mm", seconds, took medication, seizure type
 THREE_TYPES_ATTACKS = (
-    (12, "09:20", 80, False, None),
+    (12, "09:20", 80, False, SeizureType.FOCAL_IMPAIRED),
     (9, "18:30", 120, True, SeizureType.GENERALIZED_TC),
     (7, "11:05", 20, False, SeizureType.TYPICAL_ABSENCE),
     (5, "16:45", 75, False, SeizureType.FOCAL_IMPAIRED),

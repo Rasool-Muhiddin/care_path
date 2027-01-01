@@ -16,6 +16,7 @@ from treatments.models import TreatmentSession
 
 from . import pdf_export
 from .attack_types import AttackTypes
+from .fir import CaseFir
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit, SeizureType
 from .pdf_export import (
     attack_legend, axis_ticks, build_case_pdf_bytes, curve_legend_height, directed, is_longer_than_a_month, is_rtl,
@@ -130,8 +131,8 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(details["Current: min / max"], "1.5 µA / 12345.67 µA")
         monthly_headers, monthly = grids[0]
         self.assertEqual(monthly_headers[1:4], ["Sessions", "Attacks", "Avg current (µA)"])  # migraine: no types
-        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, "4449.06", "1.5", "12345.67", "3 h", "7.0"])
-        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, "—", "—", "—", "1 h", "4.0"])
+        self.assertEqual(monthly[0], ["Oct 2026", 3, 1, "4449.06", "1.5", "12345.67", "3 h", "7.0", "87.5%"])
+        self.assertEqual(monthly[1], ["Nov 2026", 1, 1, "—", "—", "—", "1 h", "4.0", "87.5%"])
         self.assertEqual(grids[1][1][0][0], "2026-09-26 – 10-02")
 
     def test_attacks_by_seizure_type(self):
@@ -142,12 +143,12 @@ class CasePdfContentTests(ExportFixtureMixin, APITestCase):
             _, grids = self.report(self.case_1, *self.range())
         _, types, counts, total = type_list.call_args.args
         self.assertEqual([t.label for t in types], [
-            "Generalized tonic clonic seizure", "Typical absence seizure", "Unclassified", "Removed type",
+            "Generalized tonic clonic seizure", "Typical absence seizure", "Type not set",
         ])
-        self.assertEqual((counts, total), ([1, 2, 2, 1], 6))
+        self.assertEqual((counts, total), ([1, 2, 3], 6))
         headers, monthly = grids[0]
-        self.assertEqual(headers[2:7], ["Attacks", "Red", "Yellow", "Unclassified", "Removed type"])
-        self.assertEqual(monthly[0][:7], ["Oct 2026", 3, 5, 1, 2, 1, 1])
+        self.assertEqual(headers[2:6], ["Attacks", "Red", "Yellow", "Type not set"])
+        self.assertEqual(monthly[0][:6], ["Oct 2026", 3, 5, 1, 2, 2])
         self.report(self.case_1, *self.range())  # and with the real list
 
     def test_sessions_logged_late(self):
@@ -234,10 +235,39 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         self.assertEqual(len(cells), 31 + 30)
         self.assertEqual(cells[date(2026, 10, 4)], ([], [], False))
         self.assertEqual(cells[date(2026, 10, 5)], ([Decimal("1.50")], [], True))
-        self.assertEqual(cells[date(2026, 10, 6)], ([], [("Grey", 1)], True))
-        self.assertEqual(cells[date(2026, 10, 7)], ([], [("Red", 1), ("Yellow", 2), ("Grey", 2)], True))
+        self.assertEqual(cells[date(2026, 10, 6)], ([], [("White", 1)], True))
+        self.assertEqual(cells[date(2026, 10, 7)], ([], [("Red", 1), ("Yellow", 2), ("White", 2)], True))
         self.assertEqual(cells[date(2026, 11, 3)], ([None], [], True))
         self.assertEqual(cells[date(2026, 11, 11)], ([], [], False))
+
+    def test_fir_under_every_month(self):
+        def lines(before, *dates):
+            Case.objects.filter(pk=self.case_1.pk).update(
+                monthly_episode_count=before, created_at=aware(2026, 10, 5), status="closed",
+            )
+            self.case_1.refresh_from_db()
+            found, current = [], None
+
+            def spy_cell(pdf, width, height=None, text="", *args, **kwargs):
+                if height == pdf_export._FIR_HEIGHT and text:
+                    if text == "FIR: ":
+                        found.append("")
+                    found[-1] += text
+                return real(pdf, width, height, text, *args, **kwargs)
+
+            real = pdf_export._Report.cell
+            with mock.patch.object(pdf_export._Report, "cell", spy_cell):
+                build_case_pdf_bytes(self.case_1, *dates)
+            return found
+
+        # Closed case, registered on 5 October, last activity on 4 November
+        self.assertEqual(lines(5, date(2026, 10, 1), date(2026, 11, 30)), [
+            "FIR: 77.8% (partial month)   (before: 5 / month  ·  this month: 1 in 27 days = 1.1 per 30 days)",
+            "FIR: −50.0% (partial month)   (before: 5 / month  ·  this month: 1 in 4 days = 7.5 per 30 days)",
+        ])
+        self.assertIn("1 (whole month) in 27 days", lines(5, date(2026, 10, 20), date(2026, 10, 31))[0])
+        self.assertEqual(lines(None, date(2026, 10, 1), date(2026, 10, 31)),
+                         ["FIR: —   Before-treatment attack count not set"])
 
     def test_two_short_months_share_the_first_page(self):
         months, _ = self.calendar(self.case_1, date(2026, 11, 5), date(2026, 12, 10))
@@ -251,8 +281,8 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
                 took_medication=False,
             )
         _, cells = self.calendar(self.case_1, date(2026, 10, 1), date(2026, 11, 30))
-        self.assertEqual(cells[date(2026, 10, 31)][1], [("Grey", 1)])
-        self.assertEqual(cells[date(2026, 11, 1)][1], [("Grey", 1)])
+        self.assertEqual(cells[date(2026, 10, 31)][1], [("Red", 1)])
+        self.assertEqual(cells[date(2026, 11, 1)][1], [("Red", 1)])
 
     def test_weeks_start_on_saturday(self):
         self.assertEqual(leading_blanks(date(2026, 8, 1)), 0)  # a Saturday
@@ -261,7 +291,7 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
 
     def test_two_months_always_fit_on_a_page(self):
         starts = [date(2020 + i // 12, i % 12 + 1, 1) for i in range(12 * 28)]
-        make_epilepsy(self.case_1, "generalized_tc")  # a taller legend than for migraine
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")  # a taller legend than for migraine
         legend = attack_legend(AttackTypes(self.case_1), [])
         tallest = max(month_height(a, legend) + month_height(b, legend) for a, b in zip(starts, starts[1:]))
         # After the first page: 23 mm of page header
@@ -284,7 +314,7 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
         before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
         pdf_export._calendar_section(
             pdf, list(self.case_1.sessions.all()), list(self.case_1.attack_events.all()),
-            AttackTypes(self.case_1), date(2026, 10, 5), date(2026, 11, 10),
+            AttackTypes(self.case_1), date(2026, 10, 5), date(2026, 11, 10), CaseFir(self.case_1),
         )
         self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
 
@@ -425,7 +455,7 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
         self.sessions((date(2026, 10, 20), None))
         (values, *_), *months = self.curves(date(2026, 10, 1), date(2026, 12, 31))  # attacks only
         self.assertEqual((values, len(months)), ([None] * 3, 3))
-        self.assertEqual(self.counts[0], [[("Grey", 1)], [("Grey", 1)], []])
+        self.assertEqual(self.counts[0], [[("Red", 1)], [("Red", 1)], []])
         self.case_1.attack_events.all().delete()
         curves = self.curves(date(2026, 10, 1), date(2026, 12, 31))
         self.assertEqual([values for values, *_ in curves], [[None] * 10] * 3)  # the months only, all empty
@@ -441,20 +471,12 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
         ticks = axis_ticks(999, 1001)
         self.assertGreater(ticks[-1] - ticks[0], 50)
 
-    def test_values_only_where_they_fit(self):
-        pdf = pdf_export._Report("t", "g")
-        pdf.add_page()
-        before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
-        for values, shown in ((["12.5", "13"], 2), ([99999999.99] * 12, 0)):
-            values = [float(v) for v in values]
-            with mock.patch.object(pdf, "fitted_text", wraps=pdf.fitted_text) as text:
-                pdf.current_curve(
-                    values, ["Oct 2026"] * len(values), "caption", 58, [[] for _ in values],
-                    attack_legend(AttackTypes(self.case_1), []),
-                )
-            written = [c.args[4] for c in text.call_args_list]
-            self.assertEqual(sum(written.count(pdf_export._number(v)) for v in set(values)), shown)
-        self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
+    def test_no_values_at_the_points(self):
+        """The axis shows the current; only numbers of attacks are at the points."""
+        red = AttackTypes(self.case_1).other
+        _, texts, _ = self.draw([1012.5, 1013.5, 1017.0], [[], [(red, 3)], []])
+        on_plot = [t for t, _, _ in texts if t and "µA" not in t]
+        self.assertEqual(on_plot, ["3"])
 
     def test_attacks_by_type_at_the_points(self):
         make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
@@ -468,22 +490,22 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
             log_attack(self.case_1, aware(2026, 10, day, hour, 30), code)
         log_attack(self.case_1, aware(2026, 11, 1, 0, 10), "typical_absence")
         yearly, october, november = self.curves(date(2026, 10, 1), date(2026, 11, 30))
-        self.assertEqual(self.counts[0], [[("Red", 2), ("Yellow", 2), ("Grey", 2)], [("Yellow", 1)]])
+        self.assertEqual(self.counts[0], [[("Red", 2), ("Yellow", 2), ("White", 2)], [("Yellow", 1)]])
         self.assertEqual(self.counts[1], [
-            [("Red", 1), ("Yellow", 2)], [("Grey", 2)], *[[]] * 7, [("Red", 1)],
+            [("Red", 1), ("Yellow", 2)], [("White", 2)], *[[]] * 7, [("Red", 1)],
         ])
         self.assertEqual(october[0][:2], [100, None])
         self.assertEqual(self.counts[2], [[("Yellow", 1)], *[[]] * 9])
         self.assertEqual(self.legends, [[
             ("Red", "Generalized tonic clonic seizure"), ("Yellow", "Typical absence seizure"),
-            ("Grey", "Unclassified / removed type"),
+            ("White", "Type not set"),
         ]] * 3)
 
     def test_migraine_attacks_have_one_color(self):
         self.sessions((date(2026, 10, 6), "100"))
         self.curves(date(2026, 10, 1), date(2026, 10, 31))
-        self.assertEqual(self.counts[0], [[], [("Grey", 1)], *[[]] * 8])
-        self.assertEqual(self.legends[0], [("Grey", "Attacks")])
+        self.assertEqual(self.counts[0], [[], [("Red", 1)], *[[]] * 8])
+        self.assertEqual(self.legends[0], [("Red", "Attacks")])
 
     def draw(self, values, counts, height=pdf_export._YEAR_CURVE_HEIGHT):
         """One curve: (markers [(x, y, by_type)], texts [(text, style, box)],
@@ -522,7 +544,7 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
     def test_numbers_never_overlap(self):
         make_epilepsy(self.case_1, "generalized_tc", "typical_absence", "focal_impaired", "myoclonic_tc")
         types = AttackTypes(self.case_1)
-        everything = [*types.assigned, types.unclassified]
+        everything = [*types.assigned, types.other]
         rng = random.Random(1)
         cases = [([1.0, 12345.67] * 6, 60), ([12345.67, 1.0] * 5, pdf_export._MONTH_CURVE_HEIGHT)]
         for points, height in ((12, 60), (10, pdf_export._MONTH_CURVE_HEIGHT)) * 6:
@@ -533,12 +555,10 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
             centers = [m[:2] for m in markers]
             numbers = [(t, box) for t, style, box in texts if style == "B"]
             self.assertEqual([t for t, _ in numbers], [str(sum(n for _, n in c)) for c in counts])
-            shown = {pdf_export._number(v) for v in values}
             boxes = [box for _, box in numbers]
             for i, box in enumerate(boxes):
                 for line in zip(centers, centers[1:]):
                     self.assertFalse(line_crosses(*line, box, margin=0), (values, i))
-            boxes += [box for t, style, box in texts if t in shown and style != "B"]
             for i, a in enumerate(boxes):
                 self.assertLessEqual(a[3], bottom)
                 for b in boxes[i + 1:]:

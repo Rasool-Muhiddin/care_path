@@ -89,6 +89,7 @@ BLACK_REMOVED = (
     "Update the app, or choose another color."
 )
 NOT_EPILEPSY = "Seizure types can only be set for epilepsy cases."
+SEIZURE_TYPE_REQUIRED = "Select at least one seizure type (required for epilepsy cases)."
 DESCRIPTION_TOO_LONG = f"A description for the patient can have at most {MAX_PATIENT_DESCRIPTION} characters."
 
 
@@ -159,6 +160,23 @@ def seizure_type_colors_error(value, diagnosis_type) -> str | None:
     return None
 
 
+def removed_types_error(case_id, value) -> str | None:
+    """Why the seizure types [value] cannot be saved for an epilepsy case:
+    attacks with a type keep it, so the type has to stay on the case."""
+    if case_id is None:
+        return None
+    stored = Case.objects.filter(pk=case_id).values("diagnosis_type", "seizure_type_colors").first()
+    removed = {*AttackEvent.objects.filter(case_id=case_id, seizure_type__isnull=False).order_by()
+               .values_list("seizure_type", flat=True)} - {item["code"] for item in value}
+    if stored and stored["diagnosis_type"] == DiagnosisType.EPILEPSY:
+        # A type that is already missing does not block other changes
+        removed &= {item["code"] for item in stored["seizure_type_colors"] or []}
+    if not removed:
+        return None
+    names = ", ".join(f"\"{label}\"" for code, label in SeizureType.choices if code in removed)
+    return f"{names} already has recorded attacks, so it cannot be removed. Change its color instead."
+
+
 class CaseStatus(models.TextChoices):
     # العلاج يبدأ لحظة إنشاء الحالة؛ لا توجد مرحلة قبله.
     IN_TREATMENT = "in_treatment", "In Treatment"
@@ -219,8 +237,8 @@ class Case(models.Model):
     # Epilepsy only: [{"code": SeizureType, "color": "red",
     # "patient_description": "..."}, ...], the color the doctor gave each type
     # (cases/attack_types.py), most severe color first, and what the patient
-    # reads next to that color (no key = no description). Optional (the doctor
-    # may not know yet); always [] for migraine.
+    # reads next to that color (no key = no description). At least one for
+    # epilepsy (required by clean() and the API); always [] for migraine.
     # db_default: the previous code can still insert cases after the migration.
     seizure_type_colors = models.JSONField(
         "seizure types and colors",
@@ -301,6 +319,11 @@ class Case(models.Model):
         if self.seizure_type_colors in (None, ""):
             self.seizure_type_colors = []
         types_error = seizure_type_colors_error(self.seizure_type_colors, self.diagnosis_type)
+        if not types_error and self.diagnosis_type == DiagnosisType.EPILEPSY:
+            types_error = (
+                removed_types_error(self.pk, self.seizure_type_colors) if self.seizure_type_colors
+                else SEIZURE_TYPE_REQUIRED
+            )
         if types_error:
             errors["seizure_type_colors"] = types_error
 
@@ -374,9 +397,8 @@ class AttackEvent(models.Model):
     - severity: 1–10 للشقيقة فقط (إلزامي)، وفارغ دائماً للصرع.
     - التسجيل المتأخر يُحسب من الفرق بين created_at و occurred_at.
     - seizure_type: epilepsy only, the type whose color the patient picked.
-      NULL = unclassified (older attacks and app versions, or a case without
-      types). Name, rank and color come from the case's current types
-      (cases/attack_types.py).
+      Required when the case has types; NULL for migraine. Name, rank and
+      color come from the case's current types (cases/attack_types.py).
     - is_milder, milder_note: history only. Answers given in app versions
       0.1.14 and 0.1.15; nothing writes or uses them any more.
     """
@@ -433,7 +455,10 @@ class AttackEvent(models.Model):
                 errors["duration_seconds"] = f"Duration must be between 1 and {max_duration} seconds."
         # A type that was chosen earlier and later removed from the case stays valid
         self.seizure_type = self.seizure_type or None
-        if self.seizure_type and self.seizure_type not in case_type_codes(self.case):
+        codes = case_type_codes(self.case)
+        if codes and not self.seizure_type:
+            errors["seizure_type"] = "Choose the seizure type of this attack."
+        if self.seizure_type and self.seizure_type not in codes:
             stored = AttackEvent.objects.filter(pk=self.pk, seizure_type=self.seizure_type)
             if self.pk is None or not stored.exists():
                 errors["seizure_type"] = "Choose one of the seizure types of this case (epilepsy cases only)."

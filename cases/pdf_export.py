@@ -36,6 +36,7 @@ from devices.models import engineers_of_device
 
 from .attack_types import AttackTypes
 from .export import calendar_months, case_records, report_bounds, weekly_and_monthly_rows
+from .fir import FIR_FORMULA, FIR_NOT_SET, CaseFir, fir_percent
 from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, clean_free_text
 
 # Shown on every case in the app; mirrors projectManagerName in
@@ -52,6 +53,7 @@ _FONT = "Plex"
 _NAVY = (31, 58, 95)
 _TEXT = (33, 37, 41)
 _MUTED = (110, 117, 125)
+_WARNING = (194, 65, 12)  # a negative FIR
 _BORDER = (205, 210, 216)
 _HEADER_FILL = (233, 238, 244)
 _LABEL_FILL = (246, 248, 250)
@@ -77,8 +79,9 @@ _GRID = (172, 180, 188)  # darker than _BORDER: visible between two session days
 _WEEKDAYS = ("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
 _MONTH_TITLE_HEIGHT = 7
 _WEEKDAY_HEIGHT = 5
-_DAY_HEIGHT = 12.2
+_DAY_HEIGHT = 11.8
 _TOTALS_HEIGHT = 6
+_FIR_HEIGHT = 4.5
 _MONTH_GAP = 5
 _LEGEND_LINE = 5
 
@@ -86,7 +89,7 @@ _LEGEND_LINE = 5
 # one dark color. A period with attacks has a larger marker in the colors of
 # their types; the number above it is what a grayscale print relies on.
 # The heights are without the legend of the markers.
-_MONTH_CURVE_HEIGHT = 32.6
+_MONTH_CURVE_HEIGHT = 30
 _YEAR_CURVE_HEIGHT = 60
 _YEAR_CURVE_MONTHS = 12
 _CURVE_CAPTION = 5
@@ -97,7 +100,6 @@ _CURVE_LEGEND_LINE = 3.8
 _POINT_RADIUS = 1.15
 _ATTACKS_RADIUS = 2
 _ATTACKS_NUMBER = (8, 2.8)  # font size in pt, height in mm
-_VALUE_HEIGHT = 2.6
 _CURVE_LEGEND_TEXT = "Circle colors = attack types in this period; number = total attacks"
 _CURVE_LEGEND_TEXT_ONE_COLOR = "Circle = attacks in this period; number = total attacks"
 _CURVE_LEGEND_TEXT_AXIS = "; circle on the axis = no current recorded"
@@ -392,11 +394,37 @@ class _Report(FPDF):
         if len(sessions) > 1:  # older data; the app flags it the same way
             self.fitted_text(x + width - 6, y + 4.6, 5, 4.4, f"×{len(sessions)}", 7, "B")
         if sessions:  # the latest session of the day
-            self.fitted_text(x + 1, y + 8.8, width - 2, 3.4, _number(sessions[-1].stimulation_current), 8)
+            self.fitted_text(x + 1, y + 8.6, width - 2, 3.2, _number(sessions[-1].stimulation_current), 8)
 
-    def month(self, start, first, last, sessions_by_day, attacks_by_day, types, legend):
-        """The grid of the month from [start], its totals and the curve of its
-        stimulation current. Never split: the caller makes sure that
+    def fir_line(self, fir, shown_attacks):
+        """The month's Frequency Improvement Rate and what it comes from.
+        [shown_attacks]: in the grid, fewer if the report starts or ends
+        within the month; the FIR is always that of the whole month."""
+        parts = [("FIR: ", "B", _TEXT)]
+        if fir is None:
+            parts.append(("—", "", _MUTED))
+        elif fir.value is None:
+            parts.append((f"—   {FIR_NOT_SET}", "", _MUTED))
+        else:
+            parts.append((fir_percent(fir.value), "B", _WARNING if fir.value < 0 else _TEXT))
+            figures = f"before: {fir.before} / month  ·  this month{' so far' if fir.so_far else ''}: {fir.attacks}"
+            if fir.attacks != shown_attacks:
+                figures += " (whole month)"
+            if fir.partial:
+                figures += f" in {fir.days} days = {_number(fir.after, 1)} per 30 days"
+                parts.append((" so far" if fir.so_far else " (partial month)", "", _TEXT))
+            parts.append((f"   ({figures})", "", _MUTED))
+        for text, style, color in parts:
+            self.text_style(9, style, color)
+            with self.local_context():
+                margin, self.c_margin = self.c_margin, 0
+                self.cell(self.get_string_width(text), _FIR_HEIGHT, text)
+                self.c_margin = margin
+        self.ln(_FIR_HEIGHT)
+
+    def month(self, start, first, last, sessions_by_day, attacks_by_day, types, legend, fir):
+        """The grid of the month from [start], its totals, its FIR and the curve
+        of its stimulation current. Never split: the caller makes sure that
         month_height fits on the page."""
         x0, width = self.l_margin, self.epw / 7
         self.text_style(12, "B", _NAVY)
@@ -426,6 +454,8 @@ class _Report(FPDF):
             f"Sessions: {len(month_sessions)}   |   Attacks: {len(month_attacks)}{f" ({by_color})" if by_color else ""}",
             new_x="LMARGIN", new_y="NEXT",
         )
+        self.set_x(x0 + self.c_margin)
+        self.fir_line(fir, len(month_attacks))
         blocks = three_day_blocks(start)
         self.current_curve(
             three_day_averages(start, sessions_by_day),
@@ -487,11 +517,9 @@ class _Report(FPDF):
                     self.line(*a, *b)
         # Everything at a point stays inside its band, so neighbours never overlap
         markers, numbers = [], []
-        for i, (point, value, by_type) in enumerate(zip(points, values, counts)):
+        for i, (point, by_type) in enumerate(zip(points, counts)):
             lines = [(point, p) for p in points[max(i - 1, 0):i + 2] if point and p and p != point]
             if not by_type:
-                if point:
-                    self._curve_value(point, _number(value), band, [point, *(p for _, p in lines)])
                 continue
             x, y = point or (left + (i + 0.5) * band, bottom - _ATTACKS_RADIUS)
             markers.append((x, y, by_type))
@@ -501,8 +529,6 @@ class _Report(FPDF):
             size = (min(self.get_string_width(total) + 0.4, band - 0.5), _ATTACKS_NUMBER[1])
             number = free_box((x, y), size, area, lines) or centered_box((x, y), size)
             numbers.append((number, total))
-            if point:
-                self._curve_value_at_attacks(point, _number(value), band, area, lines, number)
         with self.local_context(fill_color=_NAVY, draw_color=(255, 255, 255), line_width=0.3):
             for point, by_type in zip(points, counts):
                 if point and not by_type:
@@ -539,24 +565,6 @@ class _Report(FPDF):
         with self.local_context(draw_color=_TEXT, line_width=0.15):
             self.circle(x, y, radius, style="D")
 
-    def _curve_value_at_attacks(self, point, text, band, area, lines, number):
-        """The value at a point with attacks, if it is not wider than the
-        [band]: below the marker, or where it is free. It may cover the line,
-        as at the other points, but never the marker or its [number]."""
-        self.text_style(7.5)
-        size = (self.get_string_width(text) + 0.6, _VALUE_HEIGHT)
-        if size[0] > band - 0.5:
-            return
-        place = (
-            free_box(point, size, area, lines, [number], above=False, reach=2.5)
-            or free_box(point, size, area, [], [number], above=False)
-        )
-        if place:
-            x, y = place[:2]
-            with self.local_context(fill_color=(255, 255, 255)):
-                self.rect(x, y, *size, style="F")
-            self.fitted_text(x, y, *size, text, 7.5)
-
     def _curve_legend(self, x0, y0, legend, on_axis):
         """The types of the markers, then what a marker means, in the lines
         curve_legend_height counts on: long names make the font smaller."""
@@ -587,20 +595,6 @@ class _Report(FPDF):
             with self.local_context():
                 self.set_xy(x - self.c_margin, y)
                 self.cell(self.get_string_width(text) + 2 * self.c_margin, _CURVE_LEGEND_LINE, text)
-
-    def _curve_value(self, point, text, band, nearby):
-        """The value at a point, if it is not wider than the [band] of the
-        point: above it, or below where the line dips."""
-        self.text_style(7.5)
-        width = self.get_string_width(text) + 0.6
-        if width > band - 0.5:
-            return
-        x, y = point
-        below = sum(p[1] - y for p in nearby) < -2
-        text_y = y + 1.5 if below else y - 4.1
-        with self.local_context(fill_color=(255, 255, 255)):  # where the line crosses it
-            self.rect(x - width / 2, text_y, width, 2.6, style="F")
-        self.fitted_text(x - width / 2, text_y, width, 2.6, text, 7.5)
 
     def calendar_legend(self, has_outside_days, legend):
         def fill_swatch(fill):
@@ -647,44 +641,36 @@ def month_weeks(start) -> int:
 
 def month_height(start, legend) -> float:
     return (
-        _MONTH_TITLE_HEIGHT + _WEEKDAY_HEIGHT + month_weeks(start) * _DAY_HEIGHT + _TOTALS_HEIGHT
+        _MONTH_TITLE_HEIGHT + _WEEKDAY_HEIGHT + month_weeks(start) * _DAY_HEIGHT + _TOTALS_HEIGHT + _FIR_HEIGHT
         + _MONTH_CURVE_HEIGHT + curve_legend_height(legend)
     )
 
 
 def attack_legend(types, attacks):
-    """[(type, label)] of the colors attacks are drawn in: the case's types by
-    severity, then grey, which the unclassified and the removed ones share."""
-    grey = " / ".join(t.label if i == 0 else t.label.lower() for i, t in enumerate(
-        t for t in types.shown_for(attacks) if t.severity is None
-    ))
-    return [*((t, t.label) for t in types.assigned), (types.unclassified, grey or "Attacks")]
+    """[(type, label)] of the colors attacks are drawn in, most severe first"""
+    return [(t, t.label) for t in types.legend_for(attacks)]
 
 
 def curve_legend_height(legend) -> float:
-    return (1 if len(legend) == 1 else 2) * _CURVE_LEGEND_LINE
+    return (1 if len(legend) < 2 else 2) * _CURVE_LEGEND_LINE
 
 
-def centered_box(center, size, above=True):
-    """(x1, y1, x2, y2) of a text of [size] just above (or below) the marker."""
+def centered_box(center, size):
+    """(x1, y1, x2, y2) of a text of [size] just above the marker."""
     (x, y), (width, height) = center, size
-    top = y - _ATTACKS_RADIUS - 0.3 - height if above else y + _ATTACKS_RADIUS + 0.3
+    top = y - _ATTACKS_RADIUS - 0.3 - height
     return x - width / 2, top, x + width / 2, top + height
 
 
-def free_box(center, size, area, lines, boxes=(), above=True, reach=math.inf):
+def free_box(center, size, area, lines):
     """The place nearest to centered_box that is inside [area] and touches
-    neither the marker at [center] nor the [lines] and [boxes]; None if there
-    is none within [reach] mm."""
-    x1, y1, x2, y2 = centered_box(center, size, above)
+    neither the marker at [center] nor the [lines]; None if there is none."""
+    x1, y1, x2, y2 = centered_box(center, size)
     (cx, cy), step = center, 0.5
     moves = sorted(
-        (
-            (i * step, j * step) for i in range(-16, 17) for j in range(-24, 25)
-            if math.hypot(i * step, j * step) <= reach
-        ),
-        # On the other side of the marker only if there is no place on this one
-        key=lambda m: (abs(m[1]) > 2 * _ATTACKS_RADIUS and (m[1] > 0) == above, math.hypot(*m), m),
+        ((i * step, j * step) for i in range(-16, 17) for j in range(-24, 25)),
+        # Below the marker only if there is no place above it
+        key=lambda m: (m[1] > 2 * _ATTACKS_RADIUS, math.hypot(*m), m),
     )
     for dx, dy in moves:
         box = (x1 + dx, y1 + dy, x2 + dx, y2 + dy)
@@ -692,10 +678,6 @@ def free_box(center, size, area, lines, boxes=(), above=True, reach=math.inf):
             continue
         near = (min(max(cx, box[0]), box[2]), min(max(cy, box[1]), box[3]))
         if math.dist(near, center) < _ATTACKS_RADIUS + 0.2:
-            continue
-        if any(
-            box[0] < b[2] + 0.2 and b[0] < box[2] + 0.2 and box[1] < b[3] + 0.2 and b[1] < box[3] + 0.2 for b in boxes
-        ):
             continue
         if not any(line_crosses(a, b, box) for a, b in lines):
             return box
@@ -790,8 +772,9 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
 
     _details_section(pdf, case)
     types = AttackTypes(case)
-    _statistics_section(pdf, case, sessions, attacks, types, first, last)
-    _calendar_section(pdf, sessions, attacks, types, first, last)
+    fir = CaseFir(case)
+    _statistics_section(pdf, case, sessions, attacks, types, first, last, fir)
+    _calendar_section(pdf, sessions, attacks, types, first, last, fir)
     _visits_section(pdf, visits, bool(date_from or date_to))
     return bytes(pdf.output())
 
@@ -876,7 +859,7 @@ def _sessions_total(sessions):
     return f"{len(sessions)} ({len(late)} logged late: {', '.join(late)})" if late else len(sessions)
 
 
-def _statistics_section(pdf, case, sessions, attacks, types, first, last):
+def _statistics_section(pdf, case, sessions, attacks, types, first, last, fir):
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
     shown = types.shown_for(attacks)
     weekly, monthly = weekly_and_monthly_rows(first, last, sessions, attacks, types, shown)
@@ -928,24 +911,34 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last):
         for title, t in zip(type_titles, shown)
     }
 
-    def table(rows, first_title, first_width, label):
+    def table(rows, first_title, first_width, label, firs=()):
         headers = [first_title, "Sessions", "Attacks", *type_titles, "Avg current (µA)", "Min current (µA)",
                    "Max current (µA)", "Avg attack duration"]
         widths = [first_width, 18, 16, *(11 if t.severity else 22 for t in shown), 19, 19, 19, 22]
         if is_migraine:
             headers.append("Avg severity (1–10)")
             widths.append(18)
+        if firs:
+            headers.append("FIR")
+            widths.append(17)
         body = []
-        for start, end, n_sessions, n_attacks, *by_type, avg, low, high, minutes, severity in rows:
+        for i, (start, end, n_sessions, n_attacks, *by_type, avg, low, high, minutes, severity) in enumerate(rows):
             row = [label(start, end), n_sessions, n_attacks, *by_type,
                    _number(avg), _number(low), _number(high), _duration(minutes * 60 if minutes is not None else None)]
             if is_migraine:
                 row.append(f"{severity:.1f}" if severity is not None else "")
+            if firs:
+                month = firs[i]
+                row.append(
+                    fir_percent(month.value) + ("*" if month.partial else "") if month and month.value is not None else ""
+                )
             body.append(row)
         pdf.grid(headers, body, widths, header_styles=type_styles, **({"size": 7, "side_padding": 0.6} if shown else {}))
 
-    pdf.subsection("Per month")
-    table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"))
+    pdf.subsection("Per month", (
+        f"Frequency Improvement Rate: {FIR_FORMULA}  ·  * partial month: attacks ÷ days covered × 30" if fir.before else f"FIR: {FIR_NOT_SET}"
+    ))
+    table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"), [fir.month(row[0]) for row in monthly])
     _yearly_curve(pdf, [(row[0], row[4 + len(shown)]) for row in monthly], attacks, types, first, last)
     pdf.subsection("Per week", "Weeks run from Saturday to Friday")
     table(weekly, "Week", 36, lambda start, end: f"{_date(start)} – {end:%m-%d}")
@@ -983,7 +976,7 @@ def _by_local_day(records, field):
     return days
 
 
-def _calendar_section(pdf, sessions, attacks, types, first, last):
+def _calendar_section(pdf, sessions, attacks, types, first, last, fir):
     """One grid with its curve per month of [first, last], two on a page."""
     sessions_by_day = _by_local_day(sessions, "session_date")
     attacks_by_day = _by_local_day(attacks, "occurred_at")
@@ -998,7 +991,7 @@ def _calendar_section(pdf, sessions, attacks, types, first, last):
             pdf.add_page()
         elif i:
             pdf.ln(_MONTH_GAP)
-        pdf.month(start, first, last, sessions_by_day, attacks_by_day, types, legend)
+        pdf.month(start, first, last, sessions_by_day, attacks_by_day, types, legend, fir.month(start))
         if i == 0:
             pdf.calendar_legend(has_outside_days, legend)
 

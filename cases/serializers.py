@@ -26,8 +26,10 @@ from .models import (
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
     NOT_EPILEPSY,
+    SEIZURE_TYPE_REQUIRED,
     SeizureType,
     TOO_MANY_SEIZURE_TYPES,
+    removed_types_error,
     seizure_type_colors_error,
 )
 
@@ -89,7 +91,7 @@ class CaseSerializer(serializers.ModelSerializer):
     # والجلسات المتبقية إذا كان total_sessions_planned محدداً.
     completed_sessions_count = serializers.SerializerMethodField()
     remaining_sessions_count = serializers.SerializerMethodField()
-    # Epilepsy only, optional: [{"code", "color", "patient_description"}], most severe color first.
+    # Epilepsy only, at least one: [{"code", "color", "patient_description"}], most severe color first.
     # The other rules (no type or color twice, ...) are in validate().
     seizure_type_colors = SeizureTypeColorsField(allow_empty=True, required=False)
     # Without the colors, for app versions up to 0.1.16. Reading: the codes,
@@ -279,8 +281,17 @@ class CaseSerializer(serializers.ModelSerializer):
                 attrs["seizure_type_colors"], getattr(self.instance, "seizure_type_colors", None),
             )
             problem = seizure_type_colors_error(attrs["seizure_type_colors"], diagnosis)
+            if not problem and diagnosis == DiagnosisType.EPILEPSY and attrs["seizure_type_colors"]:
+                problem = removed_types_error(getattr(self.instance, "pk", None), attrs["seizure_type_colors"])
             if problem:
                 raise serializers.ValidationError({"seizure_type_colors": problem})
+
+        # 7. An epilepsy case has at least one type. An older case without any
+        #    can still be changed otherwise (e.g. closed) without them.
+        if diagnosis == DiagnosisType.EPILEPSY and (
+            self.instance is None or "seizure_type_colors" in attrs or "diagnosis_type" in attrs
+        ) and not attrs.get("seizure_type_colors", getattr(self.instance, "seizure_type_colors", None)):
+            raise serializers.ValidationError({"seizure_type_colors": SEIZURE_TYPE_REQUIRED})
 
         disease_type = attrs.get("disease_type")
         if disease_type:
@@ -309,9 +320,8 @@ class AttackEventSerializer(serializers.ModelSerializer):
     - duration_seconds: 1 .. الحد الأقصى حسب التشخيص.
     - severity: إلزامي 1–10 للشقيقة، ومرفوض للصرع.
     - took_medication: إلزامي.
-    - seizure_type: optional code, epilepsy only, one of the case's current
-      types. Not sent by app versions up to 0.1.15 or when the doctor has not
-      set any types: stored as NULL ("Unclassified").
+    - seizure_type: epilepsy only, one of the case's current types. Required
+      unless it is an older case without any types.
     - is_milder / milder_note, sent by versions 0.1.14 and 0.1.15, are no
       longer fields here: accepted and ignored like any unknown key.
     - ضغطة مكررة (طلب مطابق خلال 60 ثانية) تُرفض — يُعاد الفحص داخل قفل
@@ -372,7 +382,12 @@ class AttackEventSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"severity": "الشدة تُسجَّل لنوبات الشقيقة فقط."})
 
         attrs["seizure_type"] = attrs.get("seizure_type") or None
-        if attrs["seizure_type"] and attrs["seizure_type"] not in case_type_codes(case):
+        codes = case_type_codes(case)
+        if codes and not attrs["seizure_type"]:
+            raise serializers.ValidationError({"seizure_type": (
+                "اختر لون النوبة. إذا لم تظهر لك الألوان فأغلق هذه النافذة وسجّل النوبة من جديد، أو حدّث التطبيق."
+            )})
+        if attrs["seizure_type"] and attrs["seizure_type"] not in codes:
             raise serializers.ValidationError({"seizure_type": (
                 "لون النوبة لم يعد ضمن الألوان التي حددها طبيبك. أغلق هذه النافذة وسجّل النوبة من جديد."
             )})

@@ -1,0 +1,20 @@
+{
+  "about": "Frequency Improvement Rate per month, checked by both cases/test_fir.py and test/fir_test.dart so the backend and the app cannot drift apart. attacks: [day, number].",
+  "cases": [
+    {"name": "full month", "before": 8, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-01", 2], ["2026-10-31", 1], ["2026-11-01", 5]], "expected": {"attacks": 3, "days": 31, "partial": false, "so_far": false, "after": 3, "value": 62.5}},
+    {"name": "no attacks", "before": 8, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [], "expected": {"attacks": 0, "days": 31, "partial": false, "so_far": false, "after": 0, "value": 100}},
+    {"name": "more attacks than before", "before": 8, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 9]], "expected": {"attacks": 9, "days": 31, "partial": false, "so_far": false, "after": 9, "value": -12.5}},
+    {"name": "the current month so far", "before": 10, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-12-01", "attacks": [["2026-12-02", 3]], "expected": {"attacks": 3, "days": 20, "partial": true, "so_far": true, "after": 4.5, "value": 55}},
+    {"name": "the last day of the current month", "before": 10, "first": "2026-09-15", "last": "2026-12-31", "ongoing": true, "month": "2026-12-01", "attacks": [["2026-12-02", 3]], "expected": {"attacks": 3, "days": 31, "partial": false, "so_far": false, "after": 3, "value": 70}},
+    {"name": "the month of the registration", "before": 10, "first": "2026-09-16", "last": "2026-12-20", "ongoing": true, "month": "2026-09-01", "attacks": [["2026-09-20", 2]], "expected": {"attacks": 2, "days": 15, "partial": true, "so_far": false, "after": 4, "value": 60}},
+    {"name": "registered this month", "before": 10, "first": "2026-12-11", "last": "2026-12-20", "ongoing": true, "month": "2026-12-01", "attacks": [["2026-12-11", 4]], "expected": {"attacks": 4, "days": 10, "partial": true, "so_far": true, "after": 12, "value": -20}},
+    {"name": "the last month of a closed case", "before": 10, "first": "2026-09-16", "last": "2026-11-10", "ongoing": false, "month": "2026-11-01", "attacks": [["2026-11-10", 2]], "expected": {"attacks": 2, "days": 10, "partial": true, "so_far": false, "after": 6, "value": 40}},
+    {"name": "after a case was closed", "before": 10, "first": "2026-09-16", "last": "2026-11-10", "ongoing": false, "month": "2026-12-01", "attacks": [], "expected": null},
+    {"name": "before the registration", "before": 10, "first": "2026-09-16", "last": "2026-12-20", "ongoing": true, "month": "2026-08-01", "attacks": [], "expected": null},
+    {"name": "no count before treatment", "before": null, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 1]], "expected": {"attacks": 1, "days": 31, "partial": false, "so_far": false, "after": 1, "value": null}},
+    {"name": "zero before treatment", "before": 0, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 1]], "expected": {"attacks": 1, "days": 31, "partial": false, "so_far": false, "after": 1, "value": null}},
+    {"name": "rounding", "before": 16, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 7]], "expected": {"attacks": 7, "days": 31, "partial": false, "so_far": false, "after": 7, "value": 56.3}},
+    {"name": "rounding, negative", "before": 16, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 25]], "expected": {"attacks": 25, "days": 31, "partial": false, "so_far": false, "after": 25, "value": -56.3}},
+    {"name": "one decimal", "before": 3, "first": "2026-09-15", "last": "2026-12-20", "ongoing": true, "month": "2026-10-01", "attacks": [["2026-10-05", 1]], "expected": {"attacks": 1, "days": 31, "partial": false, "so_far": false, "after": 1, "value": 66.7}}
+  ]
+}

@@ -147,7 +147,8 @@ class CaseAdminForm(forms.ModelForm):
         label="Seizure types",
         required=False,
         help_text=(
-            "Epilepsy only, each type and each color once. Red is the most severe, green the least severe. When "
+            "Epilepsy only and required there, each type and each color once. A type with recorded attacks cannot be "
+            "removed; change its color instead. Red is the most severe, green the least severe. When "
             "logging an attack the patient sees only the color and the description, never the type. Changing a "
             "color also recolors the attacks already logged."
         ),
@@ -337,6 +338,10 @@ class AttackEventAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
     # The milder question was dropped after app version 0.1.15: history only
     readonly_fields = ("is_milder", "milder_note", "created_at")
     list_select_related = ("case__patient",)
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        kwargs["help_texts"] = {"seizure_type": "Epilepsy: required, one of the types of the case. Migraine: leave empty."}
+        return super().get_form(request, obj, change, **kwargs)
 
     @admin.display(description="color")
     def shown_as(self, obj):

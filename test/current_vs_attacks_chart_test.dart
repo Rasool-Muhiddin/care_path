@@ -42,7 +42,7 @@ Widget _host(DailyCurrentSeries series, {double width = 304}) => MaterialApp(
       home: Scaffold(
         body: Align(
           alignment: Alignment.topLeft,
-          child: SizedBox(width: width, child: CurrentVsAttacksChart(series: series, legend: _types.legendFor(const []))), // 304: 360 px minus paddings
+          child: SizedBox(width: width, child: CurrentVsAttacksChart(series: series, legend: _all)), // 304: 360 px minus paddings
         ),
       ),
     );
@@ -56,14 +56,12 @@ CurrentDayPainter _point(WidgetTester t, int marchDay) {
 }
 
 final _types = AttackTypes.colored(inColorOrder(const [SeizureType.generalizedTc, SeizureType.typicalAbsence]));
-final _all = [..._types.assigned, _types.unclassified];
+final _all = [..._types.assigned, AttackType.notSet];
 
 void main() {
   test('session points and the line look like no attack type', () {
     final hsl = HSLColor.fromColor(CurrentVsAttacksChart.currentColor);
     expect(hsl.saturation, lessThan(0.3)); // neutral, unlike the ranks
-    final grey = HSLColor.fromColor(_types.unclassified.color);
-    expect(hsl.lightness - grey.lightness, greaterThan(0.2));
   });
 
   final series = _series(
@@ -166,7 +164,7 @@ void main() {
     await tapDay(26);
     expect(find.text('No session'), findsOneWidget);
     expect(find.text('Typical absence seizure: 1'), findsOneWidget);
-    expect(find.text('Unclassified: 1'), findsNothing);
+    expect(find.text('Type not set: 1'), findsNothing);
     await tapDay(27);
     expect(find.text('No attacks'), findsOneWidget);
     await tapDay(30);
@@ -207,7 +205,7 @@ void main() {
         ..circle(radius: CurrentVsAttacksChart.pieRadius + 1.5, color: Colors.white)
         ..arc(color: SeverityColor.red.color)
         ..arc(color: SeverityColor.yellow.color)
-        ..arc(color: _types.unclassified.color)
+        ..arc(color: AttackType.notSet.color)
         ..line(color: Colors.white)
         ..line(color: Colors.white)
         ..line(color: Colors.white),

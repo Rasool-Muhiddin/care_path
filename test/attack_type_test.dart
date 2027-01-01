@@ -31,14 +31,9 @@ void main() {
     expect([
       for (final c in SeverityColor.values) {'key': c.name, 'label': c.label, 'color': hex(c.color), 'text_color': hex(c.textColor)},
     ], shared['colors']);
-    final plain = AttackTypes.colored(const {});
-    expect({'color': hex(plain.unclassified.color), 'text_color': hex(plain.unclassified.textColor)}, shared['grey']);
-    expect({
-      'unclassified': plain.unclassified.label,
-      'unclassified_when_selected':
-          AttackTypes.colored(const {SeizureType.unclassified: SeverityColor.yellow}).unclassified.label,
-      'removed': AttackTypes.removed.label,
-    }, shared['labels']);
+    for (final (t, key) in [(AttackType.notSet, 'no_type'), (AttackType.migraine, 'migraine')]) {
+      expect({'label': t.label, 'color_name': t.colorLabel, 'color': hex(t.color), 'text_color': hex(t.textColor)}, shared[key]);
+    }
     expect(maxSeizureTypes, 4);
   });
 
@@ -48,12 +43,12 @@ void main() {
       return a > b ? a / b : b / a;
     }
 
-    for (final t in [...AttackTypes.colored(inColorOrder(SeizureType.values.take(4).toList())).assigned, AttackTypes.removed]) {
+    for (final t in [...AttackTypes.colored(inColorOrder(SeizureType.values.take(4).toList())).assigned, AttackType.notSet]) {
       expect(contrast(t.color, t.textColor), greaterThanOrEqualTo(4.5), reason: t.label);
     }
   });
 
-  test('the current color of the type, by severity; removed and missing types are grey', () {
+  test('the current color of the type, by severity; without one it is listed as not set', () {
     final a = attack(absence.apiValue);
     final types = AttackTypes.colored(
       {absence: SeverityColor.green, SeizureType.focalImpaired: SeverityColor.yellow, tc: SeverityColor.red},
@@ -62,19 +57,19 @@ void main() {
     expect((types.of(a).color, types.of(a).label), (SeverityColor.green.color, absence.label));
     final changed = AttackTypes.colored({absence: SeverityColor.blue});
     expect(changed.of(a).severityColor, SeverityColor.blue);
-    expect(changed.of(attack(tc.apiValue)), AttackTypes.removed);
-    expect(changed.of(attack()).label, 'Unclassified');
-    expect(changed.shownFor([attack()]).map((t) => t.label), [absence.label, 'Unclassified']);
-    expect(changed.shownFor([attack(tc.apiValue)]).last, AttackTypes.removed);
+    expect(changed.of(attack(tc.apiValue)), AttackType.notSet);
+    expect(changed.of(attack()), AttackType.notSet);
+    for (final listed in [changed.shownFor, changed.legendFor]) {
+      expect(listed([a]).map((t) => t.label), [absence.label]);
+      expect(listed([a, attack()]).map((t) => t.label), [absence.label, 'Type not set']);
+    }
   });
 
-  test('a calendar day: by severity, one grey count for the rest', () {
+  test('a calendar day: by severity', () {
     final types = AttackTypes.colored({absence: SeverityColor.green, tc: SeverityColor.red});
     final day = [attack(), attack(absence.apiValue), attack('focal_preserved'), attack(tc.apiValue), attack(tc.apiValue)];
     expect(types.dayCounts(day).map((c) => (c.$1.severityColor, c.$2)),
         [(SeverityColor.red, 2), (SeverityColor.green, 1), (null, 2)]);
-    expect(types.legendFor(day).last.label, 'Unclassified / removed type');
-    expect(types.legendFor(const []).last.label, 'Unclassified');
   });
 
   test('types and colors are read and sent by severity', () {

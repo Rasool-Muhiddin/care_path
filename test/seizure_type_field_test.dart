@@ -38,7 +38,8 @@ void main() {
   testWidgets('a used color is disabled; the chosen one can be freed and given to another type', (tester) async {
     final types = await pump(tester, {tc: SeverityColor.red, absence: null});
     expect(find.byIcon(Icons.arrow_upward), findsNothing);
-    expect(chosenSeizureColors(types()), isNull);
+    expect(seizureTypesError(types()), 'Choose a color for every seizure type.');
+    expect(seizureTypesError(const {}), 'Select at least one seizure type.');
     expect(find.text('Choose a color'), findsOneWidget);
     Finder usedIn(SeizureType t, SeverityColor c) =>
         find.descendant(of: dot(t, c), matching: find.byIcon(Icons.close_rounded));
@@ -51,7 +52,8 @@ void main() {
 
     await tester.tap(dot(absence, SeverityColor.green));
     await tester.pump();
-    expect(chosenSeizureColors(types()), {tc: SeverityColor.red, absence: SeverityColor.green});
+    expect(types(), {tc: SeverityColor.red, absence: SeverityColor.green});
+    expect(seizureTypesError(types()), isNull);
     expect(find.text('Choose a color'), findsNothing);
     expect(usedIn(tc, SeverityColor.green), findsOneWidget);
 

@@ -14,7 +14,7 @@ class CurrentDay {
   /// one without a recorded value (older sessions).
   final double? current;
 
-  /// Types of the day's attacks, most severe first, grey ones last.
+  /// Types of the day's attacks, most severe first.
   final List<AttackType> attacks;
 
   int countOf(AttackType t) => attacks.where((a) => a == t).length;
@@ -50,7 +50,7 @@ class DailyCurrentSeries {
     for (final a in attacks) {
       (typesOfDay[baghdadDayOf(a.occurredAt)] ??= []).add(types.of(a));
     }
-    // Most severe first, grey ones last; equal ones side by side
+    // Most severe first; equal ones side by side
     String order(AttackType t) => '${t.severityColor?.index ?? 9}${t.label}';
     return DailyCurrentSeries._([
       for (var d = start; d.isBefore(end); d = d.add(const Duration(days: 1)))

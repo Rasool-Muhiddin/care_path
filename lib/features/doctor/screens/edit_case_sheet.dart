@@ -142,8 +142,9 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
       setState(() => _error = 'Please correct the fields marked in red.');
       return;
     }
-    if (chosenSeizureColors(_seizureTypes) == null) {
-      setState(() => _error = seizureColorMissing);
+    final typesProblem = _isEpilepsy ? seizureTypesError(_seizureTypes) : null;
+    if (typesProblem != null) {
+      setState(() => _error = typesProblem);
       return;
     }
     setState(() {
@@ -161,7 +162,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               initialEvaluation: _initialEvaluationController.text.trim(),
               totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
               // Epilepsy only; not sent for migraine
-              seizureColors: _isEpilepsy ? chosenSeizureColors(_seizureTypes) : null,
+              seizureColors: _isEpilepsy ? _seizureTypes.cast() : null,
               seizureDescriptions: changedDescriptions(_descriptions, widget.caseModel.seizureDescriptions),
             ),
           );

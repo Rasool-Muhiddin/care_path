@@ -219,9 +219,8 @@ void main() {
       return [for (final g in tester.widget<BarChart>(find.byType(BarChart)).data.barGroups) g.barRods[1]];
     }
 
-    testWidgets('epilepsy: one segment per type in its color, grey on top; legend and tapped period', (tester) async {
+    testWidgets('epilepsy: one segment per type in its color; legend and tapped period', (tester) async {
       final bars = await pump(tester, _epilepsy);
-      final grey = AttackTypes.removed.color;
       expect([for (final b in bars) b.toY], [0, 5, 1]);
       expect([
         for (final b in bars) [for (final s in b.rodStackItems) (s.fromY, s.toY, s.color)],
@@ -230,13 +229,13 @@ void main() {
         [
           (0.0, 2.0, SeverityColor.red.color),
           (2.0, 3.0, SeverityColor.green.color),
-          (3.0, 5.0, grey),
+          (3.0, 5.0, AttackType.notSet.color),
         ],
         [(0.0, 1.0, SeverityColor.green.color)],
       ]);
       expect(bars[1].rodStackItems.first.borderSide.width, greaterThan(0));
       expect(find.text('Attacks'), findsNothing);
-      for (final label in ['Sessions', 'Generalized tonic clonic seizure', 'Typical absence seizure', 'Unclassified / removed type']) {
+      for (final label in ['Sessions', 'Generalized tonic clonic seizure', 'Typical absence seizure', 'Type not set']) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
 
@@ -251,7 +250,7 @@ void main() {
       ], [
         ('Red', 'Generalized tonic clonic seizure', '2'),
         ('Green', 'Typical absence seizure', '1'),
-        ('Grey', 'Unclassified / removed type', '2'),
+        ('White', 'Type not set', '2'),
       ]);
       await tester.tapAt(tester.getCenter(find.byType(BarChart)) + const Offset(14, 0));
       await tester.pump();
@@ -259,12 +258,13 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('migraine: one color, no types', (tester) async {
+    testWidgets('migraine: red, no types', (tester) async {
       final bars = await pump(tester, _case);
       expect([for (final b in bars) b.toY], [0, 5, 1]);
       expect(bars.expand((b) => b.rodStackItems), isEmpty);
+      expect({for (final b in bars) b.color}, {SeverityColor.red.color});
       expect(find.text('Attacks'), findsOneWidget);
-      expect(find.textContaining('nclassified'), findsNothing);
+      expect(find.text('Type not set'), findsNothing);
     });
   });
 
@@ -327,11 +327,10 @@ void main() {
     ], [
       ('Red', 'Generalized tonic clonic seizure', '0/5'),
       ('Green', 'Typical absence seizure', '3/0'),
-      ('Grey', 'Unclassified', '4/0'),
-      ('Grey', 'Removed type', '1/0'),
+      ('White', 'Type not set', '5/0'),
     ]);
     expect(find.text('8'), findsOneWidget); // totals
-    expect(find.text('5'), findsNWidgets(2));
+    expect(find.text('5'), findsNWidgets(3));
     expect(find.text('3 more than last month so far'), findsOneWidget);
   });
 
@@ -345,7 +344,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Attacks by seizure type (most severe first)'), findsOneWidget);
     expect(find.text('0 (0%)'), findsNWidgets(2)); // both types of the case
-    expect(find.text('2 (100%)'), findsOneWidget); // unclassified
+    expect(find.text('2 (100%)'), findsOneWidget); // without a type
   });
 
   testWidgets('summary card shows this month vs last month and opens the screen', (tester) async {

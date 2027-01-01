@@ -73,7 +73,7 @@ void main() {
     );
     CurrentDay on(int day) => s.days.singleWhere((d) => d.day.day == day);
     expect(on(20).current, 1500);
-    expect(on(20).attacks, [..._types.assigned, AttackTypes.removed, _types.unclassified]);
+    expect(on(20).attacks, [..._types.assigned, AttackType.notSet, AttackType.notSet]);
     expect((on(21).hasSession, on(21).current), (false, null));
     expect(on(22).current, 2100);
     expect((on(23).attacks.length, on(24).attacks.length), (0, 1));

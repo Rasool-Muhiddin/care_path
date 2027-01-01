@@ -8,11 +8,13 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
 import '../models/seizure_type.dart';
 
-const seizureColorMissing = 'Choose a color for every seizure type.';
-
-/// The edited [types] when every one has a color, otherwise null.
-Map<SeizureType, SeverityColor>? chosenSeizureColors(Map<SeizureType, SeverityColor?> types) =>
-    types.containsValue(null) ? null : types.cast();
+/// What is missing in the seizure types of an epilepsy case, or null. That a
+/// type with recorded attacks stays is checked by the server.
+String? seizureTypesError(Map<SeizureType, SeverityColor?> types) => types.isEmpty
+    ? 'Select at least one seizure type.'
+    : types.containsValue(null)
+        ? 'Choose a color for every seizure type.'
+        : null;
 
 /// "Seizure Type" field (epilepsy cases only), used in New Case and Edit Case:
 /// [showSeizureTypeDialog] selects the types, then the doctor gives each one a
@@ -93,7 +95,7 @@ class SeizureTypeField extends StatelessWidget {
               onPressed: enabled ? () => _open(context) : null,
               style: TextButton.styleFrom(foregroundColor: Colors.white, padding: EdgeInsets.zero),
               icon: Icon(selected.isEmpty ? Icons.add : Icons.edit_outlined, size: 18),
-              label: Text(selected.isEmpty ? 'Select seizure types (optional)' : 'Change types'),
+              label: Text(selected.isEmpty ? 'Select seizure types' : 'Change types'),
             ),
           ),
         ],

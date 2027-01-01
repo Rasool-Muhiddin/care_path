@@ -11,8 +11,7 @@ import 'attack_type_badge.dart';
 /// patient's individual attack records (AttackEvent).
 ///
 /// Epilepsy: the attacks bar is stacked by seizure type in the colors of the
-/// case, most severe at the bottom, attacks without a current type in grey on
-/// top. Migraine: one color. Tapping a period shows its numbers below the
+/// case, most severe at the bottom. Migraine: red. Tapping a period shows its numbers below the
 /// chart (up to six long type names do not fit in a floating tooltip).
 ///
 /// [baselinePerMonth] (Case.monthly_episode_count — attacks per month before
@@ -124,7 +123,7 @@ class _SessionsVsAttacksChartState extends State<SessionsVsAttacksChart> {
   @override
   Widget build(BuildContext context) {
     final SessionsVsAttacksChart(:periods, :granularity, :types) = widget;
-    final attackColor = Theme.of(context).colorScheme.error;
+    final attackColor = types.other.color; // migraine; with types: covered by the segments
     final baseline = SessionsVsAttacksChart.baselineFor(widget.baselinePerMonth, granularity);
     final selected = periods.indexWhere((p) => p.start == _selected);
 
@@ -145,11 +144,8 @@ class _SessionsVsAttacksChartState extends State<SessionsVsAttacksChart> {
           runSpacing: 6,
           children: [
             const _LegendDot(color: SessionsVsAttacksChart._sessionsColor, label: 'Sessions'),
-            if (types.hasTypes)
-              for (final t in types.legendFor(periods.expand((p) => p.attacks)))
-                _LegendDot(color: t.color, label: t.label)
-            else
-              _LegendDot(color: attackColor, label: 'Attacks'),
+            for (final t in types.legendFor(periods.expand((p) => p.attacks)))
+              _LegendDot(color: t.color, label: t.label),
             if (baseline != null)
               _LegendDash(
                 color: SessionsVsAttacksChart.baselineColor,
@@ -331,8 +327,7 @@ class _PeriodDetails extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 5),
                 child: AttackTypeRow(
-                  // Grey: what it stands for in this period
-                  type.severityColor == null ? types.legendFor(attacks).last : type,
+                  type,
                   style: text,
                   trailing: [const SizedBox(width: 8), Text('$count', style: bold)],
                 ),

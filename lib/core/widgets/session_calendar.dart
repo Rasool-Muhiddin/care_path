@@ -116,6 +116,7 @@ class SessionCalendar extends StatefulWidget {
     this.showCurrent = false,
     this.attacks,
     this.types,
+    this.monthInfo,
   }) : assert(!showCurrent || types != null);
 
   final List<SessionModel> sessions;
@@ -133,6 +134,9 @@ class SessionCalendar extends StatefulWidget {
 
   /// The case's seizure types and colors; required with [showCurrent]
   final AttackTypes? types;
+
+  /// Shown below the legend for the displayed month (its first day)
+  final Widget Function(DateTime month)? monthInfo;
 
   @override
   State<SessionCalendar> createState() => _SessionCalendarState();
@@ -235,6 +239,10 @@ class _SessionCalendarState extends State<SessionCalendar> {
               if (_picking) _monthYearPicker() else _grid(),
               const SizedBox(height: 10),
               _legend(),
+              if (widget.monthInfo != null && !_picking) ...[
+                const SizedBox(height: 10),
+                widget.monthInfo!(DateTime.utc(_year, _month)),
+              ],
             ],
           ),
         ),

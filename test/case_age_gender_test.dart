@@ -11,7 +11,6 @@ import 'package:axon/features/doctor/models/seizure_type.dart';
 import 'package:axon/features/doctor/screens/add_case_screen.dart';
 import 'package:axon/features/doctor/screens/edit_case_sheet.dart';
 import 'package:axon/features/doctor/widgets/age_gender_fields.dart';
-import 'package:axon/features/doctor/widgets/seizure_type_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -204,7 +203,7 @@ void main() {
     await tap(dot(SeizureType.typicalAbsence, SeverityColor.yellow)); // freed
     await tap(find.text('Save Changes'));
     expect(repository.updated, isEmpty);
-    expect(find.text(seizureColorMissing), findsOneWidget);
+    expect(find.text('Choose a color for every seizure type.'), findsOneWidget);
 
     await tap(dot(SeizureType.typicalAbsence, SeverityColor.green));
     await tester.enterText(description(SeizureType.generalizedTc), 'رجفة');
@@ -223,12 +222,18 @@ void main() {
     await tester.enterText(_ageInput, '34');
     await _choose(tester, find.byType(GenderField), 'Female');
     await _choose(tester, find.byType(DropdownButtonFormField<DiagnosisType>), 'Epilepsy');
-    await _choose(tester, find.text('Select seizure types (optional)'), SeizureType.focalPreserved.label);
+    await _saveCase(tester);
+    expect(repository.created, isEmpty);
+    expect(find.text('Select at least one seizure type.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5)); // the message goes away
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Select seizure types'), -300, scrollable: find.byType(Scrollable).first);
+    await _choose(tester, find.text('Select seizure types'), SeizureType.focalPreserved.label);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     await _saveCase(tester);
     expect(repository.created, isEmpty);
-    expect(find.text(seizureColorMissing), findsOneWidget);
+    expect(find.text('Choose a color for every seizure type.'), findsOneWidget);
 
     final green = dot(SeizureType.focalPreserved, SeverityColor.green);
     await tester.scrollUntilVisible(green, -300, scrollable: find.byType(Scrollable).first);

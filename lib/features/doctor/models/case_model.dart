@@ -1,18 +1,40 @@
 import '../../../core/models/supervising_engineers.dart';
 import '../../../core/attacks/severity_color.dart';
+import '../../pnp/models/pnp_details.dart';
 import 'seizure_type.dart';
 
 /// Diagnosis types — matches DiagnosisType in cases/models.py
 enum DiagnosisType {
   migraine('migraine', 'Migraine'),
-  epilepsy('epilepsy', 'Epilepsy');
+  epilepsy('epilepsy', 'Epilepsy'),
+  pnp('pnp', 'Peripheral Neuropathy (PNP)'),
+
+  /// One this version does not know yet: the server sends such a case with
+  /// "Please update the app" as its texts (cases/app_support.py)
+  unsupported('', 'Update the app');
 
   const DiagnosisType(this.apiValue, this.label);
   final String apiValue;
   final String label;
 
   static DiagnosisType fromApiValue(String value) =>
-      DiagnosisType.values.firstWhere((e) => e.apiValue == value, orElse: () => DiagnosisType.migraine);
+      known.firstWhere((e) => e.apiValue == value, orElse: () => DiagnosisType.unsupported);
+
+  static final List<DiagnosisType> known = [for (final d in values) if (d != unsupported) d];
+
+  /// What this version can show, for the X-Axon-Diagnoses header
+  static final String header = known.map((d) => d.apiValue).join(',');
+}
+
+/// Neuropathy type, matches NeuropathyType in cases/models.py.
+enum NeuropathyType {
+  diabetic('diabetic', 'Diabetic neuropathy'),
+  uremic('uremic', 'Uremic neuropathy (due to kidney failure)'),
+  cipn('cipn', 'Chemotherapy-induced peripheral neuropathy (CIPN)');
+
+  const NeuropathyType(this.apiValue, this.label);
+  final String apiValue;
+  final String label;
 }
 
 /// Epilepsy sub-type — matches EpilepsyType in cases/models.py. Shown
@@ -50,6 +72,10 @@ List<(String, String)> diseaseTypeChoicesFor(DiagnosisType diagnosisType) {
       return EpilepsyType.values.map((e) => (e.apiValue, e.label)).toList();
     case DiagnosisType.migraine:
       return MigraineType.values.map((e) => (e.apiValue, e.label)).toList();
+    case DiagnosisType.pnp:
+      return NeuropathyType.values.map((e) => (e.apiValue, e.label)).toList();
+    case DiagnosisType.unsupported:
+      return const [];
   }
 }
 
@@ -132,6 +158,9 @@ class CaseModel {
   final int? remainingSessionsCount;
   final String initialEvaluation;
   final String treatmentPlan;
+
+  /// Peripheral neuropathy only
+  final PnpDetails? pnp;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -163,6 +192,7 @@ class CaseModel {
     this.remainingSessionsCount,
     required this.initialEvaluation,
     required this.treatmentPlan,
+    this.pnp,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -199,6 +229,7 @@ class CaseModel {
       remainingSessionsCount: json['remaining_sessions_count'] as int?,
       initialEvaluation: json['initial_evaluation'] as String? ?? '',
       treatmentPlan: json['treatment_plan'] as String? ?? '',
+      pnp: json['pnp'] == null ? null : PnpDetails.fromJson(json['pnp'] as Map<String, dynamic>),
       // الخادم يرسل الأوقات مع الإزاحة؛ نحوّلها لتوقيت الجهاز قبل العرض
       createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
       updatedAt: DateTime.parse(json['updated_at'] as String).toLocal(),
@@ -226,6 +257,9 @@ class NewCasePayload {
   final String initialEvaluation;
   final String treatmentPlan;
 
+  /// DiagnosisForm.toJson of a diagnosis with its own fields
+  final Map<String, dynamic> diagnosisFields;
+
   const NewCasePayload({
     required this.patientId,
     required this.doctorId,
@@ -244,6 +278,7 @@ class NewCasePayload {
     this.totalSessionsPlanned,
     this.initialEvaluation = '',
     this.treatmentPlan = '',
+    this.diagnosisFields = const {},
   });
 
   Map<String, dynamic> toJson() => {
@@ -265,6 +300,7 @@ class NewCasePayload {
         if (totalSessionsPlanned != null) 'total_sessions_planned': totalSessionsPlanned,
         'initial_evaluation': initialEvaluation,
         'treatment_plan': treatmentPlan,
+        ...diagnosisFields,
       };
 }
 
@@ -286,6 +322,9 @@ class CaseUpdatePayload {
   /// Only the changed ones (changedDescriptions)
   final Map<SeizureType, String> seizureDescriptions;
 
+  /// DiagnosisForm.toJson of a diagnosis with its own fields
+  final Map<String, dynamic> diagnosisFields;
+
   const CaseUpdatePayload({
     required this.status,
     required this.treatmentPlan,
@@ -295,6 +334,7 @@ class CaseUpdatePayload {
     this.gender,
     this.seizureColors,
     this.seizureDescriptions = const {},
+    this.diagnosisFields = const {},
   });
 
   Map<String, dynamic> toJson() => {
@@ -306,5 +346,6 @@ class CaseUpdatePayload {
         if (gender != null) 'gender': gender!.apiValue,
         if (seizureColors != null)
           'seizure_type_colors': seizureColorsToJson(seizureColors!, seizureDescriptions),
+        ...diagnosisFields,
       };
 }

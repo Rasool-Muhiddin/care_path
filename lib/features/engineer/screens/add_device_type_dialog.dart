@@ -5,6 +5,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../doctor/models/case_model.dart' show DiagnosisType;
 import '../engineer_providers.dart';
 import '../models/device_type_model.dart';
 
@@ -45,6 +46,7 @@ class _AddDeviceTypeDialogState extends ConsumerState<_AddDeviceTypeDialog> {
   late final _nameController = TextEditingController(text: widget.type?.name ?? '');
   late final _descriptionController = TextEditingController(text: widget.type?.description ?? '');
   late bool _isActive = widget.type?.isActive ?? true;
+  late final Set<String> _treats = {...?widget.type?.treats};
   bool _isSubmitting = false;
   String? _errorMessage;
 
@@ -57,6 +59,10 @@ class _AddDeviceTypeDialogState extends ConsumerState<_AddDeviceTypeDialog> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_treats.isEmpty) {
+      setState(() => _errorMessage = 'Select at least one diagnosis that this type treats.');
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
@@ -68,6 +74,7 @@ class _AddDeviceTypeDialogState extends ConsumerState<_AddDeviceTypeDialog> {
         name: _nameController.text.trim(),
         description: _descriptionController.text.trim(),
         isActive: _isActive,
+        treats: [..._treats],
       );
       final repo = ref.read(engineerRepositoryProvider);
       if (widget.isEditing) {
@@ -124,6 +131,27 @@ class _AddDeviceTypeDialogState extends ConsumerState<_AddDeviceTypeDialog> {
                   decoration: glassInputDecoration('Description (optional)'),
                 ),
                 const SizedBox(height: 16),
+                const SectionHeader(
+                  icon: Icons.medical_information_outlined,
+                  color: AppAccent.caseC,
+                  title: 'Treats',
+                  subtitleText: 'Doctors can choose its devices only for these diagnoses',
+                ),
+                const SizedBox(height: 4),
+                for (final d in DiagnosisType.known)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    dense: true,
+                    title: Text(d.label, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                    value: _treats.contains(d.apiValue),
+                    activeColor: AppAccent.caseC,
+                    checkColor: AppGlassColors.baseDark,
+                    side: const BorderSide(color: Colors.white60, width: 1.6),
+                    onChanged: (on) =>
+                        setState(() => on! ? _treats.add(d.apiValue) : _treats.remove(d.apiValue)),
+                  ),
+                const SizedBox(height: 12),
                 SectionHeader(
                   icon: Icons.toggle_on_outlined,
                   color: AppAccent.device,

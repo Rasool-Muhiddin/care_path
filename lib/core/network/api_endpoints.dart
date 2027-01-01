@@ -40,6 +40,9 @@ class ApiEndpoints {
   /// Patient: whether to ask about yesterday's session, and the answer "no"
   static const String yesterdaySession = '$api/sessions/yesterday/';
 
+  /// Symptom ratings after the sessions of peripheral neuropathy cases
+  static const String pnpCheckIns = '$api/pnp/check-ins/';
+
   // app updates
   static const String appVersionLatest = '$api/app-version/latest/';
 

@@ -5,6 +5,7 @@ import '../../../core/attacks/severity_color.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/ltr_scope.dart';
+import '../../diagnoses/diagnosis_module.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import '../models/seizure_type.dart';
@@ -101,6 +102,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
   late final TextEditingController _totalSessionsController;
+  /// The fields of a diagnosis that has its own
+  late final DiagnosisForm? _form = moduleOf(widget.caseModel.diagnosisType)?.newForm(widget.caseModel);
   bool _isSaving = false;
   bool _hasUnsavedChanges = false;
   String? _error;
@@ -120,6 +123,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     _treatmentPlanController.addListener(_markChanged);
     _initialEvaluationController.addListener(_markChanged);
     _totalSessionsController.addListener(_markChanged);
+    _form?.addListener(_markChanged);
   }
 
   void _markChanged() {
@@ -132,6 +136,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     _treatmentPlanController.dispose();
     _initialEvaluationController.dispose();
     _totalSessionsController.dispose();
+    _form?.dispose();
     super.dispose();
   }
 
@@ -144,6 +149,11 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     }
     if (chosenSeizureColors(_seizureTypes) == null) {
       setState(() => _error = seizureColorMissing);
+      return;
+    }
+    final formProblem = _form?.validate();
+    if (formProblem != null) {
+      setState(() => _error = formProblem);
       return;
     }
     setState(() {
@@ -159,7 +169,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               gender: _gender,
               treatmentPlan: _treatmentPlanController.text.trim(),
               initialEvaluation: _initialEvaluationController.text.trim(),
-              totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
+              totalSessionsPlanned: _form != null ? null : int.tryParse(_totalSessionsController.text.trim()),
+              diagnosisFields: _form?.toJson() ?? const {},
               // Epilepsy only; not sent for migraine
               seizureColors: _isEpilepsy ? chosenSeizureColors(_seizureTypes) : null,
               seizureDescriptions: changedDescriptions(_descriptions, widget.caseModel.seizureDescriptions),
@@ -264,15 +275,19 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
                 const SizedBox(height: 20),
               ],
 
-              const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _totalSessionsController,
-                keyboardType: TextInputType.number,
-                style: _Txt.body,
-                cursorColor: Colors.white,
-                decoration: _fieldDecoration(hint: 'e.g. 20'),
-              ),
+              if (_form case final form?)
+                form.build(context, enabled: !_isSaving)
+              else ...[
+                const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _totalSessionsController,
+                  keyboardType: TextInputType.number,
+                  style: _Txt.body,
+                  cursorColor: Colors.white,
+                  decoration: _fieldDecoration(hint: 'e.g. 20'),
+                ),
+              ],
               const SizedBox(height: 20),
 
               const _FieldLabel('Initial Evaluation', icon: Icons.fact_check_outlined),

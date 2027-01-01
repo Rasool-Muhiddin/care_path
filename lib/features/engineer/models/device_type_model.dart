@@ -6,12 +6,17 @@ class DeviceTypeModel {
   final Map<String, dynamic> setupSchema;
   final bool isActive;
 
+  /// The diagnoses it treats (DiagnosisType.apiValue); doctors can choose its
+  /// devices only for these
+  final List<String> treats;
+
   const DeviceTypeModel({
     required this.id,
     required this.name,
     required this.description,
     required this.setupSchema,
     required this.isActive,
+    this.treats = const ['migraine', 'epilepsy'],
   });
 
   factory DeviceTypeModel.fromJson(Map<String, dynamic> json) {
@@ -21,6 +26,7 @@ class DeviceTypeModel {
       description: json['description'] as String? ?? '',
       setupSchema: (json['setup_schema'] as Map<String, dynamic>?) ?? const {},
       isActive: json['is_active'] as bool? ?? true,
+      treats: (json['treats'] as List?)?.cast<String>() ?? const ['migraine', 'epilepsy'],
     );
   }
 }
@@ -30,16 +36,19 @@ class DeviceTypePayload {
   final String name;
   final String description;
   final bool isActive;
+  final List<String> treats;
 
   const DeviceTypePayload({
     required this.name,
     this.description = '',
     this.isActive = true,
+    required this.treats,
   });
 
   Map<String, dynamic> toJson() => {
         'name': name,
         'description': description,
         'is_active': isActive,
+        'treats': treats,
       };
 }

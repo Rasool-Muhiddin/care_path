@@ -12,7 +12,7 @@ import '../../features/doctor/screens/doctor_home_screen.dart';
 import '../../features/discussion/presentation/discussion_room_screen.dart';
 import '../../features/engineer/screens/add_device_screen.dart';
 import '../../features/engineer/screens/engineer_home_screen.dart';
-import '../../features/patient/screens/patient_home_screen.dart';
+import '../../features/diagnoses/patient_home_gate.dart';
 import '../auth/auth_state.dart';
 import '../permissions/route_guard.dart';
 import 'splash_gate.dart';
@@ -38,7 +38,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
         path: '/patient',
-        builder: (context, state) => const PatientHomeScreen(),
+        builder: (context, state) => const PatientHomeGate(),
         routes: [
           // extra = حالة الحالة المعروفة (CaseStatus) لعرض إشعار الإغلاق فوراً؛
           // بلا extra (من إشعار) تأتي الحالة مع أول تحميل للرسائل.

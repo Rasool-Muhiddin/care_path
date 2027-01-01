@@ -75,17 +75,22 @@ class SessionModel {
 class NewSessionPayload {
   final int caseId;
 
-  /// Validated in the End Session dialog (StimulationCurrentInput.apiValue)
-  final String stimulationCurrent;
+  /// Validated in the End Session dialog (StimulationCurrentInput.apiValue);
+  /// null for a device without one (peripheral neuropathy)
+  final String? stimulationCurrent;
+
+  /// Peripheral neuropathy: measured by the timer, or asked for yesterday
+  final int? durationMinutes;
 
   /// Yesterday as the server named it ("2026-12-26"); null = today's session
   final String? forDate;
 
-  const NewSessionPayload({required this.caseId, required this.stimulationCurrent, this.forDate});
+  const NewSessionPayload({required this.caseId, this.stimulationCurrent, this.durationMinutes, this.forDate});
 
   Map<String, dynamic> toJson() => {
         'case': caseId,
-        'stimulation_current': stimulationCurrent,
+        if (stimulationCurrent != null) 'stimulation_current': stimulationCurrent,
+        if (durationMinutes != null) 'duration_minutes': durationMinutes,
         if (forDate != null) 'for_date': forDate,
         // UTC صريحاً: بدون إزاحة كان الخادم يفسّر الوقت المحلي على أنه UTC.
         // (للمريض يستبدله الخادم بوقته هو على أي حال)

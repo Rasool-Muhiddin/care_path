@@ -9,6 +9,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/ltr_scope.dart';
 import '../../../core/widgets/skeleton.dart';
+import '../../diagnoses/diagnosis_module.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
 import '../models/device_model.dart';
@@ -136,6 +137,14 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
   String _selectedDiseaseType = diseaseTypeChoicesFor(DiagnosisType.migraine).first.$1;
   Map<SeizureType, SeverityColor?> _seizureTypes = const {};
   final Map<SeizureType, String> _descriptions = {};
+  /// The fields of a diagnosis that has its own; kept while the doctor tries
+  /// another diagnosis
+  final Map<DiagnosisType, DiagnosisForm> _forms = {};
+  DiagnosisForm? get _form {
+    final module = moduleOf(_selectedDiagnosis);
+    return module == null ? null : _forms[_selectedDiagnosis] ??= module.newForm();
+  }
+
   _DurationUnit _durationUnit = _DurationUnit.minutes;
   bool _isSubmitting = false;
 
@@ -150,6 +159,9 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
     _symptomsController.dispose();
     _medicationsController.dispose();
     _totalSessionsController.dispose();
+    for (final form in _forms.values) {
+      form.dispose();
+    }
     super.dispose();
   }
 
@@ -162,12 +174,19 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
         : validateAge(_ageController.text) ?? validateGender(_selectedGender);
     if (problem != null) {
       setState(() => _showErrors = true);
+      _form?.validate(); // shows its own errors too
       // All required fields are at the top of the form
       _scrollController.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
     if (!formValid) return;
+    final form = _form;
+    final formProblem = form?.validate();
+    if (formProblem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(formProblem)));
+      return;
+    }
     // Migraine: _seizureTypes is empty
     if (chosenSeizureColors(_seizureTypes) == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(seizureColorMissing)));
@@ -194,16 +213,17 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               age: int.parse(_ageController.text.trim()),
               gender: _selectedGender!,
               diagnosisType: _selectedDiagnosis,
-              diseaseType: _selectedDiseaseType,
+              diseaseType: form != null ? null : _selectedDiseaseType,
               seizureColors: _selectedDiagnosis == DiagnosisType.epilepsy ? chosenSeizureColors(_seizureTypes)! : const {},
               seizureDescriptions: changedDescriptions(_descriptions, const {}),
-              monthlyEpisodeCount: int.tryParse(_monthlyEpisodeCountController.text.trim()),
-              episodeDurationMinutes: episodeDurationMinutes,
-              symptoms: _symptomsController.text.trim(),
-              currentMedications: _medicationsController.text.trim(),
-              totalSessionsPlanned: int.tryParse(_totalSessionsController.text.trim()),
+              monthlyEpisodeCount: form != null ? null : int.tryParse(_monthlyEpisodeCountController.text.trim()),
+              episodeDurationMinutes: form != null ? null : episodeDurationMinutes,
+              symptoms: form != null ? '' : _symptomsController.text.trim(),
+              currentMedications: form != null ? '' : _medicationsController.text.trim(),
+              totalSessionsPlanned: form != null ? null : int.tryParse(_totalSessionsController.text.trim()),
               initialEvaluation: _initialEvaluationController.text.trim(),
               treatmentPlan: _treatmentPlanController.text.trim(),
+              diagnosisFields: form?.toJson() ?? const {},
             ),
           );
       ref.invalidate(myCasesProvider);
@@ -353,34 +373,6 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  // --- Device selection (optional) ---
-                  _sectionTitle('Device (optional)', icon: Icons.memory_outlined, color: AppAccent.device),
-                  const SizedBox(height: 8),
-                  devicesAsync.when(
-                    loading: () => const SkeletonField(),
-                    error: (e, _) => _InlineErrorPanel(
-                      message: 'Failed to load devices: $e',
-                      onRetry: () => ref.invalidate(devicesListProvider(null)),
-                    ),
-                    data: (devices) => DropdownButtonFormField<DeviceModel>(
-                      initialValue: _selectedDevice,
-                      decoration: _dropdownDecoration(hint: 'Select device'),
-                      dropdownColor: AppGlassColors.baseDark,
-                      style: _Txt.body,
-                      iconEnabledColor: Colors.white70,
-                      hint: const Text('Select device', style: _Txt.hint),
-                      isExpanded: true,
-                      items: devices
-                          .map((d) => DropdownMenuItem(
-                                value: d,
-                                child: Text('${d.serialNumber} — ${d.deviceTypeName ?? "No type"}'),
-                              ))
-                          .toList(),
-                      onChanged: (value) => setState(() => _selectedDevice = value),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
                   // --- Diagnosis type ---
                   _sectionTitle('Diagnosis Type', icon: Icons.category_outlined, color: AppAccent.caseC),
                   const SizedBox(height: 8),
@@ -392,7 +384,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                     dropdownColor: AppGlassColors.baseDark,
                     style: _Txt.body,
                     iconEnabledColor: Colors.white70,
-                    items: DiagnosisType.values
+                    items: DiagnosisType.known
                         .map((d) => DropdownMenuItem(value: d, child: Text(d.label)))
                         .toList(),
                     onChanged: (value) {
@@ -403,6 +395,8 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                         // migraine types) — reset to the new diagnosis's first
                         // option whenever the diagnosis changes.
                         _selectedDiseaseType = diseaseTypeChoicesFor(value).first.$1;
+                        // Only devices that treat this diagnosis are listed
+                        if (_selectedDevice?.treats.contains(value.apiValue) == false) _selectedDevice = null;
                         // Seizure types are epilepsy-only: drop them on migraine
                         if (value != DiagnosisType.epilepsy) _seizureTypes = const {};
                       });
@@ -410,120 +404,161 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  // --- Disease sub-type — depends on the selected diagnosis:
-                  // epilepsy types when Epilepsy is chosen, migraine types when
-                  // Migraine is chosen. ---
-                  _sectionTitle('${_selectedDiagnosis.label} Type', icon: Icons.category_outlined, color: AppAccent.caseC),
+                  // --- Device selection (optional) ---
+                  _sectionTitle('Device (optional)', icon: Icons.memory_outlined, color: AppAccent.device),
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    // isExpanded: يأخذ عرض الحقل، والنص الطويل يلتف بدل أن يتجاوز الشاشة
-                    isExpanded: true,
-                    initialValue: _selectedDiseaseType,
-                    decoration: _dropdownDecoration(),
-                    dropdownColor: AppGlassColors.baseDark,
-                    style: _Txt.body,
-                    iconEnabledColor: Colors.white70,
-                    items: diseaseTypeChoicesFor(_selectedDiagnosis)
-                        .map((d) => DropdownMenuItem(value: d.$1, child: Text(d.$2)))
-                        .toList(),
-                    onChanged: (value) => setState(() => _selectedDiseaseType = value!),
+                  devicesAsync.when(
+                    loading: () => const SkeletonField(),
+                    error: (e, _) => _InlineErrorPanel(
+                      message: 'Failed to load devices: $e',
+                      onRetry: () => ref.invalidate(devicesListProvider(null)),
+                    ),
+                    data: (devices) => DropdownButtonFormField<DeviceModel>(
+                      // Another diagnosis, another list (and maybe no choice any more)
+                      key: ValueKey(_selectedDiagnosis),
+                      // A long name takes two lines
+                      itemHeight: null,
+                      isDense: false,
+                      initialValue: _selectedDevice,
+                      decoration: _dropdownDecoration(hint: 'Select device'),
+                      dropdownColor: AppGlassColors.baseDark,
+                      style: _Txt.body,
+                      iconEnabledColor: Colors.white70,
+                      hint: const Text('Select device', style: _Txt.hint),
+                      isExpanded: true,
+                      items: devices
+                          .where((d) => d.treats.contains(_selectedDiagnosis.apiValue))
+                          .map((d) => DropdownMenuItem(
+                                value: d,
+                                child: Text('${d.serialNumber} — ${d.deviceTypeName ?? "No type"}'),
+                              ))
+                          .toList(),
+                      onChanged: (value) => setState(() => _selectedDevice = value),
+                    ),
                   ),
                   const SizedBox(height: 20),
 
-                  // --- Seizure types: epilepsy only, several allowed, optional ---
-                  if (_selectedDiagnosis == DiagnosisType.epilepsy) ...[
-                    _sectionTitle('Seizure Type', icon: Icons.bolt_outlined, color: AppAccent.caseC),
+                  // A diagnosis with its own fields shows them instead of those below
+                  if (_form case final form?) ...[
+                    form.build(context, enabled: !_isSubmitting),
+                    const SizedBox(height: 20),
+                  ] else ...[
+                    // --- Disease sub-type — depends on the selected diagnosis:
+                    // epilepsy types when Epilepsy is chosen, migraine types when
+                    // Migraine is chosen. ---
+                    _sectionTitle('${_selectedDiagnosis.label} Type', icon: Icons.category_outlined, color: AppAccent.caseC),
                     const SizedBox(height: 8),
-                    SeizureTypeField(
-                      selected: _seizureTypes,
-                      enabled: !_isSubmitting,
-                      onChanged: (value) => setState(() => _seizureTypes = value),
-                      descriptions: _descriptions,
-                      onDescriptionChanged: (type, text) => _descriptions[type] = text,
+                    DropdownButtonFormField<String>(
+                      // isExpanded: يأخذ عرض الحقل، والنص الطويل يلتف بدل أن يتجاوز الشاشة
+                      isExpanded: true,
+                      initialValue: _selectedDiseaseType,
+                      decoration: _dropdownDecoration(),
+                      dropdownColor: AppGlassColors.baseDark,
+                      style: _Txt.body,
+                      iconEnabledColor: Colors.white70,
+                      items: diseaseTypeChoicesFor(_selectedDiagnosis)
+                          .map((d) => DropdownMenuItem(value: d.$1, child: Text(d.$2)))
+                          .toList(),
+                      onChanged: (value) => setState(() => _selectedDiseaseType = value!),
                     ),
                     const SizedBox(height: 20),
-                  ],
 
-                  // --- Symptoms ---
-                  _sectionTitle('Symptoms', icon: Icons.sick_outlined, color: AppAccent.caseC),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _symptomsController,
-                    maxLines: 2,
-                    style: _Txt.body,
-                    cursorColor: Colors.white,
-                    decoration: glassInputDecoration('', helperText: null)
-                        .copyWith(hintText: 'Describe the symptoms...', labelText: null),
-                  ),
-
-                  // --- Clinical details (epilepsy/migraine only) ---
-                  const SizedBox(height: 20),
-                  _sectionTitle('Diagnosis Details', icon: Icons.analytics_outlined, color: AppAccent.caseC),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Attacks per month and duration before treatment',
-                    style: _Txt.hint,
-                  ),
-                  const SizedBox(height: 8),
-                  // Captions above the fields (they wrap); the in-field label is
-                  // one line only and was cut to "attack..." on narrow phones.
-                  const Text('Average attacks / month', style: _Txt.body),
-                  const SizedBox(height: 6),
-                  TextFormField(
-                    controller: _monthlyEpisodeCountController,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    style: _Txt.body,
-                    cursorColor: Colors.white,
-                    decoration: glassInputDecoration('').copyWith(hintText: 'e.g. 8', labelText: null),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Average attack duration', style: _Txt.body),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _episodeDurationController,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          style: _Txt.body,
-                          cursorColor: Colors.white,
-                          decoration: glassInputDecoration('').copyWith(hintText: 'e.g. 4', labelText: null),
-                        ),
+                    // --- Seizure types: epilepsy only, several allowed, optional ---
+                    if (_selectedDiagnosis == DiagnosisType.epilepsy) ...[
+                      _sectionTitle('Seizure Type', icon: Icons.bolt_outlined, color: AppAccent.caseC),
+                      const SizedBox(height: 8),
+                      SeizureTypeField(
+                        selected: _seizureTypes,
+                        enabled: !_isSubmitting,
+                        onChanged: (value) => setState(() => _seizureTypes = value),
+                        descriptions: _descriptions,
+                        onDescriptionChanged: (type, text) => _descriptions[type] = text,
                       ),
-                      const SizedBox(width: 8),
-                      GlassContainer(
-                        borderRadius: 12,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<_DurationUnit>(
-                            value: _durationUnit,
-                            dropdownColor: AppGlassColors.baseDark,
+                      const SizedBox(height: 20),
+                    ],
+
+                    // --- Symptoms ---
+                    _sectionTitle('Symptoms', icon: Icons.sick_outlined, color: AppAccent.caseC),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _symptomsController,
+                      maxLines: 2,
+                      style: _Txt.body,
+                      cursorColor: Colors.white,
+                      decoration: glassInputDecoration('', helperText: null)
+                          .copyWith(hintText: 'Describe the symptoms...', labelText: null),
+                    ),
+
+                    // --- Clinical details (epilepsy/migraine only) ---
+                    const SizedBox(height: 20),
+                    _sectionTitle('Diagnosis Details', icon: Icons.analytics_outlined, color: AppAccent.caseC),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Attacks per month and duration before treatment',
+                      style: _Txt.hint,
+                    ),
+                    const SizedBox(height: 8),
+                    // Captions above the fields (they wrap); the in-field label is
+                    // one line only and was cut to "attack..." on narrow phones.
+                    const Text('Average attacks / month', style: _Txt.body),
+                    const SizedBox(height: 6),
+                    TextFormField(
+                      controller: _monthlyEpisodeCountController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: _Txt.body,
+                      cursorColor: Colors.white,
+                      decoration: glassInputDecoration('').copyWith(hintText: 'e.g. 8', labelText: null),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('Average attack duration', style: _Txt.body),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _episodeDurationController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             style: _Txt.body,
-                            iconEnabledColor: Colors.white70,
-                            items: const [
-                              DropdownMenuItem(value: _DurationUnit.minutes, child: Text('min')),
-                              DropdownMenuItem(value: _DurationUnit.hours, child: Text('hour')),
-                            ],
-                            onChanged: (value) => setState(() => _durationUnit = value!),
+                            cursorColor: Colors.white,
+                            decoration: glassInputDecoration('').copyWith(hintText: 'e.g. 4', labelText: null),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _medicationsController,
-                    maxLines: 2,
-                    style: _Txt.body,
-                    cursorColor: Colors.white,
-                    decoration: glassInputDecoration(
-                      'Current medications',
-                      helperText: null,
-                    ).copyWith(hintText: 'Enter medication names...'),
-                  ),
-                  const SizedBox(height: 20),
+                        const SizedBox(width: 8),
+                        GlassContainer(
+                          borderRadius: 12,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<_DurationUnit>(
+                              value: _durationUnit,
+                              dropdownColor: AppGlassColors.baseDark,
+                              style: _Txt.body,
+                              iconEnabledColor: Colors.white70,
+                              items: const [
+                                DropdownMenuItem(value: _DurationUnit.minutes, child: Text('min')),
+                                DropdownMenuItem(value: _DurationUnit.hours, child: Text('hour')),
+                              ],
+                              onChanged: (value) => setState(() => _durationUnit = value!),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _medicationsController,
+                      maxLines: 2,
+                      style: _Txt.body,
+                      cursorColor: Colors.white,
+                      decoration: glassInputDecoration(
+                        'Current medications',
+                        helperText: null,
+                      ).copyWith(hintText: 'Enter medication names...'),
+                    ),
+                    const SizedBox(height: 20),
+
+                  ],
 
                   // --- Initial evaluation ---
                   _sectionTitle('Initial Evaluation', icon: Icons.fact_check_outlined, color: AppAccent.doctor),
@@ -538,25 +573,27 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  // --- Total sessions planned (optional) ---
-                  _sectionTitle('Total Sessions Planned (optional)',
-                      icon: Icons.format_list_numbered, color: AppAccent.doctor),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Used to show the patient how many sessions remain — leave blank if not decided yet',
-                    style: _Txt.hint,
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _totalSessionsController,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    style: _Txt.body,
-                    cursorColor: Colors.white,
-                    decoration:
-                        glassInputDecoration('').copyWith(hintText: 'e.g. 20', labelText: null),
-                  ),
-                  const SizedBox(height: 20),
+                  if (_form == null) ...[
+                    // --- Total sessions planned (optional) ---
+                    _sectionTitle('Total Sessions Planned (optional)',
+                        icon: Icons.format_list_numbered, color: AppAccent.doctor),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Used to show the patient how many sessions remain — leave blank if not decided yet',
+                      style: _Txt.hint,
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _totalSessionsController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: _Txt.body,
+                      cursorColor: Colors.white,
+                      decoration:
+                          glassInputDecoration('').copyWith(hintText: 'e.g. 20', labelText: null),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
 
                   // --- Treatment plan ---
                   Row(

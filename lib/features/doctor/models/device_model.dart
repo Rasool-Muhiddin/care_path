@@ -12,6 +12,9 @@ class DeviceModel {
   final String status;
   final bool isAvailable;
 
+  /// The diagnoses it can be chosen for (DiagnosisType.apiValue)
+  final List<String> treats;
+
   const DeviceModel({
     required this.id,
     required this.serialNumber,
@@ -21,6 +24,7 @@ class DeviceModel {
     this.clinicName,
     required this.status,
     required this.isAvailable,
+    this.treats = const ['migraine', 'epilepsy'],
   });
 
   factory DeviceModel.fromJson(Map<String, dynamic> json) {
@@ -36,6 +40,7 @@ class DeviceModel {
       // الـ backend يرجع is_available دائماً، لكن نتعامل بأمان مع القيمة
       // المفقودة (مثلاً استجابات قديمة مخزّنة) باعتبار الجهاز متاحاً
       isAvailable: json['is_available'] as bool? ?? true,
+      treats: (json['treats'] as List?)?.cast<String>() ?? const ['migraine', 'epilepsy'],
     );
   }
 }

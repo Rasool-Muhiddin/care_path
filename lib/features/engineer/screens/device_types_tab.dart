@@ -6,6 +6,7 @@ import '../../../core/widgets/glass_container.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/skeleton.dart';
+import '../../doctor/models/case_model.dart' show DiagnosisType;
 import '../engineer_providers.dart';
 import '../models/device_type_model.dart';
 import 'add_device_type_dialog.dart';
@@ -141,6 +142,11 @@ class _DeviceTypeTile extends ConsumerWidget {
                   const SizedBox(height: 2),
                   Text(type.description, style: AppText.tileSubtitle),
                 ],
+                const SizedBox(height: 2),
+                Text(
+                  'Treats: ${[for (final d in DiagnosisType.known) if (type.treats.contains(d.apiValue)) d.label].join(', ')}',
+                  style: AppText.tileSubtitle,
+                ),
               ],
             ),
           ),

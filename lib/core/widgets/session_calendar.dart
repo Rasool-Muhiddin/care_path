@@ -114,6 +114,7 @@ class SessionCalendar extends StatefulWidget {
     required this.sessions,
     required this.strings,
     this.showCurrent = false,
+    this.hasCurrent = true,
     this.attacks,
     this.types,
   }) : assert(!showCurrent || types != null);
@@ -126,6 +127,10 @@ class SessionCalendar extends StatefulWidget {
   /// that occurred) and its stimulation current, smaller, below it ("—" for a
   /// session without one). The patient's calendar keeps the compact cells.
   final bool showCurrent;
+
+  /// False for treatments without a stimulation current: not even "—" in the
+  /// details of a day
+  final bool hasCurrent;
 
   /// Counted on the Baghdad day they happened (not the day they were logged)
   /// and shown only with [showCurrent]. Null = unknown (not loaded).
@@ -245,6 +250,7 @@ class _SessionCalendarState extends State<SessionCalendar> {
             sessions: _byDay[_selectedKey] ?? const [],
             attacks: widget.showCurrent && widget.attacks != null ? _attacksByDay[_selectedKey] ?? const [] : null,
             types: widget.types,
+            hasCurrent: widget.hasCurrent,
             strings: s,
           ),
         ],
@@ -598,6 +604,7 @@ class _DayDetails extends StatelessWidget {
     required this.sessions,
     required this.attacks,
     required this.types,
+    required this.hasCurrent,
     required this.strings,
   });
 
@@ -607,6 +614,7 @@ class _DayDetails extends StatelessWidget {
   /// Null = not shown (patient calendar, or attacks not loaded)
   final List<AttackEventModel>? attacks;
   final AttackTypes? types;
+  final bool hasCurrent;
   final SessionCalendarStrings strings;
 
   static String _dateTime(DateTime d) {
@@ -669,10 +677,11 @@ class _DayDetails extends StatelessWidget {
                     Text(strings.loggedLate(_dateTime(session.createdAt)), style: hint.copyWith(color: AppAccent.caseC))
                   else
                     Text('${strings.timeLabel}: ${_two(t.hour)}:${_two(t.minute)}', style: hint),
-                  Text(
-                    '${strings.currentLabel}: ${session.stimulationCurrentWithUnit}',
-                    style: hint,
-                  ),
+                  if (hasCurrent)
+                    Text(
+                      '${strings.currentLabel}: ${session.stimulationCurrentWithUnit}',
+                      style: hint,
+                    ),
                   if (session.durationMinutes != null)
                     Text(strings.durationLabel(session.durationMinutes!), style: hint),
                 ],

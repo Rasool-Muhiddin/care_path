@@ -13,7 +13,9 @@ import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../chat/logic/engineer_inbox_notifier.dart';
+import '../../diagnoses/diagnosis_module.dart';
 import '../../doctor/models/case_model.dart';
+import '../../pnp/pnp_repository.dart';
 import '../../visits/visit_repository.dart';
 import '../../visits/visits_entry_card.dart';
 import '../engineer_providers.dart';
@@ -49,6 +51,7 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(engineerCaseSessionsProvider(caseModel.id));
     ref.invalidate(caseAttacksProvider(caseModel.id));
+    ref.invalidate(symptomCheckInsProvider(caseModel.id));
     ref.invalidate(caseVisitsProvider);
     await Future.wait([
       ref.read(engineerCaseSessionsProvider(caseModel.id).future),
@@ -101,71 +104,75 @@ class EngineerPatientDetailsScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   VisitsEntryCard(caseModel: c, canCreate: false),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StatBox(
-                          icon: Icons.calendar_today_rounded,
-                          accent: _Accent.days,
-                          label: 'Required sessions',
-                          value: '${baghdadToday().difference(baghdadDayOf(c.createdAt)).inDays + 1}',
+                  if (moduleOf(c.diagnosisType) case final module?)
+                    module.staffDetails(c, sessions: engineerCaseSessionsProvider(c.id))
+                  else ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _StatBox(
+                            icon: Icons.calendar_today_rounded,
+                            accent: _Accent.days,
+                            label: 'Required sessions',
+                            value: '${baghdadToday().difference(baghdadDayOf(c.createdAt)).inDays + 1}',
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _StatBox(
-                          icon: Icons.event_note_rounded,
-                          accent: _Accent.sessions,
-                          label: 'Sessions recorded',
-                          value: '${c.completedSessionsCount}',
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _StatBox(
+                            icon: Icons.event_note_rounded,
+                            accent: _Accent.sessions,
+                            label: 'Sessions recorded',
+                            value: '${c.completedSessionsCount}',
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  const _SectionHeader(
-                    icon: Icons.badge_outlined,
-                    accent: _Accent.status,
-                    title: 'Case Summary',
-                  ),
-                  const SizedBox(height: 10),
-                  CaseSummarySection(caseModel: c),
-                  const SizedBox(height: 28),
-                  _SectionHeader(
-                    icon: Icons.history_rounded,
-                    accent: _Accent.sessions,
-                    title: 'Session History',
-                    subtitle: sessionsAsync.hasValue ? '${sessionsAsync.value!.length} sessions logged' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  sessionsAsync.when(
-                    loading: () => const SkeletonCalendar(staff: true),
-                    error: (e, _) => GlassContainer(
-                      padding: const EdgeInsets.all(14),
-                      child: Text('Failed to load sessions: $e', style: AppText.error),
+                      ],
                     ),
-                    data: (sessions) => StaffSessionCalendar(
+                    const SizedBox(height: 20),
+                    const _SectionHeader(
+                      icon: Icons.badge_outlined,
+                      accent: _Accent.status,
+                      title: 'Case Summary',
+                    ),
+                    const SizedBox(height: 10),
+                    CaseSummarySection(caseModel: c),
+                    const SizedBox(height: 28),
+                    _SectionHeader(
+                      icon: Icons.history_rounded,
+                      accent: _Accent.sessions,
+                      title: 'Session History',
+                      subtitle: sessionsAsync.hasValue ? '${sessionsAsync.value!.length} sessions logged' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    sessionsAsync.when(
+                      loading: () => const SkeletonCalendar(staff: true),
+                      error: (e, _) => GlassContainer(
+                        padding: const EdgeInsets.all(14),
+                        child: Text('Failed to load sessions: $e', style: AppText.error),
+                      ),
+                      data: (sessions) => StaffSessionCalendar(
+                        caseModel: c,
+                        sessions: sessions,
+                        empty: const GlassContainer(
+                          padding: EdgeInsets.all(14),
+                          child: Text('No sessions logged yet for this case.', style: _Txt.sectionSubtitle),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    const _SectionHeader(
+                      icon: Icons.bolt_rounded,
+                      accent: _Accent.chart,
+                      title: 'Attacks',
+                      subtitle: 'Attacks logged by the patient. The detailed statistics compare them '
+                          'with sessions over any period.',
+                    ),
+                    const SizedBox(height: 10),
+                    AttackSummaryCard(
                       caseModel: c,
-                      sessions: sessions,
-                      empty: const GlassContainer(
-                        padding: EdgeInsets.all(14),
-                        child: Text('No sessions logged yet for this case.', style: _Txt.sectionSubtitle),
-                      ),
+                      sessionsProvider: engineerCaseSessionsProvider(c.id),
                     ),
-                  ),
-                  const SizedBox(height: 28),
-                  const _SectionHeader(
-                    icon: Icons.bolt_rounded,
-                    accent: _Accent.chart,
-                    title: 'Attacks',
-                    subtitle: 'Attacks logged by the patient. The detailed statistics compare them '
-                        'with sessions over any period.',
-                  ),
-                  const SizedBox(height: 10),
-                  AttackSummaryCard(
-                    caseModel: c,
-                    sessionsProvider: engineerCaseSessionsProvider(c.id),
-                  ),
+                  ],
                   const SizedBox(height: 24),
                 ],
               ),

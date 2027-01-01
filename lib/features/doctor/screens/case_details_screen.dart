@@ -12,6 +12,7 @@ import '../../../core/widgets/staff_session_calendar.dart';
 import '../../attack_stats/attack_statistics_screen.dart';
 import '../../case_summary/case_summary_section.dart';
 import '../../chat/logic/chat_notifier.dart';
+import '../../diagnoses/diagnosis_module.dart';
 import '../../visits/visits_entry_card.dart';
 import '../doctor_providers.dart';
 import '../models/case_model.dart';
@@ -107,6 +108,10 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
   Future<void> _edit() async {
     final updated = await showEditCaseSheet(context, _case);
     if (updated == null || !mounted) return;
+    _saved(updated);
+  }
+
+  void _saved(CaseModel updated) {
     setState(() => _case = updated);
     ref.invalidate(myCasesProvider);
     ref.invalidate(caseSessionsProvider(updated.id));
@@ -159,100 +164,104 @@ class _CaseDetailsScreenState extends ConsumerState<CaseDetailsScreen> {
                 const SizedBox(height: 12),
                 VisitsEntryCard(caseModel: c, canCreate: true),
                 const SizedBox(height: 12),
-                // --- Quick stats: days since registration & sessions
-                // recorded, shown prominently at the top so the doctor sees
-                // this at a glance for every case (same key numbers the
-                // patient tracks about their own case). ---
-                Row(
-                  children: [
-                    Expanded(
-                      child: _StatBox(
-                        icon: Icons.calendar_today_outlined,
-                        label: 'Required sessions',
-                        value: '${_daysSinceRegistration(c.createdAt)}',
-                        color: AppAccent.caseC,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatBox(
-                        icon: Icons.event_note_outlined,
-                        label: 'Sessions recorded',
-                        value: '${c.completedSessionsCount}',
-                        color: AppAccent.patient,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                // --- Read-only summary ---
-                const SectionHeader(
-                  titleStyle: _Txt.sectionTitleMedium,
-                  icon: Icons.info_outline,
-                  color: AppAccent.caseC,
-                  title: 'Case Summary',
-                ),
-                const SizedBox(height: 10),
-                CaseSummarySection(caseModel: c),
-
-                const SizedBox(height: 28),
-                sessionsAsync.when(
-                  loading: () => const Skeleton(child: SkeletonHeader()),
-                  error: (_, __) => const SizedBox.shrink(),
-                  data: (sessions) => SectionHeader(
-                    titleStyle: _Txt.sectionTitleMedium,
-                    icon: Icons.history_outlined,
-                    color: AppAccent.patient,
-                    title: 'Session History',
-                    subtitleSpans: [
-                      TextSpan(
-                        text: '${sessions.length}',
-                        style: TextStyle(
-                          color: AppAccent.patient,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          shadows: [
-                            Shadow(color: AppAccent.patient.withValues(alpha: 0.55), blurRadius: 14),
-                          ],
+                if (moduleOf(c.diagnosisType) case final module?)
+                  module.staffDetails(c, sessions: caseSessionsProvider(c.id), onChanged: _saved)
+                else ...[
+                  // --- Quick stats: days since registration & sessions
+                  // recorded, shown prominently at the top so the doctor sees
+                  // this at a glance for every case (same key numbers the
+                  // patient tracks about their own case). ---
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _StatBox(
+                          icon: Icons.calendar_today_outlined,
+                          label: 'Required sessions',
+                          value: '${_daysSinceRegistration(c.createdAt)}',
+                          color: AppAccent.caseC,
                         ),
                       ),
-                      const TextSpan(text: ' sessions logged'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _StatBox(
+                          icon: Icons.event_note_outlined,
+                          label: 'Sessions recorded',
+                          value: '${c.completedSessionsCount}',
+                          color: AppAccent.patient,
+                        ),
+                      ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                sessionsAsync.when(
-                  loading: () => const SkeletonCalendar(staff: true),
-                  error: (e, _) => _InlineStatePanel(
-                    icon: Icons.error_outline,
-                    color: AppAccent.unlinked,
-                    message: 'Failed to load sessions: $e',
-                    isError: true,
-                    onRetry: () => ref.invalidate(caseSessionsProvider(c.id)),
+                  const SizedBox(height: 20),
+
+                  // --- Read-only summary ---
+                  const SectionHeader(
+                    titleStyle: _Txt.sectionTitleMedium,
+                    icon: Icons.info_outline,
+                    color: AppAccent.caseC,
+                    title: 'Case Summary',
                   ),
-                  data: (sessions) => StaffSessionCalendar(
-                    caseModel: c,
-                    sessions: sessions,
-                    empty: const _InlineStatePanel(
-                      icon: Icons.event_busy_outlined,
+                  const SizedBox(height: 10),
+                  CaseSummarySection(caseModel: c),
+
+                  const SizedBox(height: 28),
+                  sessionsAsync.when(
+                    loading: () => const Skeleton(child: SkeletonHeader()),
+                    error: (_, __) => const SizedBox.shrink(),
+                    data: (sessions) => SectionHeader(
+                      titleStyle: _Txt.sectionTitleMedium,
+                      icon: Icons.history_outlined,
                       color: AppAccent.patient,
-                      message: 'No sessions logged yet for this case.',
+                      title: 'Session History',
+                      subtitleSpans: [
+                        TextSpan(
+                          text: '${sessions.length}',
+                          style: TextStyle(
+                            color: AppAccent.patient,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            shadows: [
+                              Shadow(color: AppAccent.patient.withValues(alpha: 0.55), blurRadius: 14),
+                            ],
+                          ),
+                        ),
+                        const TextSpan(text: ' sessions logged'),
+                      ],
                     ),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  sessionsAsync.when(
+                    loading: () => const SkeletonCalendar(staff: true),
+                    error: (e, _) => _InlineStatePanel(
+                      icon: Icons.error_outline,
+                      color: AppAccent.unlinked,
+                      message: 'Failed to load sessions: $e',
+                      isError: true,
+                      onRetry: () => ref.invalidate(caseSessionsProvider(c.id)),
+                    ),
+                    data: (sessions) => StaffSessionCalendar(
+                      caseModel: c,
+                      sessions: sessions,
+                      empty: const _InlineStatePanel(
+                        icon: Icons.event_busy_outlined,
+                        color: AppAccent.patient,
+                        message: 'No sessions logged yet for this case.',
+                      ),
+                    ),
+                  ),
 
-                const SizedBox(height: 28),
-                const SectionHeader(
-                  titleStyle: _Txt.sectionTitleMedium,
-                  icon: Icons.bolt_outlined,
-                  color: AppAccent.caseC,
-                  title: 'Attacks',
-                  subtitleText: 'Attacks logged by the patient. The detailed statistics compare them '
-                      'with sessions over any period.',
-                ),
-                const SizedBox(height: 10),
-                AttackSummaryCard(caseModel: c, sessionsProvider: caseSessionsProvider(c.id)),
+                  const SizedBox(height: 28),
+                  const SectionHeader(
+                    titleStyle: _Txt.sectionTitleMedium,
+                    icon: Icons.bolt_outlined,
+                    color: AppAccent.caseC,
+                    title: 'Attacks',
+                    subtitleText: 'Attacks logged by the patient. The detailed statistics compare them '
+                        'with sessions over any period.',
+                  ),
+                  const SizedBox(height: 10),
+                  AttackSummaryCard(caseModel: c, sessionsProvider: caseSessionsProvider(c.id)),
+                ],
               ],
             ),
           ),

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../features/doctor/models/case_model.dart' show DiagnosisType;
 import '../auth/token_storage.dart';
 import 'api_endpoints.dart';
 
@@ -24,7 +25,9 @@ class ApiClient {
         baseUrl: ApiEndpoints.api,
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
-        headers: _clientHeaders,
+        // Without it the server takes the app for an older one that does not know
+        // the newer diagnoses (cases/app_support.py)
+        headers: {..._clientHeaders, 'X-Axon-Diagnoses': DiagnosisType.header},
       ),
     );
     _dio.interceptors.add(_authInterceptor());
@@ -200,7 +203,11 @@ class ApiClient {
     final data = e.response?.data;
     String message = 'حدث خطأ غير متوقع';
     if (data is Map && data.isNotEmpty) {
-      final first = data.values.first;
+      // {"pnp": {"symptoms": "..."}}: the errors of a nested object
+      Object? first = data.values.first;
+      while (first is Map && first.isNotEmpty) {
+        first = first.values.first;
+      }
       message = first is List ? first.join(', ') : first.toString();
     }
     return ApiException(message, statusCode: status);

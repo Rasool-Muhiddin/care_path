@@ -45,11 +45,18 @@ import 'package:axon/features/visits/case_visit_model.dart';
 import 'package:axon/features/visits/visit_form_screen.dart';
 import 'package:axon/features/visits/visit_repository.dart';
 import 'package:axon/features/visits/visits_screen.dart';
+import 'package:axon/features/diagnoses/patient_home_gate.dart';
+import 'package:axon/features/pnp/models/pnp_details.dart';
+import 'package:axon/features/pnp/pnp_repository.dart';
+import 'package:axon/features/pnp/screens/session_dialogs.dart';
+import 'package:axon/features/pnp/widgets/severity_slider.dart';
+import 'package:axon/features/pnp/widgets/toggle_chip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/layout_audit.dart';
+import 'support/pnp_data.dart';
 import 'support/seizure_colors.dart';
 
 // ---------------------------------------------------------------- fixtures
@@ -298,13 +305,14 @@ Future<void> _audit(
   Future<void> Function(WidgetTester tester)? interact,
   bool arabic = false,
   Set<String> allow = const {},
+  double height = 4000,
 }) async {
   await loadAuditFonts();
   if (arabic && !arabicFontAvailable) {
     markTestSkipped('No Arabic-capable font found for "$name"');
     return;
   }
-  final problems = await auditScreen(tester, screen, overrides: overrides, interact: interact, allow: allow);
+  final problems = await auditScreen(tester, screen, overrides: overrides, interact: interact, allow: allow, height: height);
   _found[name] = problems;
   expect(problems, isEmpty, reason: '$name at ${phoneWidth.toInt()} dp, text x$textScale:\n  ${problems.join('\n  ')}');
 }
@@ -420,6 +428,49 @@ void main() {
           await t.tap(find.byTooltip('Edit case'));
           await t.pumpAndSettle();
           expect(find.text('Save Changes'), findsOneWidget, reason: 'edit sheet did not open');
+        }));
+  });
+
+  group('peripheral neuropathy', () {
+    List<Override> data(UserRole role, CaseModel c, {DateTime? startedAt}) => [
+          ..._common(role, c),
+          mySessionsProvider.overrideWith((ref) async => pnpSessions),
+          doctor.caseSessionsProvider.overrideWith((ref, id) async => pnpSessions),
+          engineer.engineerCaseSessionsProvider.overrideWith((ref, id) async => pnpSessions),
+          symptomCheckInsProvider.overrideWith((ref, id) async => pnpCheckIns),
+          sessionTimerStoreProvider.overrideWithValue(FakeTimerStore(startedAt)),
+        ];
+    final c = pnpCase();
+    testWidgets('patient home', (t) => _audit(t, 'pnp patient home', const PatientHomeGate(),
+        data(UserRole.patient, c), arabic: true));
+    testWidgets('patient home — completed', (t) => _audit(t, 'pnp patient completed', const PatientHomeGate(),
+        data(UserRole.patient, pnpCase(planned: 3)), arabic: true));
+    testWidgets('symptom check-in', (t) => _audit(t, 'pnp check-in',
+        _opener((context, ref) => showSymptomCheckIn(context,
+            history: SymptomHistory(c.pnp!, pnpSessions, pnpCheckIns), sessionId: 1)),
+        data(UserRole.patient, c), interact: _tapOpen, arabic: true));
+    testWidgets('yesterday dialog', (t) => _audit(t, 'pnp yesterday',
+        _opener((context, ref) => askYesterdayMinutes(context, 30)), data(UserRole.patient, c),
+        interact: _tapOpen, arabic: true));
+    testWidgets('case details', (t) => _audit(t, 'pnp case details', CaseDetailsScreen(caseModel: c),
+        data(UserRole.doctor, c)));
+    testWidgets('case details — completed', (t) => _audit(t, 'pnp case completed',
+        CaseDetailsScreen(caseModel: pnpCase(planned: 3, type: 'cipn')), data(UserRole.doctor, c)));
+    testWidgets('engineer patient details', (t) => _audit(t, 'pnp engineer details',
+        EngineerPatientDetailsScreen(caseModel: pnpCase(type: 'uremic')), data(UserRole.engineer, c)));
+    testWidgets('edit case', (t) => _audit(t, 'pnp edit case', CaseDetailsScreen(caseModel: c),
+        data(UserRole.doctor, c), interact: (t) => t.tap(find.byTooltip('Edit case'))));
+    testWidgets('new case with every problem shown', (t) => _audit(t, 'pnp new case', const AddCaseScreen(),
+        data(UserRole.doctor, c), height: 6000, interact: (t) async {
+          await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField<DiagnosisType>));
+          await t.pumpAndSettle();
+          await t.tap(find.text('Peripheral Neuropathy (PNP)').last);
+          await t.pumpAndSettle();
+          for (final chip in find.byType(ToggleChip).evaluate().toList()) {
+            (chip.widget as ToggleChip).onTap!();
+          }
+          await t.pumpAndSettle();
+          expect(find.byType(SeveritySlider), findsNWidgets(PnpSymptom.values.length));
         }));
   });
 

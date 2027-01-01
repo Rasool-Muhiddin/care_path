@@ -51,50 +51,50 @@ class CaseSummarySection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Part(
+        SummaryPart(
           icon: Icons.history_toggle_off,
           color: AppAccent.caseC,
           title: 'Before treatment',
           caption: 'The patient\'s condition at registration',
           children: [
-            _Row('Age', c.age?.toString() ?? '—'),
-            _Row('Gender', c.gender?.label ?? '—'),
-            _Row('Diagnosis', c.diagnosisType.label),
-            _Row('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
+            SummaryRow('Age', c.age?.toString() ?? '—'),
+            SummaryRow('Gender', c.gender?.label ?? '—'),
+            SummaryRow('Diagnosis', c.diagnosisType.label),
+            SummaryRow('${c.diagnosisType.label} type', diseaseTypeLabel(c.diagnosisType, c.diseaseType)),
             if (c.diagnosisType == DiagnosisType.epilepsy)
               if (c.seizureColors.isNotEmpty)
                 _TypesRow(c)
               else
-                const _Row('Seizure types', '—'),
-            _Row('Average attacks / month', c.monthlyEpisodeCount?.toString() ?? '—'),
-            _Row(
+                const SummaryRow('Seizure types', '—'),
+            SummaryRow('Average attacks / month', c.monthlyEpisodeCount?.toString() ?? '—'),
+            SummaryRow(
               'Average attack duration',
               c.episodeDurationMinutes != null ? formatAttackDuration(c.episodeDurationMinutes! * 60) : '—',
             ),
-            _Row('Symptoms', _orDash(c.symptoms)),
-            _Row('Medications', _orDash(c.currentMedications)),
-            _Row('Initial evaluation', _orDash(c.initialEvaluation)),
-            _Row('Registered', _date(c.createdAt)),
+            SummaryRow('Symptoms', _orDash(c.symptoms)),
+            SummaryRow('Medications', _orDash(c.currentMedications)),
+            SummaryRow('Initial evaluation', _orDash(c.initialEvaluation)),
+            SummaryRow('Registered', _date(c.createdAt)),
           ],
         ),
         const SizedBox(height: 12),
-        _Part(
+        SummaryPart(
           icon: Icons.monitor_heart_outlined,
           color: AppAccent.patient,
           title: 'General Information',
           caption: 'Since the case was created — treatment starts on that day.',
           children: [
-            const _Row('Project Manager', projectManagerName),
-            _Row('Doctor', _orDash(c.doctorName)),
-            _Row('Status', c.status.label),
-            _Row(supervisingEngineersLabel(c.engineerNames), supervisingEngineersText(c.engineerNames)),
-            _Row('Treatment start', _date(c.createdAt)),
-            _Row('Sessions completed', sessionsValue),
-            _Row('Treatment plan', _orDash(c.treatmentPlan)),
-            _Row('Device', _orDash(c.deviceTypeName)),
-            _Row('Device serial number', _orDash(c.deviceSerialNumber)),
-            _Row('Clinic', _orDash(c.clinicName)),
-            _Row('Last updated', _date(c.updatedAt)),
+            const SummaryRow('Project Manager', projectManagerName),
+            SummaryRow('Doctor', _orDash(c.doctorName)),
+            SummaryRow('Status', c.status.label),
+            SummaryRow(supervisingEngineersLabel(c.engineerNames), supervisingEngineersText(c.engineerNames)),
+            SummaryRow('Treatment start', _date(c.createdAt)),
+            SummaryRow('Sessions completed', sessionsValue),
+            SummaryRow('Treatment plan', _orDash(c.treatmentPlan)),
+            SummaryRow('Device', _orDash(c.deviceTypeName)),
+            SummaryRow('Device serial number', _orDash(c.deviceSerialNumber)),
+            SummaryRow('Clinic', _orDash(c.clinicName)),
+            SummaryRow('Last updated', _date(c.updatedAt)),
           ],
         ),
       ],
@@ -102,8 +102,9 @@ class CaseSummarySection extends StatelessWidget {
   }
 }
 
-class _Part extends StatelessWidget {
-  const _Part({
+class SummaryPart extends StatelessWidget {
+  const SummaryPart({
+    super.key,
     required this.icon,
     required this.color,
     required this.title,
@@ -203,8 +204,8 @@ class _TypesRow extends StatelessWidget {
 /// column takes 2/5 of the width so long labels like "Average attack
 /// duration" fit on narrow phones and with large system fonts. An Arabic value
 /// (names) is written right to left but stays in the value column's left edge.
-class _Row extends StatelessWidget {
-  const _Row(this.label, this.value);
+class SummaryRow extends StatelessWidget {
+  const SummaryRow(this.label, this.value, {super.key});
   final String label;
   final String value;
 

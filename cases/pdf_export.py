@@ -944,7 +944,7 @@ def _statistics_section(pdf, case, sessions, attacks, types, first, last, fir):
         pdf.grid(headers, body, widths, header_styles=type_styles, **({"size": 7, "side_padding": 0.6} if shown else {}))
 
     pdf.subsection("Per month", (
-        f"Frequency Improvement Rate: {FIR_FORMULA}  ·  * partial month: attacks ÷ days covered × 30, from {MIN_DAYS} days on" if fir.before else f"FIR: {FIR_NOT_SET}"
+        f"Frequency Improvement Rate: {FIR_FORMULA}  ·  * partial month: attacks ÷ days × 30 (min. {MIN_DAYS} days)" if fir.before else f"FIR: {FIR_NOT_SET}"
     ))
     table(monthly, "Month", 24, lambda start, end: start.strftime("%b %Y"), [fir.month(row[0]) for row in monthly])
     _yearly_curve(pdf, [(row[0], row[4 + len(shown)]) for row in monthly], attacks, types, first, last)

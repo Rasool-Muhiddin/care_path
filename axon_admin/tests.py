@@ -271,7 +271,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         self.assertIn("Attacks: 7<", boxes)
         text = " ".join(re.sub(r"<[^>]+>", " ", boxes).split())
         for part in ("Red Generalized tonic clonic seizure: 3", "Green Typical absence seizure: 1",
-                     "Grey Unclassified: 2", "Grey Removed type: 1"):
+                     "White Type not set: 3"):
             self.assertIn(part, text)
         self.assertEqual(re.findall(r">(\d+) s<", boxes), ["100", "101", "102", "103", "104"])  # latest 5 only
         for model in (TreatmentSession, AttackEvent):
@@ -280,7 +280,7 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
     def test_records_summary_of_migraine_and_of_an_empty_case(self):
         _, boxes = self.records(self.case_1)
         self.assertIn("Attacks: 1<", boxes)
-        self.assertNotIn("nclassified", boxes)
+        self.assertNotIn("Type not set", boxes)
         _, boxes = self.records(self.orphan_case)
         self.assertIn("Sessions: 0<", boxes)
         self.assertIn("Attacks: 0<", boxes)
@@ -399,8 +399,18 @@ class CaseAdminTests(AdminWorldMixin, TestCase):
         # Remove by the check box, or by emptying the row
         self.save_types(("generalized_tonic", "red", "تصلّب", True), ("typical_absence", "green", "شرود"))
         self.assertEqual(self.stored_types(), expected[1:])
-        self.assertEqual(self.save_types().status_code, 302)
-        self.assertEqual(self.stored_types(), [])
+        self.assertContains(self.save_types(), "Select at least one seizure type")
+        self.assertEqual(self.stored_types(), expected[1:])
+
+        # A type with recorded attacks stays; another color is fine
+        AttackEvent.objects.create(
+            case=self.case_1, occurred_at=timezone.now(), duration_seconds=60, took_medication=False,
+            seizure_type="typical_absence",
+        )
+        self.assertContains(self.save_types(("generalized_tonic", "red", "")), "already has recorded attacks")
+        self.assertEqual(self.stored_types(), expected[1:])
+        self.assertEqual(self.save_types(("typical_absence", "blue", "شرود")).status_code, 302)
+        self.assertEqual(self.stored_types()[0]["color"], "blue")
 
     def test_seizure_types_table_errors(self):
         stored = {"code": "generalized_tc", "color": "red", "patient_description": "A"}

@@ -5,6 +5,7 @@ import 'package:axon/core/attacks/attack_repository.dart';
 import 'package:axon/core/attacks/attack_type.dart';
 import 'package:axon/core/time/baghdad_time.dart';
 import 'package:axon/core/widgets/attack_type_badge.dart';
+import 'package:axon/core/widgets/fir_panel.dart';
 import 'package:axon/core/widgets/session_calendar.dart';
 import 'package:axon/core/widgets/staff_session_calendar.dart';
 import 'package:axon/features/doctor/models/case_model.dart';
@@ -293,7 +294,7 @@ void main() {
       expect(tester.getCenter(current).dy, greaterThan(tester.getCenter(find.text('20')).dy));
       final countStyle = tester.widget<Text>(count).style!;
       final currentStyle = tester.widget<Text>(current).style!;
-      expect(tester.widget<AttackTypeBadge>(badge()).type, types.unclassified);
+      expect(tester.widget<AttackTypeBadge>(badge()).type, AttackType.notSet);
       expect(currentStyle.fontSize, lessThan(countStyle.fontSize!));
       expect(currentStyle.fontSize, greaterThanOrEqualTo(10));
       final cell = tester.getRect(cellOf('20'));
@@ -301,7 +302,7 @@ void main() {
         final r = tester.getRect(f);
         expect(r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5, isTrue);
       }
-      for (final line in [for (final t in types.assigned) t.label, 'Unclassified']) {
+      for (final line in [for (final t in types.assigned) t.label, 'Type not set']) {
         expect(find.text(line), findsOneWidget);
       }
     });
@@ -391,12 +392,12 @@ void main() {
               (b.type, b.text),
           ];
       expect(counts('20'),
-          [(red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (types.unclassified, '13')]);
+          [(red, '1'), (yellow, '1'), (blue, '1'), (green, '1'), (AttackType.notSet, '13')]);
       expect(counts('22'), [(yellow, '2')]);
       expect(counts('24'), isEmpty);
       // All five fit the ~45 px cell, in two rows of a readable size
       final cell = tester.getRect(cellOf('20'));
-      for (final t in [...types.assigned, types.unclassified]) {
+      for (final t in [...types.assigned, AttackType.notSet]) {
         final r = tester.getRect(find.descendant(of: cellOf('20'), matching: badge(t)));
         expect(cell.contains(r.topLeft) && cell.contains(r.bottomRight), isTrue, reason: t.label);
         expect(r.height, greaterThanOrEqualTo(11), reason: t.label);
@@ -406,11 +407,10 @@ void main() {
       await tester.tap(find.text('20'));
       await tester.pump();
       expect(find.text('Attacks: 17'), findsOneWidget);
-      expect(rows('Unclassified'), findsNWidgets(12));
-      expect(rows('Removed type'), findsOneWidget);
+      expect(rows('Type not set'), findsNWidgets(13));
       expect(rows(yellow.label), findsOneWidget);
       expect(find.text('13:00 · 9 s'), findsOneWidget);
-      expect(find.text('Unclassified / removed type'), findsOneWidget); // legend
+      expect(find.text('Type not set'), findsNWidgets(14)); // and the legend
     });
 
     testWidgets('a session logged a day late says so instead of a time', (tester) async {
@@ -461,6 +461,18 @@ void main() {
       await pumpStaff(tester, () async => [attack(1, utc(20))]);
       expect(badge(), findsOneWidget);
       expect(find.text('EMPTY'), findsNothing);
+    });
+
+    testWidgets('migraine attacks are red; the FIR follows the month shown', (tester) async {
+      await pumpStaff(tester, () async => [attack(1, utc(20))]);
+      expect(tester.widget<AttackTypeBadge>(badge()).type.color, SeverityColor.red.color);
+      expect(find.text('Attacks'), findsOneWidget); // legend
+      FirPanel panel() => tester.widget<FirPanel>(find.byType(FirPanel));
+      expect(panel().fir!.attacks, 1);
+      await tester.ensureVisible(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      expect(panel().fir, isNull); // after today
     });
 
     testWidgets('no sessions and no attacks: empty state', (tester) async {

@@ -6,10 +6,6 @@
     {"key": "blue", "label": "Blue", "color": "2563EB", "text_color": "FFFFFF"},
     {"key": "green", "label": "Green", "color": "22C55E", "text_color": "111827"}
   ],
-  "grey": {"color": "8B95A5", "text_color": "111827"},
-  "labels": {
-    "unclassified": "Unclassified",
-    "unclassified_when_selected": "Unclassified (no type recorded)",
-    "removed": "Removed type"
-  }
+  "no_type": {"label": "Type not set", "color_name": "White", "color": "FFFFFF", "text_color": "111827"},
+  "migraine": {"label": "Attacks", "color_name": "Red", "color": "D32F2F", "text_color": "FFFFFF"}
 }

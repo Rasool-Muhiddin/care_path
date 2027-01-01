@@ -3,10 +3,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from .attack_types import (
-    GREY, GREY_TEXT, MAX_SEIZURE_TYPES, REMOVED_LABEL, UNCLASSIFIED_LABEL, UNCLASSIFIED_LABEL_LONG,
-    AttackTypes, SeverityColor, assign_colors,
-)
+from .attack_types import MAX_SEIZURE_TYPES, AttackTypes, SeverityColor, assign_colors
 from .models import AttackEvent, Case
 
 SHARED = json.loads((Path(__file__).parent / "testdata/seizure_colors.json").read_text(encoding="utf-8"))
@@ -29,11 +26,12 @@ class AttackTypesTests(SimpleTestCase):
             [{"key": c.key, "label": c.label, "color": c.color, "text_color": c.text_color} for c in SeverityColor],
             SHARED["colors"],
         )
-        self.assertEqual({"color": GREY, "text_color": GREY_TEXT}, SHARED["grey"])
-        self.assertEqual(
-            {"unclassified": UNCLASSIFIED_LABEL, "unclassified_when_selected": UNCLASSIFIED_LABEL_LONG,
-             "removed": REMOVED_LABEL}, SHARED["labels"],
-        )
+        for diagnosis, key in (("epilepsy", "no_type"), ("migraine", "migraine")):
+            other = AttackTypes(case(diagnosis=diagnosis)).other
+            self.assertEqual(
+                {"label": other.label, "color_name": other.color_name, "color": other.color,
+                 "text_color": other.text_color}, SHARED[key],
+            )
         self.assertEqual(MAX_SEIZURE_TYPES, 4)
 
     def test_the_current_color_of_the_type(self):
@@ -53,23 +51,19 @@ class AttackTypesTests(SimpleTestCase):
         self.assertEqual(assign_colors(["c", "x", "y"], current), colors(red="x", yellow="y", green="c"))
         self.assertEqual(assign_colors(["a", "b"], None), colors(red="a", yellow="b"))
 
-    def test_grey_for_removed_and_missing_types(self):
+    def test_attacks_without_a_current_type_are_listed_only_if_there_are_any(self):
         types = AttackTypes(case(red="typical_absence"))
-        removed, missing = AttackEvent(seizure_type="generalized_tc"), AttackEvent()
-        self.assertEqual((types.of(removed).label, types.of(removed).color), ("Removed type", GREY))
-        self.assertEqual((types.of(missing).label, types.of(missing).color), ("Unclassified", GREY))
-        self.assertEqual([t.label for t in types.shown_for([missing])], ["Typical absence seizure", "Unclassified"])
-        shown = types.shown_for([missing, removed])
-        self.assertEqual([t.label for t in shown], ["Typical absence seizure", "Unclassified", "Removed type"])
-        attacks = [removed, missing, missing, AttackEvent(seizure_type="typical_absence")]
-        self.assertEqual(types.counts(attacks, shown), [1, 2, 1])
+        typed, removed, missing = AttackEvent(seizure_type="typical_absence"), AttackEvent(seizure_type="generalized_tc"), AttackEvent()
+        self.assertEqual((types.of(removed), types.of(missing)), (types.other, types.other))
+        for listed in (types.shown_for, types.legend_for):
+            self.assertEqual([t.label for t in listed([typed])], ["Typical absence seizure"])
+            self.assertEqual([t.label for t in listed([typed, missing])], ["Typical absence seizure", "Type not set"])
+        attacks = [removed, missing, missing, typed]
+        self.assertEqual(types.counts(attacks, types.shown_for(attacks)), [1, 3])
+        self.assertEqual([(t.label, n) for t, n in types.day_counts(attacks)], [("Typical absence seizure", 1), ("Type not set", 3)])
 
-    def test_seizure_type_called_unclassified_is_not_the_grey_one(self):
-        types = AttackTypes(case(red="unclassified"))
-        chosen, missing = types.of(AttackEvent(seizure_type="unclassified")), types.of(AttackEvent())
-        self.assertEqual((chosen.label, chosen.color_name), ("Unclassified", "Red"))
-        self.assertEqual((missing.label, missing.color_name), ("Unclassified (no type recorded)", "Grey"))
-
-    def test_migraine_has_no_types(self):
+    def test_migraine_has_no_types_and_is_red(self):
         types = AttackTypes(case(diagnosis="migraine"))
         self.assertEqual((types.assigned, types.shown_for([AttackEvent()])), ([], []))
+        self.assertEqual([(t.label, t.color_name) for t in types.legend_for([])], [("Attacks", "Red")])
+        self.assertEqual(types.day_counts([AttackEvent(), AttackEvent()]), [(types.other, 2)])

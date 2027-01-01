@@ -13,6 +13,7 @@ from treatments.models import TreatmentSession
 from .models import AttackEvent, Case, CaseStatus, SeizureType
 from .serializers import CaseSerializer
 from .test_attack_types import colors
+from .test_export import log_attack
 
 CASES = "/api/cases/"
 
@@ -562,7 +563,7 @@ class CaseSearchTests(CareWorldMixin, APITestCase):
 
 class SeizureTypeTests(CareWorldMixin, APITestCase):
     """Case.seizure_type_colors: epilepsy only, allowed codes and colors, none
-    of them twice, optional; most severe color first."""
+    of them twice, at least one; most severe color first."""
 
     THREE = colors(red="generalized_tc", yellow="focal_impaired", green="typical_absence")
 
@@ -601,12 +602,56 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
         self.assertEqual((response.status_code, response.data["seizure_type_colors"]), (200, new))
         case.refresh_from_db()
         self.assertEqual((case.seizure_type_colors, case.seizure_types), (new, ["typical_absence", "generalized_tc"]))
-        # Other edits leave them alone; [] removes them
+        # Other edits leave them alone
         self.assertEqual(self.patch(case, treatment_plan="x").data["seizure_type_colors"], new)
-        self.assertEqual(self.patch(case, seizure_type_colors=[]).data["seizure_type_colors"], [])
 
-    def test_optional(self):
-        self.assertEqual(self.created().seizure_type_colors, [])
+    def test_at_least_one(self):
+        for sent in ({}, {"seizure_type_colors": []}, {"seizure_types": []}):
+            self.assert_rejected(self.create(**sent), "seizure_type_colors")
+        case = self.created(seizure_type_colors=self.THREE)
+        for sent in ({"seizure_type_colors": []}, {"seizure_types": []}):
+            self.assert_rejected(self.patch(case, **sent), "seizure_type_colors")
+        self.assert_rejected(self.patch(self.case_1, diagnosis_type="epilepsy"), "seizure_type_colors")  # migraine
+        # An older case without any: everything else can still be changed
+        Case.objects.filter(pk=case.pk).update(seizure_type_colors=[])
+        self.assertEqual(self.patch(case, treatment_plan="x").status_code, 200)
+        self.assert_rejected(self.patch(case, seizure_type_colors=[], treatment_plan="x"), "seizure_type_colors")
+
+    def test_a_type_with_attacks_cannot_be_removed(self):
+        from django.core.exceptions import ValidationError
+
+        from .test_attack_types import colors as c
+
+        case = self.created(seizure_type_colors=self.THREE)
+        log_attack(case, timezone.now(), "generalized_tc")
+        without = c(yellow="focal_impaired", green="typical_absence")
+        for sent in ({"seizure_type_colors": without}, {"seizure_types": ["typical_absence"]}):
+            response = self.patch(case, **sent)
+            self.assert_rejected(response, "seizure_type_colors")
+            self.assertIn(
+                '"Generalized tonic clonic seizure" already has recorded attacks, so it cannot be removed. '
+                "Change its color instead.", str(response.data["seizure_type_colors"]),
+            )
+        case.refresh_from_db()
+        self.assertEqual(case.seizure_type_colors, self.THREE)
+        case.seizure_type_colors = without
+        with self.assertRaisesMessage(ValidationError, "Change its color instead."):
+            case.clean()
+        # Another color for it, and removing a type without attacks
+        new = c(yellow="typical_absence", blue="generalized_tc")
+        self.assertEqual(self.patch(case, seizure_type_colors=new).data["seizure_type_colors"], new)
+        # A type missing from before does not block other changes
+        log_attack(case, timezone.now(), "myoclonic_tc")
+        self.assertEqual(self.patch(case, seizure_type_colors=self.THREE).status_code, 200)
+
+    def test_back_to_epilepsy_needs_the_types_of_its_attacks(self):
+        case = self.created(seizure_type_colors=self.THREE)
+        log_attack(case, timezone.now(), "generalized_tc")
+        self.assertEqual(self.patch(case, diagnosis_type="migraine").status_code, 200)
+        self.assert_rejected(
+            self.patch(case, diagnosis_type="epilepsy", seizure_type_colors=self.THREE[1:]), "seizure_type_colors",
+        )
+        self.assertEqual(self.patch(case, diagnosis_type="epilepsy", seizure_type_colors=self.THREE).status_code, 200)
 
     def test_four_types_one_per_color(self):
         four = colors(red="generalized_tc", yellow="focal_impaired", blue="typical_absence", green="focal_preserved")
@@ -747,7 +792,6 @@ class SeizureTypeTests(CareWorldMixin, APITestCase):
             colors(red="generalized_tc", yellow="focal_impaired", blue="generalized_tonic", green="typical_absence"),
         )
         self.assertEqual(send("typical_absence"), colors(green="typical_absence"))
-        self.assertEqual(send(), [])
 
     def test_older_app_errors(self):
         five = ["generalized_tc", "focal_impaired", "typical_absence", "focal_preserved", "generalized_atonic"]
@@ -791,6 +835,15 @@ class AgeGenderTests(CareWorldMixin, APITestCase):
 
     def patch(self, **data):
         return self.client_for(self.doctor_a).patch(f"/api/cases/{self.case_1.pk}/", data, format="json")
+
+    def test_edit_the_attacks_before_treatment(self):
+        for value in (12, 0, None):
+            response = self.patch(monthly_episode_count=value)
+            self.assertEqual((response.status_code, response.data["monthly_episode_count"]), (200, value))
+        for bad in (-1, "x", 2.5):
+            response = self.patch(monthly_episode_count=bad)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("monthly_episode_count", response.data)
 
     def test_old_app_creates_a_case_without_them(self):
         response = self.create()

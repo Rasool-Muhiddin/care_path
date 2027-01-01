@@ -187,9 +187,10 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(formProblem)));
       return;
     }
-    // Migraine: _seizureTypes is empty
-    if (chosenSeizureColors(_seizureTypes) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(seizureColorMissing)));
+    final isEpilepsy = _selectedDiagnosis == DiagnosisType.epilepsy;
+    final typesProblem = isEpilepsy ? seizureTypesError(_seizureTypes) : null;
+    if (typesProblem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(typesProblem)));
       return;
     }
 
@@ -214,7 +215,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
               gender: _selectedGender!,
               diagnosisType: _selectedDiagnosis,
               diseaseType: form != null ? null : _selectedDiseaseType,
-              seizureColors: _selectedDiagnosis == DiagnosisType.epilepsy ? chosenSeizureColors(_seizureTypes)! : const {},
+              seizureColors: isEpilepsy ? _seizureTypes.cast() : const {},
               seizureDescriptions: changedDescriptions(_descriptions, const {}),
               monthlyEpisodeCount: form != null ? null : int.tryParse(_monthlyEpisodeCountController.text.trim()),
               episodeDurationMinutes: form != null ? null : episodeDurationMinutes,
@@ -463,7 +464,7 @@ class _AddCaseScreenState extends ConsumerState<AddCaseScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // --- Seizure types: epilepsy only, several allowed, optional ---
+                    // --- Seizure types: epilepsy only, at least one ---
                     if (_selectedDiagnosis == DiagnosisType.epilepsy) ...[
                       _sectionTitle('Seizure Type', icon: Icons.bolt_outlined, color: AppAccent.caseC),
                       const SizedBox(height: 8),

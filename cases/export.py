@@ -24,8 +24,9 @@ from openpyxl.utils import get_column_letter
 
 from devices.models import engineers_of_device
 
-from .attack_types import AttackTypes
+from .attack_types import AttackTypes, SeverityColor
 from .diagnoses import diagnosis_of
+from .fir import FIR_FORMULA, FIR_NOT_SET, FIR_TOO_EARLY, MIN_DAYS, CaseFir
 from .models import CaseStatus, CaseVisit, DiagnosisType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
@@ -41,9 +42,10 @@ _HEADER_FILL = PatternFill("solid", fgColor="1F3A5F")
 _SECTION_FONT = Font(bold=True, size=12, color="1F3A5F")
 _TITLE_FONT = Font(bold=True, size=14)
 _WRAP = Alignment(wrap_text=True, vertical="top")
-# Chart series that are not a seizure type: no color a type could have. Sessions
-# stay neutral here: their bar stands next to the one of a green seizure type.
-_SESSIONS_COLOR, _ALL_ATTACKS_COLOR = "CBD5E1", "8B5CF6"
+# Sessions stay neutral in the charts: their bar stands next to the one of a
+# green seizure type. Migraine attacks are red, as in the app.
+_SESSIONS_COLOR, _MIGRAINE_COLOR = "CBD5E1", SeverityColor.RED.color
+_WARNING_FONT = Font(bold=True, color="C2410C")
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +571,31 @@ def _show_labels(chart):
     chart.x_axis.title.overlay = chart.y_axis.title.overlay = False
 
 
+def _fir_column(ws, case, header_row, column, month_starts):
+    """FIR of each month below [header_row], and under the table what it means."""
+    _header_row(ws, header_row, ["FIR %"], start=column)
+    ws.column_dimensions[get_column_letter(column)].width = 20
+    fir = CaseFir(case)
+    row = header_row
+    for row, start in enumerate(month_starts, start=header_row + 1):
+        month = fir.month(start)
+        cell = ws.cell(row=row, column=column, value=month.value if month else None)
+        if month is None:
+            continue
+        if month.value is None:
+            cell.value = FIR_TOO_EARLY if month.too_early else "—"
+            cell.alignment = Alignment(horizontal="right")
+            continue
+        cell.number_format = '0.0"*"' if month.partial else ONE_DECIMAL_FMT
+        if month.value < 0:
+            cell.font = _WARNING_FONT
+    note = (
+        f"{FIR_FORMULA} (before treatment: {fir.before} attacks / month). Negative: more attacks than before. "
+        f"* Partial month: attacks ÷ days covered × 30, from {MIN_DAYS} days on." if fir.before else f"FIR %: {FIR_NOT_SET}"
+    )
+    ws.cell(row=row + 1, column=1, value=note).font = Font(italic=True, color="6B7280")
+
+
 def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     ws = wb.create_sheet("Comparison")
     shown = types.shown_for(attacks)
@@ -590,6 +617,7 @@ def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     weekly_header, weekly_last = table(1, "Weekly (weeks start on Saturday)", weekly)
     monthly_top = weekly_last + 3
     monthly_header, monthly_last = table(monthly_top, "Monthly", monthly)
+    _fir_column(ws, case, monthly_header, len(columns) + 1, [row[0] for row in monthly])
     ws.freeze_panes = "A3"
 
     # Charts on the monthly table when there is more than one month, else the
@@ -601,7 +629,7 @@ def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
     if last_row <= header:
         return
     periods = Reference(ws, min_col=1, min_row=header + 1, max_row=last_row)
-    chart_column = get_column_letter(len(columns) + 2)
+    chart_column = get_column_letter(len(columns) + 3)  # after the FIR and a gap
     last_count = len(_COMPARISON_BEFORE) + len(shown)
 
     if shown:
@@ -610,13 +638,13 @@ def _comparison_sheet(wb, case, sessions, attacks, types, date_from, date_to):
         bars = _stacked_bars(
             ws, [(f"{r[0]:%Y-%m}" if rows is monthly else r[0].isoformat(), r[2],
                   r[first_type:first_type + len(shown)]) for r in rows], shown,
-            len(columns) + 2 + _CHART_DATA_OFFSET,
+            len(columns) + 3 + _CHART_DATA_OFFSET,
         )
     else:
         bars = BarChart()
         bars.type = "col"
         bars.add_data(Reference(ws, min_col=3, max_col=4, min_row=header, max_row=last_row), titles_from_data=True)
-        for series, color in zip(bars.series, (_SESSIONS_COLOR, _ALL_ATTACKS_COLOR)):
+        for series, color in zip(bars.series, (_SESSIONS_COLOR, _MIGRAINE_COLOR)):
             series.graphicalProperties.solidFill = color
         bars.set_categories(periods)
     bars.title = f"Sessions vs attacks per {label}"

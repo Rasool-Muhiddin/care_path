@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/attacks/severity_color.dart';
@@ -12,8 +13,8 @@ import '../models/seizure_type.dart';
 import '../widgets/age_gender_fields.dart';
 import '../widgets/seizure_type_field.dart';
 
-/// Opens the "Edit Case" form (status, age, gender, total sessions planned, initial
-/// evaluation, treatment plan) in a modal bottom sheet. Resolves to the
+/// Opens the "Edit Case" form (status, age, gender, seizure types, attacks
+/// before treatment, total sessions planned, initial evaluation, treatment plan) in a modal bottom sheet. Resolves to the
 /// updated case after a successful save, or null if the doctor closed it.
 Future<CaseModel?> showEditCaseSheet(BuildContext context, CaseModel caseModel) {
   return showModalBottomSheet<CaseModel>(
@@ -99,6 +100,8 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   late final TextEditingController _ageController;
   late Map<SeizureType, SeverityColor?> _seizureTypes;
   late final Map<SeizureType, String> _descriptions = {...widget.caseModel.seizureDescriptions};
+  late final _monthlyEpisodeCountController =
+      TextEditingController(text: widget.caseModel.monthlyEpisodeCount?.toString() ?? '');
   late final TextEditingController _treatmentPlanController;
   late final TextEditingController _initialEvaluationController;
   late final TextEditingController _totalSessionsController;
@@ -120,6 +123,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
     _totalSessionsController =
         TextEditingController(text: widget.caseModel.totalSessionsPlanned?.toString() ?? '');
     _ageController.addListener(_markChanged);
+    _monthlyEpisodeCountController.addListener(_markChanged);
     _treatmentPlanController.addListener(_markChanged);
     _initialEvaluationController.addListener(_markChanged);
     _totalSessionsController.addListener(_markChanged);
@@ -133,6 +137,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
   @override
   void dispose() {
     _ageController.dispose();
+    _monthlyEpisodeCountController.dispose();
     _treatmentPlanController.dispose();
     _initialEvaluationController.dispose();
     _totalSessionsController.dispose();
@@ -147,8 +152,9 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
       setState(() => _error = 'Please correct the fields marked in red.');
       return;
     }
-    if (chosenSeizureColors(_seizureTypes) == null) {
-      setState(() => _error = seizureColorMissing);
+    final typesProblem = _isEpilepsy ? seizureTypesError(_seizureTypes) : null;
+    if (typesProblem != null) {
+      setState(() => _error = typesProblem);
       return;
     }
     final formProblem = _form?.validate();
@@ -160,6 +166,7 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
       _isSaving = true;
       _error = null;
     });
+    final monthlyEpisodes = int.tryParse(_monthlyEpisodeCountController.text.trim());
     try {
       final updated = await ref.read(doctorRepositoryProvider).updateCase(
             widget.caseModel.id,
@@ -167,12 +174,14 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               status: _status,
               age: int.tryParse(_ageController.text.trim()),
               gender: _gender,
+              monthlyEpisodeCount:
+                  monthlyEpisodes == widget.caseModel.monthlyEpisodeCount ? null : (monthlyEpisodes,),
               treatmentPlan: _treatmentPlanController.text.trim(),
               initialEvaluation: _initialEvaluationController.text.trim(),
               totalSessionsPlanned: _form != null ? null : int.tryParse(_totalSessionsController.text.trim()),
               diagnosisFields: _form?.toJson() ?? const {},
               // Epilepsy only; not sent for migraine
-              seizureColors: _isEpilepsy ? chosenSeizureColors(_seizureTypes) : null,
+              seizureColors: _isEpilepsy ? _seizureTypes.cast() : null,
               seizureDescriptions: changedDescriptions(_descriptions, widget.caseModel.seizureDescriptions),
             ),
           );
@@ -278,6 +287,19 @@ class _EditCaseFormState extends ConsumerState<_EditCaseForm> {
               if (_form case final form?)
                 form.build(context, enabled: !_isSaving)
               else ...[
+                const _FieldLabel('Average attacks / month before treatment', icon: Icons.history),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _monthlyEpisodeCountController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  enabled: !_isSaving,
+                  style: _Txt.body,
+                  cursorColor: Colors.white,
+                  decoration: _fieldDecoration(hint: 'e.g. 8'),
+                ),
+                const SizedBox(height: 20),
+
                 const _FieldLabel('Total Sessions Planned', icon: Icons.format_list_numbered),
                 const SizedBox(height: 8),
                 TextFormField(

@@ -14,9 +14,11 @@ Up to app version 0.1.19 there was a fifth color, black, above red. Migration
 The patient never sees the names of the types, only the colors, each with the
 doctor's own words for it (the optional "patient_description" of a type).
 
-Attacks without a type are "Unclassified", attacks whose type the doctor has
-since removed from the case are "Removed type"; both are grey. Migraine cases
-have no types at all.
+An epilepsy case has at least one type, every new attack has one of them, and
+a type with recorded attacks cannot be removed (Case.clean, CaseSerializer,
+AttackEventSerializer). Should an attack without a current type exist all the
+same, it is never hidden: it is listed as "Type not set", in white. Migraine
+cases have no types at all: their attacks are red.
 
 The app has the same rules in lib/core/attacks/. Both are tested against
 cases/testdata/seizure_colors.json.
@@ -51,17 +53,13 @@ MAX_SEIZURE_TYPES = len(COLOR_KEYS)  # one type per color
 REMOVED_COLOR = "black"  # still offered by app versions up to 0.1.19
 MAX_PATIENT_DESCRIPTION = 200  # characters; the app has the same limit (seizure_type.dart)
 
-GREY_LABEL, GREY, GREY_TEXT = "Grey", "8B95A5", "111827"
-UNCLASSIFIED_LABEL = "Unclassified"
-# Used when the doctor selected the seizure type that is itself called "Unclassified"
-UNCLASSIFIED_LABEL_LONG = "Unclassified (no type recorded)"
-REMOVED_LABEL = "Removed type"
+NO_TYPE_LABEL = "Type not set"
 
 
 @dataclass(frozen=True)
 class AttackType:
     """What an attack is shown as. severity: 1 = red, the most severe, ...
-    4 = green; None = grey."""
+    4 = green; None = not a seizure type of the case (AttackTypes.other)."""
 
     label: str
     severity: int | None
@@ -127,32 +125,31 @@ class AttackTypes:
                 labels.get(code, code), COLOR_KEYS.index(color.key) + 1, color.label, color.color, color.text_color,
             )
         self.assigned = list(self._by_code.values())
-        taken = UNCLASSIFIED_LABEL in (t.label for t in self.assigned)
-        self.unclassified = AttackType(
-            UNCLASSIFIED_LABEL_LONG if taken else UNCLASSIFIED_LABEL, None, GREY_LABEL, GREY, GREY_TEXT,
+        red = SeverityColor.RED
+        # Every migraine attack; of an epilepsy case only one without a current type
+        self.other = (
+            AttackType(NO_TYPE_LABEL, None, "White", "FFFFFF", "111827") if self.has_types
+            else AttackType("Attacks", None, red.label, red.color, red.text_color)
         )
-        self.removed = AttackType(REMOVED_LABEL, None, GREY_LABEL, GREY, GREY_TEXT)
 
     def of(self, attack) -> AttackType:
-        if not attack.seizure_type:
-            return self.unclassified
-        return self._by_code.get(attack.seizure_type, self.removed)
+        return self._by_code.get(attack.seizure_type, self.other)
 
     def shown_for(self, attacks) -> list[AttackType]:
-        """The types a table or legend lists: the case's types, "Unclassified",
-        and "Removed type" only when one of [attacks] has it. [] for migraine."""
-        if not self.has_types:
-            return []
-        shown = [*self.assigned, self.unclassified]
-        if any(self.of(a) == self.removed for a in attacks):
-            shown.append(self.removed)
-        return shown
+        """The types a table lists: the case's types, and "Type not set" only
+        when one of [attacks] has none. [] for migraine."""
+        return self.legend_for(attacks) if self.has_types else []
+
+    def legend_for(self, attacks) -> list[AttackType]:
+        """The colors [attacks] are drawn in, most severe first."""
+        if not self.has_types or any(self.of(a) == self.other for a in attacks):
+            return [*self.assigned, self.other]
+        return self.assigned
 
     def day_counts(self, attacks) -> list[tuple[AttackType, int]]:
-        """A calendar day: (type, count) of the types that occurred, by
-        severity, then one grey count of all attacks without a current type."""
-        counts = Counter(t if t.severity else self.unclassified for t in map(self.of, attacks))
-        return [(t, counts[t]) for t in (*self.assigned, self.unclassified) if counts[t]]
+        """A calendar day: (type, count) of the types that occurred, by severity."""
+        counts = Counter(map(self.of, attacks))
+        return [(t, counts[t]) for t in (*self.assigned, self.other) if counts[t]]
 
     def counts(self, attacks, shown) -> list[int]:
         """How many of [attacks] are of each type in [shown]."""

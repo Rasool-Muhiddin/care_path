@@ -163,10 +163,14 @@ class SeizureTypeOfAttackTests(AttackEventTestBase):
         response = self.post(self.patient_1, seizure_type="focal_impaired")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_optional(self):
+    def test_required_when_the_case_has_types(self):
+        for extra in ({}, {"seizure_type": ""}, {"seizure_type": None}):
+            response = self.log(**extra)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("seizure_type", response.data)
+        # An older case without types: the attack is not lost
+        Case.objects.filter(pk=self.epilepsy_case.pk).update(seizure_type_colors=[])
         self.assertIsNone(self.stored(self.log()).seizure_type)
-        occurred = (timezone.now() - timedelta(days=1)).isoformat()
-        self.assertIsNone(self.stored(self.log(occurred_at=occurred, seizure_type="")).seizure_type)
 
     def test_same_attack_with_another_type_is_not_a_duplicate(self):
         occurred = (timezone.now() - timedelta(hours=1)).isoformat()
@@ -178,13 +182,17 @@ class SeizureTypeOfAttackTests(AttackEventTestBase):
         """0.1.14 and 0.1.15 send it; it is accepted and ignored."""
         for extra in ({"is_milder": True, "milder_note": "x" * 3000}, {"is_milder": False}):
             event = self.stored(self.log(
-                occurred_at=(timezone.now() - timedelta(hours=1 + extra["is_milder"])).isoformat(), **extra
+                occurred_at=(timezone.now() - timedelta(hours=1 + extra["is_milder"])).isoformat(),
+                seizure_type=self.TYPES[0], **extra
             ))
-            self.assertEqual((event.is_milder, event.milder_note, event.seizure_type), (None, "", None))
+            self.assertEqual((event.is_milder, event.milder_note), (None, ""))
 
     def test_admin_rules(self):
         event = self.stored(self.log(seizure_type="focal_impaired"))
         event.full_clean()
+        event.seizure_type = ""
+        with self.assertRaises(ValidationError):
+            event.full_clean()
         self.epilepsy_case.seizure_type_colors = colors(red="generalized_tc")
         self.epilepsy_case.save()
         event.refresh_from_db()

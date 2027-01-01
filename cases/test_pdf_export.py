@@ -1,3 +1,5 @@
+import math
+import random
 import re
 import time
 from datetime import date, timedelta
@@ -16,8 +18,8 @@ from . import pdf_export
 from .attack_types import AttackTypes
 from .models import AttackEvent, AttackLogConfirmation, Case, CaseVisit, SeizureType
 from .pdf_export import (
-    axis_ticks, build_case_pdf_bytes, directed, is_longer_than_a_month, is_rtl, leading_blanks, month_height,
-    month_weeks, split_for_rows, three_day_averages, three_day_blocks,
+    attack_legend, axis_ticks, build_case_pdf_bytes, curve_legend_height, directed, is_longer_than_a_month, is_rtl,
+    leading_blanks, line_crosses, month_height, month_weeks, split_for_rows, three_day_averages, three_day_blocks,
 )
 from .test_attack_types import colors
 from .test_export import ExportFixtureMixin, aware, log_attack, make_epilepsy
@@ -259,11 +261,13 @@ class CasePdfCalendarTests(ExportFixtureMixin, APITestCase):
 
     def test_two_months_always_fit_on_a_page(self):
         starts = [date(2020 + i // 12, i % 12 + 1, 1) for i in range(12 * 28)]
-        tallest = max(month_height(a) + month_height(b) for a, b in zip(starts, starts[1:]))
+        make_epilepsy(self.case_1, "generalized_tc")  # a taller legend than for migraine
+        legend = attack_legend(AttackTypes(self.case_1), [])
+        tallest = max(month_height(a, legend) + month_height(b, legend) for a, b in zip(starts, starts[1:]))
         # After the first page: 23 mm of page header
         self.assertLessEqual(23 + tallest + pdf_export._MONTH_GAP, 297 - 18)
         # First page: 33 mm with the section title, 31 mm (six lines) of legend
-        self.assertLessEqual(33 + max(map(month_height, starts)) + 31, 297 - 18)
+        self.assertLessEqual(33 + max(month_height(start, legend) for start in starts) + 31, 297 - 18)
 
     def test_long_values_shrink_to_fit(self):
         pdf = pdf_export._Report("t", "g")
@@ -337,8 +341,10 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
 
     def curves(self, first, last):
         """Every curve that is drawn: [(values, labels, caption)], the yearly
-        one first. Fails if one is on another page than its month."""
+        one first. Fails if one is on another page than its month. Their attacks
+        are in self.counts ([[(color, number)] per point]) and self.legends."""
         drawn, month_page = [], []
+        self.counts, self.legends = [], []
         real_curve, real_month = pdf_export._Report.current_curve, pdf_export._Report.month
 
         def spy_month(pdf, *args):
@@ -346,13 +352,18 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
             real_month(pdf, *args)
             month_page.pop()
 
-        def spy_curve(pdf, values, labels, caption, height):
+        def spy_curve(pdf, values, labels, caption, height, counts, legend):
             page = pdf.page_no()
             self.assertEqual(month_page or [page], [page])
             drawn.append((values, labels, caption))
+            self.assertEqual(len(counts), len(values))
+            self.counts.append([[(t.color_name, n) for t, n in by_type] for by_type in counts])
+            self.legends.append([(t.color_name, label) for t, label in legend])
             top = pdf.get_y()
-            real_curve(pdf, values, labels, caption, height)
-            self.assertEqual((pdf.page_no(), round(pdf.get_y() - top, 3)), (page, height))
+            real_curve(pdf, values, labels, caption, height, counts, legend)
+            self.assertEqual(
+                (pdf.page_no(), round(pdf.get_y() - top, 3)), (page, round(height + curve_legend_height(legend), 3)),
+            )
 
         with mock.patch.object(pdf_export._Report, "month", spy_month), \
                 mock.patch.object(pdf_export._Report, "current_curve", spy_curve):
@@ -404,7 +415,7 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
             self.assertEqual(len(self.curves(date(2025, 7, 1), date(2026, 6, 30))[0][0]), 12)
         self.assertFalse(any("are shown" in c.args[1] for c in note.call_args_list))
 
-    def test_no_yearly_curve_for_a_month_or_less_or_without_any_current(self):
+    def test_no_yearly_curve_for_a_month_or_less_or_without_any_current_and_attack(self):
         for first, last, longer in (
             (date(2026, 10, 1), date(2026, 10, 31), False), (date(2026, 10, 15), date(2026, 11, 14), False),
             (date(2026, 10, 15), date(2026, 11, 15), True), (date(2026, 1, 31), date(2026, 2, 27), False),
@@ -412,6 +423,10 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
         ):
             self.assertEqual(is_longer_than_a_month(first, last), longer, (first, last))
         self.sessions((date(2026, 10, 20), None))
+        (values, *_), *months = self.curves(date(2026, 10, 1), date(2026, 12, 31))  # attacks only
+        self.assertEqual((values, len(months)), ([None] * 3, 3))
+        self.assertEqual(self.counts[0], [[("Grey", 1)], [("Grey", 1)], []])
+        self.case_1.attack_events.all().delete()
         curves = self.curves(date(2026, 10, 1), date(2026, 12, 31))
         self.assertEqual([values for values, *_ in curves], [[None] * 10] * 3)  # the months only, all empty
 
@@ -433,10 +448,130 @@ class CasePdfCurrentCurveTests(ExportFixtureMixin, APITestCase):
         for values, shown in ((["12.5", "13"], 2), ([99999999.99] * 12, 0)):
             values = [float(v) for v in values]
             with mock.patch.object(pdf, "fitted_text", wraps=pdf.fitted_text) as text:
-                pdf.current_curve(values, ["Oct 2026"] * len(values), "caption", 58)
+                pdf.current_curve(
+                    values, ["Oct 2026"] * len(values), "caption", 58, [[] for _ in values],
+                    attack_legend(AttackTypes(self.case_1), []),
+                )
             written = [c.args[4] for c in text.call_args_list]
             self.assertEqual(sum(written.count(pdf_export._number(v)) for v in set(values)), shown)
         self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
+
+    def test_attacks_by_type_at_the_points(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence")
+        self.case_1.attack_events.all().delete()
+        self.sessions((date(2026, 10, 1), "100"), (date(2026, 10, 31), "200"))
+        for day, hour, code in (
+            (1, 0, "typical_absence"), (3, 23, "generalized_tc"), (3, 23, "typical_absence"),
+            (4, 0, None), (6, 12, "myoclonic_tc"),  # no session on 4 - 6 October; the second type was removed
+            (31, 23, "generalized_tc"),
+        ):
+            log_attack(self.case_1, aware(2026, 10, day, hour, 30), code)
+        log_attack(self.case_1, aware(2026, 11, 1, 0, 10), "typical_absence")
+        yearly, october, november = self.curves(date(2026, 10, 1), date(2026, 11, 30))
+        self.assertEqual(self.counts[0], [[("Red", 2), ("Yellow", 2), ("Grey", 2)], [("Yellow", 1)]])
+        self.assertEqual(self.counts[1], [
+            [("Red", 1), ("Yellow", 2)], [("Grey", 2)], *[[]] * 7, [("Red", 1)],
+        ])
+        self.assertEqual(october[0][:2], [100, None])
+        self.assertEqual(self.counts[2], [[("Yellow", 1)], *[[]] * 9])
+        self.assertEqual(self.legends, [[
+            ("Red", "Generalized tonic clonic seizure"), ("Yellow", "Typical absence seizure"),
+            ("Grey", "Unclassified / removed type"),
+        ]] * 3)
+
+    def test_migraine_attacks_have_one_color(self):
+        self.sessions((date(2026, 10, 6), "100"))
+        self.curves(date(2026, 10, 1), date(2026, 10, 31))
+        self.assertEqual(self.counts[0], [[], [("Grey", 1)], *[[]] * 8])
+        self.assertEqual(self.legends[0], [("Grey", "Attacks")])
+
+    def draw(self, values, counts, height=pdf_export._YEAR_CURVE_HEIGHT):
+        """One curve: (markers [(x, y, by_type)], texts [(text, style, box)],
+        bottom of the plot)."""
+        pdf = pdf_export._Report("t", "g")
+        pdf.add_page()
+        before = (pdf.fill_color, pdf.draw_color, pdf.line_width)
+        bottom = pdf.get_y() + height - pdf_export._CURVE_LABELS
+        with mock.patch.object(pdf, "fitted_text", wraps=pdf.fitted_text) as text, \
+                mock.patch.object(pdf, "attacks_marker", wraps=pdf.attacks_marker) as marker:
+            pdf.current_curve(
+                values, [""] * len(values), "", height, counts, attack_legend(AttackTypes(self.case_1), []),
+            )
+        self.assertEqual((pdf.fill_color, pdf.draw_color, pdf.line_width), before)
+        markers = [(c.args[0], c.args[1], c.args[3]) for c in marker.call_args_list if c.args[2] == pdf_export._ATTACKS_RADIUS]
+        texts = []
+        for call in text.call_args_list:
+            x, y, width, text_height, content, _, *style = call.args
+            texts.append((content, "".join(style), (x, y, x + width, y + text_height)))
+        return markers, texts, bottom
+
+    def test_attacks_without_current_are_on_the_axis(self):
+        make_epilepsy(self.case_1, "generalized_tc")
+        red = AttackTypes(self.case_1).assigned[0]
+        for values in ([100.0, None, 300.0], [None, None, None]):
+            markers, texts, bottom = self.draw(values, [[], [(red, 12)], []])
+            self.assertEqual(len(markers), 1)
+            self.assertAlmostEqual(markers[0][1] + pdf_export._ATTACKS_RADIUS, bottom)
+            (number, _, box), = [t for t in texts if t[1] == "B"]
+            self.assertEqual(number, "12")
+            self.assertLess(box[3], markers[0][1] - pdf_export._ATTACKS_RADIUS)
+            for content, style, other in texts:
+                if content == "No stimulation current recorded":
+                    self.assertLess(other[3], box[1])
+
+    def test_numbers_never_overlap(self):
+        make_epilepsy(self.case_1, "generalized_tc", "typical_absence", "focal_impaired", "myoclonic_tc")
+        types = AttackTypes(self.case_1)
+        everything = [*types.assigned, types.unclassified]
+        rng = random.Random(1)
+        cases = [([1.0, 12345.67] * 6, 60), ([12345.67, 1.0] * 5, pdf_export._MONTH_CURVE_HEIGHT)]
+        for points, height in ((12, 60), (10, pdf_export._MONTH_CURVE_HEIGHT)) * 6:
+            cases.append(([rng.choice((rng.uniform(1, 9999), 5000.0)) for _ in range(points)], height))
+        for values, height in cases:
+            counts = [[(t, rng.choice((1, 3, 40, 250))) for t in rng.sample(everything, rng.randint(1, 5))] for _ in values]
+            markers, texts, bottom = self.draw(values, counts, height)
+            centers = [m[:2] for m in markers]
+            numbers = [(t, box) for t, style, box in texts if style == "B"]
+            self.assertEqual([t for t, _ in numbers], [str(sum(n for _, n in c)) for c in counts])
+            shown = {pdf_export._number(v) for v in values}
+            boxes = [box for _, box in numbers]
+            for i, box in enumerate(boxes):
+                for line in zip(centers, centers[1:]):
+                    self.assertFalse(line_crosses(*line, box, margin=0), (values, i))
+            boxes += [box for t, style, box in texts if t in shown and style != "B"]
+            for i, a in enumerate(boxes):
+                self.assertLessEqual(a[3], bottom)
+                for b in boxes[i + 1:]:
+                    self.assertFalse(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3], (values, a, b))
+                for x, y in centers:
+                    near = (min(max(x, a[0]), a[2]), min(max(y, a[1]), a[3]))
+                    self.assertGreater(math.dist(near, (x, y)), pdf_export._ATTACKS_RADIUS)
+
+    def test_line_crosses(self):
+        box = (10, 10, 20, 20)
+        for a, b, crosses in (
+            ((0, 15), (30, 15), True), ((0, 0), (30, 30), True), ((12, 12), (13, 13), True),
+            ((0, 5), (30, 5), False), ((0, 15), (9, 15), False), ((0, 19), (11, 31), False), ((15, 0), (15, 9), False),
+        ):
+            self.assertEqual(line_crosses(a, b, box, margin=0), crosses, (a, b))
+
+    def test_legend_fits_with_the_longest_names(self):
+        make_epilepsy(self.case_1, *sorted(SeizureType, key=lambda t: len(t.label))[-4:])
+        log_attack(self.case_1, aware(2026, 10, 7), "myoclonic_tc")
+        legend = attack_legend(AttackTypes(self.case_1), list(self.case_1.attack_events.all()))
+        pdf = pdf_export._Report("t", "g")
+        pdf.add_page()
+        top = pdf.get_y()
+        for on_axis, smallest in ((False, 5.75), (True, 5.25)):
+            with mock.patch.object(pdf, "cell", wraps=pdf.cell) as cell, \
+                    mock.patch.object(pdf, "set_xy", wraps=pdf.set_xy) as place:
+                pdf._curve_legend(pdf.l_margin, top, legend, on_axis)
+            self.assertEqual(len(cell.call_args_list), 6)
+            for position, text in zip(place.call_args_list, cell.call_args_list):
+                self.assertLessEqual(position.args[0] + text.args[0], pdf.w - pdf.r_margin + pdf.c_margin)
+                self.assertLess(position.args[1], top + curve_legend_height(legend) - 1)
+            self.assertEqual("on the axis" in cell.call_args.args[2], on_axis)
+            self.assertGreaterEqual(pdf.font_size_pt, smallest)
 
 
 class PdfTextTests(APITestCase):

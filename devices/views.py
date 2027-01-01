@@ -76,6 +76,7 @@ class DeviceViewSet(viewsets.ModelViewSet):
             return Device.objects.none()
 
         # استيراد محلي لتفادي أي استيراد دائري بين التطبيقين
+        from cases.app_support import supported_diagnoses
         from cases.models import Case, CaseStatus
 
         # is_linked: هل الجهاز مع مريض حالياً (حالة غير مغلقة)؟ يُحسب داخل
@@ -92,4 +93,10 @@ class DeviceViewSet(viewsets.ModelViewSet):
         )
         if self.request.query_params.get("available") == "true":
             queryset = queryset.filter(is_linked=False)
+            # The list for a new case: without the devices of diagnoses that the
+            # app (an older version) does not know
+            supported = supported_diagnoses(self.request)
+            queryset = queryset.exclude(device_type__in=[
+                t.pk for t in DeviceType.objects.only("treats") if supported.isdisjoint(t.treats)
+            ])
         return queryset

@@ -1,0 +1,9 @@
+{# SeveritiesWidget (pnp/admin.py): one list per symptom #}
+<table id="{{ widget.attrs.id }}" style="max-width:520px">
+  <tbody>{% for code, label, severity in rows %}<tr>
+    <td>{{ label }}</td>
+    <td style="width:90px"><select name="{{ widget.name }}-{{ code }}" aria-label="{{ label }}">
+      <option value="">—</option>{% for n in severities %}<option value="{{ n }}"{% if n == severity %} selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select></td>
+  </tr>{% endfor %}</tbody>
+</table>

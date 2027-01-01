@@ -12,6 +12,8 @@ from .attack_types import (
     COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, REMOVED_COLOR, assign_colors, by_severity, case_type_codes,
     keep_descriptions, without_black,
 )
+from .app_support import for_old_app, is_supported, require_support
+from .diagnoses import diagnosis_of, registered
 from .models import (
     ATTACK_DUPLICATE_WINDOW,
     ATTACK_FUTURE_TOLERANCE,
@@ -25,9 +27,12 @@ from .models import (
     CaseVisit,
     DiagnosisType,
     DISEASE_TYPE_CHOICES_BY_DIAGNOSIS,
+    NO_ATTACKS,
     NOT_EPILEPSY,
     SeizureType,
     TOO_MANY_SEIZURE_TYPES,
+    device_error,
+    diagnosis_change_error,
     seizure_type_colors_error,
 )
 
@@ -140,6 +145,14 @@ class CaseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+    def get_fields(self):
+        """Plus one nested object per diagnosis with fields of its own ("pnp"),
+        null on the cases of every other diagnosis."""
+        fields = super().get_fields()
+        for diagnosis in registered().values():
+            fields[diagnosis.details_key] = diagnosis.details_serializer()
+        return fields
+
     def get_patient_name(self, obj):
         # fallback لليوزرنيم لو first_name/last_name فاضيين
         return obj.patient.get_full_name() or obj.patient.username
@@ -156,6 +169,9 @@ class CaseSerializer(serializers.ModelSerializer):
     def to_representation(self, obj):
         data = super().to_representation(obj)
         data["seizure_types"] = [item["code"] for item in by_severity(obj.seizure_type_colors)]
+        request = self.context.get("request")
+        if request is not None and not is_supported(request, obj.diagnosis_type):
+            return for_old_app(data)
         return data
 
     def validate_gender(self, value):
@@ -297,7 +313,66 @@ class CaseSerializer(serializers.ModelSerializer):
                         )
                     }
                 )
+        return self._validate_diagnosis(attrs, diagnosis)
+
+    def _validate_diagnosis(self, attrs, diagnosis_type):
+        """7. What the diagnosis itself requires (cases/diagnoses.py), its own
+        record included, and a device that treats it."""
+        case = self.instance
+        request = self.context.get("request")
+        if request is not None:
+            require_support(request, diagnosis_type)
+        change_error = diagnosis_change_error(case and case.diagnosis_type, diagnosis_type)
+        if change_error:
+            raise serializers.ValidationError({"diagnosis_type": change_error})
+
+        # Checked when chosen: a type whose diagnoses change later keeps its cases
+        if case is None or {"device", "diagnosis_type"} & attrs.keys():
+            device = attrs.get("device", getattr(case, "device", None))
+            if case is None or (device, diagnosis_type) != (case.device, case.diagnosis_type):
+                wrong_device = device_error(device, diagnosis_type)
+                if wrong_device:
+                    raise serializers.ValidationError({"device": wrong_device})
+
+        diagnosis = diagnosis_of(diagnosis_type)
+        values = {f.name: getattr(case, f.attname, None) for f in Case._meta.concrete_fields} | attrs
+        errors = diagnosis.case_errors(values, case)
+        for other in registered().values():
+            sent = attrs.get(other.details_relation)
+            if other is not diagnosis:
+                attrs.pop(other.details_relation, None)
+                if sent:
+                    errors[other.details_key] = "Only for cases of that diagnosis."
+            elif sent or case is None or "disease_type" in attrs:
+                stored = getattr(case, other.details_relation, None) if case else None
+                blank = Case._meta.get_field(other.details_relation).related_model()
+                details_errors = other.details_errors((stored or blank).values() | (sent or {}), values["disease_type"])
+                if details_errors:
+                    errors[other.details_key] = details_errors
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
+
+    def create(self, validated_data):
+        return self._save_details(validated_data, super().create)
+
+    def update(self, instance, validated_data):
+        return self._save_details(validated_data, lambda data: super(CaseSerializer, self).update(instance, data))
+
+    @staticmethod
+    def _save_details(validated_data, save):
+        """Saves the case, then the record of its diagnosis when one was sent."""
+        records = {d.details_relation: validated_data.pop(d.details_relation, None) for d in registered().values()}
+        with transaction.atomic():
+            case = save(validated_data)
+            for relation, details in records.items():
+                if not details:  # validate() left only the one of this diagnosis
+                    continue
+                record = getattr(case, relation, None) or Case._meta.get_field(relation).related_model(case=case)
+                for field, value in details.items():
+                    setattr(record, field, value)
+                record.save()
+        return case
 
 
 class AttackEventSerializer(serializers.ModelSerializer):
@@ -344,6 +419,8 @@ class AttackEventSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"case": "لا يمكنك تسجيل نوبة لحالة لا تخصك."})
         if case.status == CaseStatus.CLOSED:
             raise serializers.ValidationError({"case": "لا يمكن تسجيل نوبة على حالة مغلقة."})
+        if not diagnosis_of(case.diagnosis_type).has_attacks:
+            raise serializers.ValidationError({"case": NO_ATTACKS})
 
         occurred_at = attrs["occurred_at"]
         now = timezone.now()
@@ -415,6 +492,8 @@ class AttackLogConfirmationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"case": "لا يمكنك التأكيد لحالة لا تخصك."})
         if case.status == CaseStatus.CLOSED:
             raise serializers.ValidationError({"case": "الحالة مغلقة."})
+        if not diagnosis_of(case.diagnosis_type).has_attacks:
+            raise serializers.ValidationError({"case": NO_ATTACKS})
         if AttackLogConfirmation.objects.filter(
             case=case, confirmed_at__date=timezone.localdate()
         ).exists():

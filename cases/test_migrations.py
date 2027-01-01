@@ -13,7 +13,10 @@ class MigrationTestCase(TransactionTestCase):
         executor = MigrationExecutor(connection)
         executor.migrate(target)
         loader = MigrationExecutor(connection).loader
-        others = [node for node in loader.graph.leaf_nodes() if node[0] != "cases"]
+        # Without the apps that need a later version of cases (pnp): not migrated now
+        others = [
+            node for node in loader.graph.leaf_nodes() if node[0] != "cases" and node in loader.applied_migrations
+        ]
         return loader.project_state(others + target).apps.get_model("cases", "Case")
 
     def tearDown(self):

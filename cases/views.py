@@ -17,12 +17,15 @@ from accounts.permissions import (
 )
 from config.drf import AtomicSaveMixin, date_query_param, int_query_param, uuid_query_param
 from devices.models import engineers_prefetch
+from .app_support import require_support
+from .diagnoses import registered
 from .export import build_case_workbook_bytes, export_filename, parse_export_date
 from .models import (
     ATTACK_DELETE_WINDOW,
     AttackEvent,
     AttackLogConfirmation,
     Case,
+    CaseStatus,
     CaseVisit,
 )
 from .pdf_export import build_case_pdf_bytes
@@ -73,7 +76,10 @@ class CaseViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
         # ومهندسو العيادات باستعلام واحد (prefetch).
         queryset = (
             scoped_cases(self.request.user)
-            .select_related("patient", "doctor", "device__device_type", "device__clinic")
+            .select_related(
+                "patient", "doctor", "device__device_type", "device__clinic",
+                *(d.details_relation for d in registered().values()),
+            )
             .prefetch_related(engineers_prefetch("device__clinic__responsible_engineers"))
             .annotate(sessions_count=Count("sessions", distinct=True))
             # صريحاً: Django يتجاهل Meta.ordering في استعلامات GROUP BY (annotate
@@ -94,6 +100,16 @@ class CaseViewSet(AtomicSaveMixin, viewsets.ModelViewSet):
             )
 
         return queryset
+
+    def list(self, request, *args, **kwargs):
+        """A patient's app shows their active case, else the latest one. If it
+        does not know that diagnosis, it gets the request to update instead."""
+        if request.user.role == UserRole.PATIENT:
+            cases = list(scoped_cases(request.user).order_by(*Case._meta.ordering))
+            shown = next((c for c in cases if c.status != CaseStatus.CLOSED), cases[0] if cases else None)
+            if shown is not None:
+                require_support(request, shown.diagnosis_type)
+        return super().list(request, *args, **kwargs)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

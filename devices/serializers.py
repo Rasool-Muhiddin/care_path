@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from accounts.models import User, UserRole
 
-from .models import Clinic, Device, DeviceType
+from .models import Clinic, Device, DeviceType, treats_error
 
 
 def engineer_fields(engineers) -> dict:
@@ -85,10 +85,18 @@ class DeviceTypeSerializer(serializers.ModelSerializer):
             "description",
             "setup_schema",
             "is_active",
+            # Not sent by app versions up to 0.1.20: unchanged, or the default
+            "treats",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_treats(self, value):
+        error = treats_error(value)
+        if error:
+            raise serializers.ValidationError(error)
+        return value
 
 
 class DeviceSerializer(serializers.ModelSerializer):
@@ -99,6 +107,8 @@ class DeviceSerializer(serializers.ModelSerializer):
     device_type_setup_schema = serializers.JSONField(
         source="device_type.setup_schema", read_only=True
     )
+    # The diagnoses it can be chosen for (DeviceType.treats)
+    treats = serializers.ListField(read_only=True)
     # False إذا كان الجهاز مرتبطاً بحالة غير مغلقة (أي مع مريض حالياً)، بصرف
     # النظر عن حالة الجهاز نفسه (status). الحالات المغلقة (جهاز مُرجَع) لا
     # تُحتسب. يستثني حالة "exclude_case_id" الممرّرة من الـ view (لعرض جهاز
@@ -121,6 +131,7 @@ class DeviceSerializer(serializers.ModelSerializer):
             "device_type",
             "device_type_name",
             "device_type_setup_schema",
+            "treats",
             "clinic",
             "clinic_name",
             "status",

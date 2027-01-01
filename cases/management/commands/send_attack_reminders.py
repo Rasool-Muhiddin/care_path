@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import User, UserRole
+from cases.diagnoses import codes_without_attacks
 from cases.models import Case, CaseStatus
 
 # مريض لم يستخدم التطبيق (ولم يسجّل أي نوبة) منذ هذه المدة يصله تذكير،
@@ -28,7 +29,9 @@ def patients_due_for_reminder(now=None):
     cutoff = (now or timezone.now()) - INACTIVITY
     return (
         User.objects.filter(role=UserRole.PATIENT, is_active=True)
-        .filter(cases_as_patient__in=Case.objects.exclude(status=CaseStatus.CLOSED))
+        .filter(cases_as_patient__in=Case.objects.exclude(status=CaseStatus.CLOSED).exclude(
+            diagnosis_type__in=codes_without_attacks()
+        ))
         .filter(device_tokens__isnull=False)
         .filter(Q(last_seen_at__lt=cutoff) | Q(last_seen_at__isnull=True, date_joined__lt=cutoff))
         .filter(Q(attack_reminder_sent_at__isnull=True) | Q(attack_reminder_sent_at__lt=cutoff))

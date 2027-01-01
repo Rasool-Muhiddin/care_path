@@ -22,6 +22,7 @@ urlpatterns = [
     path("api/", include("devices.urls")),
     path("api/", include("cases.urls")),
     path("api/", include("treatments.urls")),
+    path("api/", include("pnp.urls")),
     path("api/", include("app_updates.urls")),
     path("api/", include("notifications.urls")),
     path('api/chat/', include('chat.urls')),

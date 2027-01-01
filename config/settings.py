@@ -92,6 +92,8 @@ INSTALLED_APPS = [
     "devices",
     'cases',
     'treatments',
+    # One app per diagnosis with its own fields (cases/diagnoses.py)
+    'pnp',
     'chat',
     'app_updates',
     'notifications',
@@ -177,7 +179,8 @@ CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOWED_ORIGINS = env_list('CORS_ALLOWED_ORIGINS')
 # نسخة الويب ترسل X-Axon-Client: web (accounts/web_auth.py). الإنتاج نفس
 # الأصل (/app/) فلا CORS؛ هذا للتطوير (flutter run -d chrome على منفذ آخر).
-CORS_ALLOW_HEADERS = (*default_headers, 'x-axon-client')
+# X-Axon-Diagnoses: cases/app_support.py
+CORS_ALLOW_HEADERS = (*default_headers, 'x-axon-client', 'x-axon-diagnoses')
 
 # كوكي الـ refresh لنسخة الويب فقط (التطبيقات تبقى على الجسم)
 AUTH_REFRESH_COOKIE_NAME = 'axon_refresh'

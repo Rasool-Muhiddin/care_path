@@ -5,6 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from cases.app_support import require_support
+from cases.diagnoses import diagnosis_of
 from cases.models import Case, CaseStatus
 from cases.scoping import scoped_cases
 
@@ -39,7 +41,8 @@ def ask_about_yesterday(case) -> bool:
     """Whether the app shows "you did not record yesterday's session"."""
     day = yesterday()
     return (
-        can_be_logged_late(case, day)
+        diagnosis_of(case.diagnosis_type).asks_about_yesterday
+        and can_be_logged_late(case, day)
         and not session_exists_on(case, day)
         and not MissedSessionAnswer.objects.filter(case=case, day=day).exists()
     )
@@ -114,6 +117,7 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
         3. لا يمكنه إرسال doctor_notes — هذا الحقل خاص بملاحظات الطبيب.
         4. اليوم أو يوم أمس فقط (for_date)، وجلسة واحدة لكل يوم. يُعاد
            الفحص داخل قفل في create() لمنع طلبين متزامنين.
+        5. What the diagnosis requires (cases/diagnoses.py).
         """
         user = self.context["request"].user
         case = attrs.get("case")
@@ -125,6 +129,7 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"case": "لا يمكن تسجيل جلسة على حالة مغلقة."}
             )
+        require_support(self.context["request"], case.diagnosis_type)
         if "doctor_notes" in self.initial_data:
             raise serializers.ValidationError(
                 "لا يمكن للمريض تعديل الحقول التالية: doctor_notes"
@@ -133,6 +138,13 @@ class TreatmentSessionSerializer(serializers.ModelSerializer):
         if day != timezone.localdate() and not can_be_logged_late(case, day):
             raise serializers.ValidationError({"for_date": ONLY_YESTERDAY_MESSAGE})
         self._check_free(case, day)
+        diagnosis, minutes = diagnosis_of(case.diagnosis_type), attrs.get("duration_minutes")
+        errors = (
+            diagnosis.session_errors(minutes, attrs.get("stimulation_current"))
+            or diagnosis.refuse_new_session(case, minutes)
+        )
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
     @staticmethod

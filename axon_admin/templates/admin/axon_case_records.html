@@ -14,16 +14,16 @@
     <span class="links"><a href="{% url 'admin:treatments_treatmentsession_changelist' %}?case={{ case.pk }}">View all →</a>
       &nbsp;<a href="{% url 'admin:treatments_treatmentsession_add' %}?case={{ case.pk }}">+ Add</a></span>
     {% if sessions %}<table>
-      <thead><tr><th>Latest</th><th>Minutes</th><th style="text-transform:none">Current (µA)</th><th>By</th></tr></thead>
+      <thead><tr><th>Latest</th><th>Minutes</th>{% if has_attacks %}<th style="text-transform:none">Current (µA)</th>{% endif %}<th>By</th></tr></thead>
       <tbody>{% for s in sessions %}<tr>
         <td><a href="{% url 'admin:treatments_treatmentsession_change' s.pk %}">{{ s.session_date|date:"Y-m-d H:i" }}</a></td>
         <td>{{ s.duration_minutes|default_if_none:"—" }}</td>
-        <td>{{ s.stimulation_current|default_if_none:"—" }}</td>
+        {% if has_attacks %}<td>{{ s.stimulation_current|default_if_none:"—" }}</td>{% endif %}
         <td>{{ s.performed_by.username|default:"—" }}</td>
       </tr>{% endfor %}</tbody>
     </table>{% endif %}
   </section>
-  <section>
+  {% if has_attacks %}<section>
     <span class="total">Attacks: {{ attack_count }}</span>
     <span class="links"><a href="{% url 'admin:cases_attackevent_changelist' %}?case={{ case.pk }}">View all →</a>
       &nbsp;<a href="{% url 'admin:cases_attackevent_add' %}?case={{ case.pk }}">+ Add</a></span>
@@ -39,5 +39,5 @@
         <td>{{ a.took_medication|yesno:"Yes,No" }}</td>
       </tr>{% endfor %}</tbody>
     </table>{% endif %}
-  </section>
+  </section>{% endif %}
 </div>

@@ -35,6 +35,7 @@ from fpdf.fonts import FontFace
 from devices.models import engineers_of_device
 
 from .attack_types import AttackTypes
+from .diagnoses import diagnosis_of
 from .export import calendar_months, case_records, report_bounds, weekly_and_monthly_rows
 from .models import ATTACK_MAX_DAYS_BACK, CaseVisit, DiagnosisType, clean_free_text
 
@@ -762,8 +763,24 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
     """The report for [case]. The statistics and visits are limited to the
     inclusive local dates [date_from, date_to] (None = open-ended); the
     details always describe the whole case."""
+    own = diagnosis_of(case.diagnosis_type).pdf(case, date_from, date_to)
+    if own is not None:
+        return own
     sessions, attacks, visits = case_records(case, date_from, date_to)
     first, last = report_bounds(case, sessions, attacks, date_from, date_to)
+    is_range = bool(date_from or date_to)
+    pdf = _new_report(case, first, last, is_range)
+
+    _details_section(pdf, case)
+    types = AttackTypes(case)
+    _statistics_section(pdf, case, sessions, attacks, types, first, last)
+    _calendar_section(pdf, sessions, attacks, types, first, last)
+    _visits_section(pdf, visits, is_range)
+    return bytes(pdf.output())
+
+
+def _new_report(case, first, last, is_range) -> _Report:
+    """The document with the title of the first page."""
     patient = _person(case.patient)
 
     pdf = _Report(
@@ -779,7 +796,7 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
     pdf.cell(0, 10, "Patient Report", new_x="LMARGIN", new_y="NEXT")
     pdf.text_style(13, "B")
     pdf.multi_cell(0, 7, directed(patient), align="L", new_x="LMARGIN", new_y="NEXT")
-    if date_from or date_to:
+    if is_range:
         period = f"{_date(first)} to {_date(last)}"
     else:
         period = f"all time ({_date(first)} to {_date(last)})"
@@ -787,13 +804,7 @@ def build_case_pdf_bytes(case, date_from=None, date_to=None) -> bytes:
         f"Case #{case.pk} · {case.get_diagnosis_type_display()} · Statistics and visits: {period}"
     )
     pdf.ln(2)
-
-    _details_section(pdf, case)
-    types = AttackTypes(case)
-    _statistics_section(pdf, case, sessions, attacks, types, first, last)
-    _calendar_section(pdf, sessions, attacks, types, first, last)
-    _visits_section(pdf, visits, bool(date_from or date_to))
-    return bytes(pdf.output())
+    return pdf
 
 
 def _details_section(pdf, case):

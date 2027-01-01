@@ -19,9 +19,11 @@ from treatments.models import TreatmentSession
 from .attack_types import (
     MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, AttackTypes, SeverityColor, without_description,
 )
+from .diagnoses import codes_without_attacks, diagnosis_of, registered
 from .export import build_case_workbook_bytes, export_filename
 from .models import (
-    AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, DiagnosisType, SeizureType,
+    AttackEvent, AttackLogConfirmation, Case, CaseStatus, CaseVisit, CaseVisitCounter, DiagnosisType, NeuropathyType,
+    SeizureType,
     clean_seizure_types,
 )
 
@@ -79,6 +81,19 @@ class PatientDescriptionFilter(admin.SimpleListFilter):
             if self.value() == ("no_types" if not types else "missing" if without_description(types) else "complete")
         ]
         return queryset.filter(pk__in=wanted)
+
+
+class NeuropathyTypeFilter(admin.SimpleListFilter):
+    title = "neuropathy type"
+    parameter_name = "neuropathy"
+
+    def lookups(self, request, model_admin):
+        return NeuropathyType.choices
+
+    def queryset(self, request, queryset):
+        if self.value() not in NeuropathyType.values:
+            return queryset
+        return queryset.filter(diagnosis_type=DiagnosisType.PNP, disease_type=self.value())
 
 
 class SeizureTypesWidget(forms.Widget):
@@ -162,7 +177,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         "sessions", "attacks", "patient_descriptions", "created_at",
     )
     list_display_links = ("id",)
-    list_filter = ("status", "diagnosis_type", PatientDescriptionFilter, "gender", ActivityFilter, "device__clinic", "device__clinic__responsible_engineers", "doctor")
+    list_filter = ("status", "diagnosis_type", NeuropathyTypeFilter, PatientDescriptionFilter, "gender", ActivityFilter, "device__clinic", "device__clinic__responsible_engineers", "doctor")
     search_fields = (
         "=id", "patient__username", "patient__first_name", "patient__last_name", "patient__phone_number",
         "doctor__username", "doctor__first_name", "doctor__last_name", "device__serial_number",
@@ -189,9 +204,29 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
 
+    # Only for the diagnoses with attacks (cases/diagnoses.py)
+    _attack_fields = (
+        "seizure_type_colors", "monthly_episode_count", "episode_duration_minutes", "symptoms", "current_medications",
+    )
+
     def get_fieldsets(self, request, obj=None):
         fieldsets = super().get_fieldsets(request, obj)
-        return fieldsets if obj else [f for f in fieldsets if f[1]["fields"] != ("records_summary",)]
+        if obj is None:
+            return [f for f in fieldsets if f[1]["fields"] != ("records_summary",)]
+        if diagnosis_of(obj.diagnosis_type).has_attacks:
+            return fieldsets
+        return [
+            (title, {**options, "fields": tuple(f for f in options["fields"] if f not in self._attack_fields)})
+            for title, options in fieldsets
+        ]
+
+    def get_inlines(self, request, obj):
+        """A new case gets the inlines of every diagnosis: each checks that it
+        is filled for its own diagnosis and for no other."""
+        if obj is None:
+            return tuple(inline for d in registered().values() for inline in d.case_inlines())
+        diagnosis = diagnosis_of(obj.diagnosis_type)
+        return (*diagnosis.case_inlines(), *(self.inlines if diagnosis.has_attacks else ()))
 
     def get_queryset(self, request):
         return (
@@ -219,7 +254,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
 
     @admin.display(description="attacks", ordering="_attacks")
     def attacks(self, obj):
-        return obj._attacks
+        return obj._attacks if obj.diagnosis_type not in codes_without_attacks() else "—"
 
     @admin.display(description="patient descriptions")
     def patient_descriptions(self, obj):
@@ -249,6 +284,7 @@ class CaseAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
             "attack_count": len(attacks),
             "attack_types": list(zip(shown, types.counts(attacks, shown))),
             "attacks": [(a, types.of(a) if types.has_types else None) for a in latest],
+            "has_attacks": diagnosis_of(obj.diagnosis_type).has_attacks,
         })
 
     @admin.display(description="linked info")

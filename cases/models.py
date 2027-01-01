@@ -12,11 +12,13 @@ from devices.models import Device
 from .attack_types import (
     COLOR_KEYS, MAX_PATIENT_DESCRIPTION, MAX_SEIZURE_TYPES, by_severity, case_type_codes,
 )
+from .diagnoses import diagnosis_of, registered
 
 
 class DiagnosisType(models.TextChoices):
     MIGRAINE = "migraine", "Migraine"
     EPILEPSY = "epilepsy", "Epilepsy"
+    PNP = "pnp", "Peripheral Neuropathy (PNP)"  # its fields and rules: the pnp app
 
 
 class EpilepsyType(models.TextChoices):
@@ -36,6 +38,14 @@ class MigraineType(models.TextChoices):
     CHRONIC = "chronic", "Chronic Migraine"
     MENSTRUAL = "menstrual", "Menstrual Migraine"
     VESTIBULAR = "vestibular", "Vestibular Migraine"
+
+
+class NeuropathyType(models.TextChoices):
+    """The disease types of a peripheral neuropathy case."""
+
+    DIABETIC = "diabetic", "Diabetic neuropathy"
+    UREMIC = "uremic", "Uremic neuropathy (due to kidney failure)"
+    CIPN = "cipn", "Chemotherapy-induced peripheral neuropathy (CIPN)"
 
 
 class SeizureType(models.TextChoices):
@@ -80,6 +90,7 @@ class SeizureType(models.TextChoices):
 DISEASE_TYPE_CHOICES_BY_DIAGNOSIS = {
     DiagnosisType.EPILEPSY: EpilepsyType.choices,
     DiagnosisType.MIGRAINE: MigraineType.choices,
+    DiagnosisType.PNP: NeuropathyType.choices,
 }
 
 
@@ -157,6 +168,22 @@ def seizure_type_colors_error(value, diagnosis_type) -> str | None:
     if any(len(item.get("patient_description", "")) > MAX_PATIENT_DESCRIPTION for item in clean_seizure_types(value)):
         return DESCRIPTION_TOO_LONG
     return None
+
+
+def diagnosis_change_error(before, after) -> str | None:
+    """A diagnosis with fields of its own (cases/diagnoses.py) is for good: its
+    record, sessions and ratings mean nothing under another one."""
+    if before in (None, after) or not {before, after} & registered().keys():
+        return None
+    return "The diagnosis of this case cannot be changed. Close the case and create a new one."
+
+
+def device_error(device, diagnosis_type) -> str | None:
+    """Devices are for the diagnoses their type treats."""
+    if device is None or diagnosis_type in device.treats:
+        return None
+    label = dict(DiagnosisType.choices).get(diagnosis_type, diagnosis_type)
+    return f"Device {device.serial_number} is not for {label}. Choose a device of a type that treats it."
 
 
 class CaseStatus(models.TextChoices):
@@ -311,6 +338,18 @@ class Case(models.Model):
                     f"\"{self.get_disease_type_display()}\" is not a type of {self.get_diagnosis_type_display()}."
                 )
 
+        stored = Case.objects.filter(pk=self.pk).first() if self.pk else None
+        change_error = diagnosis_change_error(stored and stored.diagnosis_type, self.diagnosis_type)
+        if change_error:
+            errors["diagnosis_type"] = change_error
+        elif self.diagnosis_type:
+            values = {f.name: getattr(self, f.attname) for f in self._meta.concrete_fields}
+            errors.update(diagnosis_of(self.diagnosis_type).case_errors(values, stored))
+        if stored is None or (stored.device_id, stored.diagnosis_type) != (self.device_id, self.diagnosis_type):
+            wrong_device = self.diagnosis_type and device_error(self.device, self.diagnosis_type)
+            if wrong_device:
+                errors["device"] = wrong_device
+
         if self.status != CaseStatus.CLOSED:
             active = Case.objects.exclude(status=CaseStatus.CLOSED)
             if self.pk:
@@ -353,6 +392,7 @@ MAX_ATTACK_DURATION_SECONDS = {
     DiagnosisType.MIGRAINE: 72 * 3600,
     DiagnosisType.EPILEPSY: 60 * 60,
 }
+NO_ATTACKS = "Attacks are not recorded for the diagnosis of this case."
 # أقدم يوم يُقبل تسجيل نوبة فيه: اليوم ناقص 7 أيام (بأيام بغداد الكاملة)
 ATTACK_MAX_DAYS_BACK = 7
 # سماحية فرق الساعة بين جهاز المريض والسيرفر
@@ -422,6 +462,8 @@ class AttackEvent(models.Model):
             return
         errors = {}
         diagnosis = self.case.diagnosis_type
+        if not diagnosis_of(diagnosis).has_attacks:
+            raise ValidationError({"case": NO_ATTACKS})
         if diagnosis == DiagnosisType.MIGRAINE:
             if self.severity is None or not 1 <= self.severity <= 10:
                 errors["severity"] = "Severity (1–10) is required for migraine attacks."

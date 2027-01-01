@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 
 
@@ -69,6 +70,12 @@ def engineers_of_device(device) -> list:
     return clinic.engineers() if clinic else []
 
 
+def default_treats() -> list[str]:
+    """The diagnoses of every device type from before this field, and of a
+    device without a type (DiagnosisType values, cases/models.py)."""
+    return ["migraine", "epilepsy"]
+
+
 class DeviceType(models.Model):
     """
     نوع الجهاز العلاجي (مثال: النوع A، النوع B، النوع C).
@@ -99,11 +106,33 @@ class DeviceType(models.Model):
         default=True, help_text="لإخفاء نوع قديم دون حذفه إذا توقف استخدامه"
     )
 
+    # The diagnoses this type is for: only its devices can be chosen for a case.
+    # db_default: the previous code can still insert types after the migration.
+    treats = models.JSONField(
+        default=default_treats, db_default=models.Value(default_treats(), models.JSONField()),
+        help_text="The diagnoses this device type treats. Doctors can choose its devices only for these.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:
         return self.name
+
+    def clean(self):
+        super().clean()
+        error = treats_error(self.treats)
+        if error:
+            raise ValidationError({"treats": error})
+
+
+def treats_error(value) -> str | None:
+    """What is wrong with a DeviceType.treats value (API and admin)."""
+    from cases.models import DiagnosisType  # imports this module
+
+    if not isinstance(value, list) or not value or any(code not in DiagnosisType.values for code in value):
+        return "Select at least one diagnosis from the list."
+    return "Each diagnosis can be selected only once." if len(set(value)) != len(value) else None
 
 
 class DeviceStatus(models.TextChoices):
@@ -146,3 +175,7 @@ class Device(models.Model):
 
     def __str__(self) -> str:
         return self.serial_number
+
+    @property
+    def treats(self) -> list[str]:
+        return self.device_type.treats if self.device_type else default_treats()

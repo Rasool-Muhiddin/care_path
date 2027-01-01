@@ -3,6 +3,8 @@ from django.utils.safestring import mark_safe
 
 from axon_admin.actions import CaseFilter, ExportActionsMixin, SafeSaveMixin
 
+from cases.diagnoses import diagnosis_of
+
 from .models import MissedSessionAnswer, TreatmentSession
 
 
@@ -29,6 +31,9 @@ class TreatmentSessionAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin)
         "case", "session_date", "duration_minutes", "stimulation_current", "device",
         "performed_by", "device_parameters", "doctor_notes", "logged_late", "created_at",
     )
+
+    def get_inlines(self, request, obj):
+        return diagnosis_of(obj.case.diagnosis_type).session_inlines() if obj else ()
 
     # The admin prints table headers in capitals, and a capital µA reads as MA
     @admin.display(

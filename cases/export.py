@@ -25,6 +25,7 @@ from openpyxl.utils import get_column_letter
 from devices.models import engineers_of_device
 
 from .attack_types import AttackTypes
+from .diagnoses import diagnosis_of
 from .models import CaseStatus, CaseVisit, DiagnosisType
 
 LATE_LOG_THRESHOLD = timedelta(hours=24)
@@ -246,6 +247,9 @@ def _comparison_rows(periods, sessions, attacks, types, shown):
 def build_case_workbook(case, date_from=None, date_to=None) -> Workbook:
     """The workbook for [case], with sessions, attacks and visits limited to the
     inclusive local dates [date_from, date_to] (None = open-ended)."""
+    own = diagnosis_of(case.diagnosis_type).workbook(case, date_from, date_to)
+    if own is not None:
+        return own
     sessions, attacks, visits = case_records(case, date_from, date_to)
     is_migraine = case.diagnosis_type == DiagnosisType.MIGRAINE
     types = AttackTypes(case)

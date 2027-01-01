@@ -1,12 +1,13 @@
+from django import forms
 from django.contrib import admin
 from django.db.models import Count, Exists, OuterRef
 from django.urls import reverse
 from django.utils.html import format_html
 
 from axon_admin.actions import ExportActionsMixin, SafeSaveMixin
-from cases.models import Case, CaseStatus
+from cases.models import Case, CaseStatus, DiagnosisType
 
-from .models import Clinic, Device, DeviceType, engineers_prefetch
+from .models import Clinic, Device, DeviceType, default_treats, engineers_prefetch
 
 
 def _active_cases():
@@ -50,9 +51,17 @@ class ClinicAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
         return obj._devices
 
 
+class DeviceTypeForm(forms.ModelForm):
+    treats = forms.MultipleChoiceField(
+        choices=DiagnosisType.choices, widget=forms.CheckboxSelectMultiple, initial=default_treats,
+        help_text=DeviceType._meta.get_field("treats").help_text,
+    )
+
+
 @admin.register(DeviceType)
 class DeviceTypeAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
-    list_display = ("name", "is_active", "devices_count", "updated_at")
+    form = DeviceTypeForm
+    list_display = ("name", "treated", "is_active", "devices_count", "updated_at")
     list_filter = ("is_active",)
     search_fields = ("name", "description")
     ordering = ("name",)
@@ -60,6 +69,10 @@ class DeviceTypeAdmin(SafeSaveMixin, ExportActionsMixin, admin.ModelAdmin):
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(_devices=Count("devices"))
+
+    @admin.display(description="treats")
+    def treated(self, obj):
+        return ", ".join(dict(DiagnosisType.choices).get(code, code) for code in obj.treats)
 
     @admin.display(description="devices", ordering="_devices")
     def devices_count(self, obj):

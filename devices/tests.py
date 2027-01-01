@@ -53,7 +53,8 @@ class DeviceListQueryCountTests(CareWorldMixin, APITestCase):
         device_type = DeviceType.objects.create(name="Type A")
         for i in range(5):
             Device.objects.create(serial_number=f"SN-X{i}", clinic=clinic, device_type=device_type)
-        with self.assertNumQueries(self.EXPECTED_QUERIES):
+        # +1: the device types, for the diagnoses an older app does not know
+        with self.assertNumQueries(self.EXPECTED_QUERIES + 1):
             response = client.get(DEVICES, {"available": "true"})
         self.assertEqual(response.data["count"], 6)
 

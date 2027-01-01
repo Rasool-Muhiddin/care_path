@@ -1,9 +1,11 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 
+from cases.diagnoses import diagnosis_of
 from cases.models import Case
 from devices.models import Device
 
@@ -74,6 +76,14 @@ class TreatmentSession(models.Model):
             # One session per Baghdad day of session_date (session_exists_on)
             models.Index(fields=["case", "session_date"], name="session_case_date_idx"),
         ]
+
+    def clean(self):
+        """The limits of the diagnosis, for the Django admin."""
+        super().clean()
+        if self.case_id is not None:
+            errors = diagnosis_of(self.case.diagnosis_type).session_errors(self.duration_minutes, self.stimulation_current)
+            if errors:
+                raise ValidationError(errors)
 
     def __str__(self) -> str:
         return f"Session {self.session_date:%Y-%m-%d} - Case #{self.case_id}"

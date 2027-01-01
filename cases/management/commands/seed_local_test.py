@@ -4,7 +4,7 @@
 
 Creates an epilepsy patient with a few weeks of history (four seizure
 types, no session yesterday), a second one with three types, a migraine
-patient, their doctor, a regular engineer, a manager engineer and a Django
+patient, two peripheral neuropathy (PNP) patients, their doctor, a regular engineer, a manager engineer and a Django
 admin user. Only the test_* accounts
 and what belongs to them are replaced; other data is left alone.
 
@@ -30,9 +30,11 @@ from cases.models import (
     EpilepsyType,
     Gender,
     MigraineType,
+    NeuropathyType,
     SeizureType,
 )
 from devices.models import Clinic, Device, DeviceStatus, DeviceType
+from pnp.models import PnpDetails, SymptomCheckIn
 from treatments.models import TreatmentSession
 
 PASSWORD = "axon-local-1"
@@ -44,7 +46,11 @@ DEVICE_SERIALS = {
     "test_patient": "LOCAL-TEST-0001",
     "test_patient3": "LOCAL-TEST-0002",
     "test_migraine": "LOCAL-TEST-0003",
+    "test_pnp_diabetic": "LOCAL-HITOP-0001",
+    "test_pnp_cipn": "LOCAL-HITOP-0002",
 }
+PNP_DEVICE_TYPE = "HiToP PNP (local test)"
+FREE_PNP_DEVICE = "LOCAL-HITOP-0003"  # for trying "New Case"
 
 # (username, role, first name, last name, extra fields, what it is for)
 ACCOUNTS = (
@@ -53,6 +59,10 @@ ACCOUNTS = (
      "patient: epilepsy, 3 seizure types"),
     ("test_migraine", UserRole.PATIENT, "مريم", "عادل الربيعي", {"phone_number": "07700000003"},
      "patient: migraine"),
+    ("test_pnp_diabetic", UserRole.PATIENT, "كريم", "سلمان الجبوري", {"phone_number": "07700000004"},
+     "patient: PNP, diabetic neuropathy, 4 of 10 sessions done"),
+    ("test_pnp_cipn", UserRole.PATIENT, "هدى", "ناصر الخفاجي", {"phone_number": "07700000005"},
+     "patient: PNP, chemotherapy-induced, just registered"),
     ("test_doctor", UserRole.DOCTOR, "زينب", "عبد الكريم", {"specialty": "Neurology"}, "doctor"),
     ("test_engineer", UserRole.ENGINEER, "سارة", "محمود", {}, "engineer (supervises the clinic)"),
     ("test_manager", UserRole.ENGINEER, "Mustafa", "Kareem", {"is_manager": True}, "manager engineer"),
@@ -123,6 +133,17 @@ MIGRAINE_ATTACKS = (
     (3, "13:15", 6 * 3600, True, 8),
 )
 
+# The course of test_pnp_diabetic: symptoms before treatment, then for each
+# session days ago, minutes and the check-in after it. Free today and yesterday.
+PNP_REGISTERED_DAYS_AGO = 11
+PNP_BASELINE = {"burning": 7, "tingling": 8, "numbness": 7, "pain": 8, "poor_balance": 4}
+PNP_SESSIONS = (
+    (9, 30, {"burning": 7, "tingling": 7, "numbness": 7, "pain": 7, "poor_balance": 4}),
+    (7, 32, {"burning": 6, "tingling": 7, "numbness": 6, "pain": 6, "poor_balance": 4}),
+    (4, 27, {"burning": 4, "tingling": 5, "numbness": 6, "pain": 4, "poor_balance": 3}),
+    (2, 30, {"burning": 3, "tingling": 4, "numbness": 5, "pain": 3, "poor_balance": 3}),
+)
+
 # days ago, then CaseVisit.TEXT_FIELDS
 VISITS = (
     (28, "Carbamazepine 200 mg ثلاث مرات يومياً", "", "بداية العلاج، لا تغيير بعد.", "وخز خفيف عند الأذن"),
@@ -151,9 +172,10 @@ class Command(BaseCommand):
             case = self._create_case(users)
             self._create_history(case, users)
             self._create_small_patients(users, case.device)
+            self._create_pnp_patients(users, case.device.clinic)
         self.stdout.write(self.style.SUCCESS(f"Local test data is ready. Password of every account: {PASSWORD}"))
         for username, *_, purpose in ACCOUNTS:
-            self.stdout.write(f"  {username:<14} {purpose}")
+            self.stdout.write(f"  {username:<18} {purpose}")
 
     def _at(self, days_ago, clock="10:00"):
         """Aware Baghdad time [days_ago] days before today."""
@@ -165,8 +187,8 @@ class Command(BaseCommand):
     def _remove_previous():
         usernames = [account[0] for account in ACCOUNTS]
         Case.objects.filter(patient__username__in=DEVICE_SERIALS).delete()
-        Device.objects.filter(serial_number__in=DEVICE_SERIALS.values()).delete()
-        DeviceType.objects.filter(name=DEVICE_TYPE, devices__isnull=True).delete()
+        Device.objects.filter(serial_number__in=[*DEVICE_SERIALS.values(), FREE_PNP_DEVICE]).delete()
+        DeviceType.objects.filter(name__in=[DEVICE_TYPE, PNP_DEVICE_TYPE], devices__isnull=True).delete()
         Clinic.objects.filter(name=CLINIC).delete()
         User.objects.filter(username__in=usernames).delete()
 
@@ -265,6 +287,56 @@ class Command(BaseCommand):
             **common,
         )
         return three_types, migraine
+
+    def _create_pnp_patients(self, users, clinic):
+        device_type, _ = DeviceType.objects.get_or_create(
+            name=PNP_DEVICE_TYPE,
+            defaults={"treats": [DiagnosisType.PNP], "description": "High Tone Power therapy, GBO (Germany)"},
+        )
+        devices = {
+            serial: Device.objects.create(
+                serial_number=serial, device_type=device_type, clinic=clinic, status=DeviceStatus.ACTIVE)
+            for serial in (DEVICE_SERIALS["test_pnp_diabetic"], DEVICE_SERIALS["test_pnp_cipn"], FREE_PNP_DEVICE)
+        }
+
+        def create(username, **fields):
+            return Case.objects.create(
+                patient=users[username], doctor=users["test_doctor"], device=devices[DEVICE_SERIALS[username]],
+                diagnosis_type=DiagnosisType.PNP, total_sessions_planned=10,
+                treatment_plan="عشر جلسات، ثلاث جلسات في الأسبوع، مدة كل جلسة 30 دقيقة.", **fields,
+            )
+
+        diabetic = create(
+            "test_pnp_diabetic", age=58, gender=Gender.MALE, disease_type=NeuropathyType.DIABETIC,
+            initial_evaluation="Reduced vibration sense in both feet, absent ankle reflexes.",
+        )
+        Case.objects.filter(pk=diabetic.pk).update(created_at=self._at(PNP_REGISTERED_DAYS_AGO))
+        PnpDetails.objects.create(
+            case=diabetic, affected_sites=["toes_feet", "fingers_hands"], symptoms=PNP_BASELINE,
+            sessions_per_week=3, start_date=self.today - timedelta(days=PNP_SESSIONS[0][0]),
+            diabetes_type="type_2", diabetes_duration_years=12, hba1c=Decimal("8.4"),
+            weight_kg=Decimal(86), height_cm=Decimal(172), medications=["pregabalin", "biotin"],
+        )
+        for days_ago, minutes, ratings in PNP_SESSIONS:
+            session = TreatmentSession.objects.create(
+                case=diabetic, device=diabetic.device, performed_by=diabetic.patient,
+                session_date=self._at(days_ago, "17:30"), duration_minutes=minutes,
+            )
+            TreatmentSession.objects.filter(pk=session.pk).update(created_at=session.session_date)
+            check_in = SymptomCheckIn.objects.create(session=session, ratings=ratings)
+            SymptomCheckIn.objects.filter(pk=check_in.pk).update(created_at=session.session_date)
+        CaseVisit.objects.create(
+            case=diabetic, created_by=users["test_doctor"], visit_date=self.today - timedelta(days=4),
+            current_medications="Pregabalin 75 mg twice daily", medical_condition_changes="Less pain at night.",
+        )
+
+        cipn = create("test_pnp_cipn", age=46, gender=Gender.FEMALE, disease_type=NeuropathyType.CIPN)
+        PnpDetails.objects.create(
+            case=cipn, affected_sites=["toes_feet", "legs", "fingers_hands"],
+            symptoms={"tingling": 6, "numbness": 7, "reduced_sensation": 5, "other": 4},
+            symptoms_other="برودة مستمرة في القدمين", sessions_per_week=3, start_date=self.today,
+            weight_kg=Decimal(61), height_cm=Decimal(160), chemotherapy_agent="Paclitaxel",
+        )
 
     def _create_small_case(self, patient, first_device, attacks, last_field, **fields):
         device = Device.objects.create(

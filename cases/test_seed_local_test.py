@@ -7,6 +7,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import User, UserRole
+from devices.models import Device
+from pnp.report import SymptomHistory
 from treatments.models import TreatmentSession
 from treatments.serializers import ask_about_yesterday
 
@@ -42,9 +44,11 @@ class SeedLocalTestTests(TestCase):
             AttackEvent.objects.filter(seizure_type=None).delete()  # changed while testing; the next run restores it
         seed()
         self.assertTrue(User.objects.filter(pk=other.pk).exists())
-        self.assertEqual(User.objects.filter(username__startswith="test_").count(), 7)
+        self.assertEqual(User.objects.filter(username__startswith="test_").count(), 9)
         for each in Case.objects.all():
             each.full_clean()
+            if each.diagnosis_type == "pnp":
+                each.pnp_details.full_clean()
             for attack in each.attack_events.all():
                 attack.full_clean()
         case = Case.objects.get(patient__username="test_patient")
@@ -71,6 +75,17 @@ class SeedLocalTestTests(TestCase):
         for other_case in (three, migraine):
             self.assertFalse(ask_about_yesterday(other_case))
             self.assertEqual(other_case.device.clinic, case.device.clinic)
+
+        # PNP: a course under way that improves, and one that has not started
+        diabetic = Case.objects.get(patient__username="test_pnp_diabetic")
+        cipn = Case.objects.get(patient__username="test_pnp_cipn")
+        history = SymptomHistory(diabetic, list(diabetic.sessions.order_by("session_date")))
+        self.assertEqual((len(history.by_session), len(history.codes)), (4, 5))
+        self.assertTrue(all(change < 0 for _, _, _, change, _ in history.before_and_latest()))
+        self.assertFalse(diabetic.sessions.filter(
+            session_date__date__gte=timezone.localdate() - timezone.timedelta(days=1)).exists())
+        self.assertEqual((cipn.disease_type, cipn.sessions.count()), ("cipn", 0))
+        self.assertEqual(Device.objects.filter(device_type__treats=["pnp"]).count(), 3)
 
         response = self.client.post("/api/auth/login/", {"username": "test_patient", "password": PASSWORD})
         self.assertEqual(response.status_code, 200)
